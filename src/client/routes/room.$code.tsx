@@ -102,7 +102,7 @@ function RoomPage() {
 
       {/* Bottom padding below lg so the chat tab and reaction button never sit over the last answers.
           On wide screens the table moves right while the chat is open, so the chat never covers an answer. */}
-      <div className={`relative z-10 pb-24 lg:pb-0 ${chatOpen && showChat ? "xl:pl-[22rem]" : ""}`}>
+      <div className={`relative z-10 pb-24 lg:pb-0 ${chatOpen && showChat && (state.phase === "question" || state.phase === "reveal") ? "xl:pl-[22rem]" : ""}`}>
         {state.phase === "connecting" && <Notice title="Waking up the game server…" body="Free servers can take up to a minute to wake up." spinner />}
         {state.phase === "missing" && <Notice title="Room not found" body="Check the code with your friend, or create a new room." link />}
         {state.phase === "waiting" && <Waiting state={state} onStart={start} isCreator={state.creatorId === me.id} />}
@@ -234,10 +234,16 @@ function useShortScreen() {
   return short;
 }
 
-/** Whether the table chat is open. It starts open only on wide screens, where the table moves aside for it. */
+/** Whether the table chat is open. It is open only on wide screens, where the table moves aside for it.
+    Inside Reddit the game window can be resized (full screen, desktop, phone), so it follows the width. */
 function useChatOpen() {
   const [open, setOpen] = useState(false);
-  useEffect(() => { if (window.innerWidth >= 1280) setOpen(true); }, []);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1280px)");
+    const on = () => setOpen(mq.matches);
+    on(); mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
   return [open, setOpen] as const;
 }
 
