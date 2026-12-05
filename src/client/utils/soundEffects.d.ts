@@ -1,0 +1,14 @@
+export declare function setSfxMuted(m: boolean): void;
+export declare function playSwoosh(): void;
+export declare function playTick(): void;
+export declare function playCorrect(): void;
+export declare function playWrong(): void;
+export declare function playSplat(loud?: boolean): void;
+export declare function playShieldUp(): void;
+export declare function playBlock(): void;
+export declare function playPop(): void;
+export declare function playMessage(): void;
+export declare function playClue(): void;
+export declare function playStreak(n: number): void;
+export declare function playDark(): void;
+export declare function playFinale(won: boolean): void;

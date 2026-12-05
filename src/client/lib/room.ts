@@ -1,0 +1,284 @@
+import { useEffect, useRef, useState } from "react";
+import { connectRealtime, disconnectRealtime } from "@devvit/web/client";
+import { WORDS, type Word } from "./words";
+import type { HintKind } from "./hints";
+import { setFor, type Direction, type OptionSet } from "./content";
+import { API_URL, hasServer } from "./config";
+import { toast } from "sonner";
+import { playBlock, playMessage, playPop, playShieldUp, playSplat } from "@/utils/soundEffects.js";
+
+export const ROUND_SECONDS = 20;
+export const REVEAL_SECONDS = 4;
+/** Cards dealt per game. Must match TOTAL in src/server/rooms.ts. */
+export const TOTAL_ROUNDS = 10;
+
+export type Role = "player" | "spectator";
+export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean };
+type ItemEvent =
+  | { kind: "bomb"; from: string; fromId: string; to: string; toId: string; blocked: boolean; hitId: string | null; ms: number }
+  | { kind: "shield"; from: string; fromId: string };
+/** Ink on this player's answers: who threw it, and whether it bounced off a shield back at them. */
+export type Ink = { by: string; bounced: boolean; key: number } | null;
+export type Chat = { id: string; name: string; text: string; channel?: "players" | "spectators" };
+export type Phase = "connecting" | "missing" | "waiting" | "question" | "reveal" | "final";
+export type RoomState = {
+  code: string;
+  phase: Phase;
+  round: number;
+  options: string[];
+  correct: number;
+  deadline: number;
+  /** True while the hosts are still reading the question; the clock hasn't started. */
+  reading?: boolean;
+  players: Player[];
+  chat: Chat[];
+  creatorId?: string | undefined;
+  /** Current card. */
+  word?: Word | undefined;
+  /** Option indexes the Eliminate clue removes this round. */
+  drop?: number[] | undefined;
+  /** Chinese-meaning option set (Japanese speakers guessing Chinese). */
+  zh?: OptionSet | undefined;
+  /** Which language this player is guessing on the current card ("know neither" players get a random one per card). */
+  view?: "ja" | "zh" | undefined;
+  /** Words dealt this game, for the similarity meter. */
+  seen?: Word[] | undefined;
+  /** Words this player got wrong (or ran out of time on) this game. */
+  missed?: Word[] | undefined;
+  /** A practice room deals the creator's trap words. */
+  practice?: boolean | undefined;
+  /** Trap words this player mastered during this practice game (off their list now). */
+  mastered?: string[] | undefined;
+  /** From this card on, other players' scores are hidden until the final results. */
+  hiddenFrom?: number | undefined;
+};
+/** A floating emoji someone at the table sent. */
+export type Reaction = { id: string; name: string; emoji: string };
+export const REACTIONS = ["😂", "😱", "🔥", "👏", "😭", "🤯"] as const; // must match server/room-logic.js
+
+export { API_URL, hasServer };
+
+export const wordOf = (s: RoomState): Word => s.word ?? WORDS[0]!;
+
+/** Realtime channel names may only use letters, numbers and underscores. */
+const safe = (s: string) => s.replace(/[^a-zA-Z0-9_]/g, "");
+/** Everyone at the table. */
+export const tableChannel = (code: string) => `tandem_${safe(code)}`;
+/** Watchers only: their messages sent during a card, which players get after the reveal. */
+export const watcherChannel = (code: string) => `tandem_${safe(code)}_w`;
+/** One player only (practice progress, "score saved"). */
+export const seatChannel = (code: string, playerId: string) => `tandem_${safe(code)}_p_${safe(playerId)}`;
+
+async function call<T>(path: string, method: "GET" | "POST", body?: unknown, keepalive = false): Promise<T> {
+  const r = await fetch(`${API_URL}/api${path}`, {
+    method,
+    ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    ...(keepalive && { keepalive: true }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error((data as { error?: string }).error || `Server error ${r.status}`), { status: r.status });
+  return data as T;
+}
+
+/** Creates a room on the server and returns its code.
+ *  `practice` (logged in) deals the words you keep missing. */
+export async function createRoom({ practice = false } = {}): Promise<string> {
+  return (await call<{ code: string }>("/rooms", "POST", { practice })).code;
+}
+/** Looks a room up before joining. */
+export async function findRoom(code: string): Promise<{ exists: boolean; phase?: string }> {
+  try { return await call<{ exists: boolean; phase?: string }>(`/rooms/${encodeURIComponent(code.toUpperCase())}`, "GET"); }
+  catch (e) { if ((e as { status?: number }).status === 404) return { exists: false }; throw e; }
+}
+
+type ServerState = Omit<RoomState, "chat" | "word" | "options" | "drop" | "zh" | "seen"> & {
+  content?: { word: Word; options: string[]; drop: number[]; zh: { options: string[]; drop: number[] } };
+  correctZh?: number;
+  /** Increases on every change, so an older copy never overwrites a newer one. */
+  v?: number;
+  /** While the hosts read: when the server starts the clock anyway. */
+  readUntil?: number;
+};
+type TableMessage =
+  | { t: "state"; s: ServerState }
+  | { t: "sync" }
+  | { t: "chat"; m: Chat }
+  | { t: "react"; r: Reaction }
+  | { t: "item"; e: ItemEvent };
+type SeatMessage =
+  | { t: "trap"; form: string; streak: number; mastered: boolean; needed: number }
+  | { t: "saved"; score: number };
+
+/** How often each seat tells the server it is still here (and picks up the latest state). */
+const HEARTBEAT_MS = 4000;
+
+/** Live room on the Devvit server. Everyone gets the same card at the same moment: the server
+ *  pushes changes over Reddit's realtime channels, and each seat's heartbeat keeps it in sync. */
+export function useRoom(code: string, me: Player) {
+  const [state, setState] = useState<RoomState>({
+    code, phase: hasServer ? "connecting" : "missing", round: 0, options: [], correct: -1, deadline: 0, players: [], chat: [],
+  });
+  const [ink, setInk] = useState<Ink>(null);
+  const [reactions, setReactions] = useState<Reaction[]>([]);
+  const version = useRef(0);
+  const timing = useRef<{ readUntil: number; deadline: number }>({ readUntil: 0, deadline: 0 });
+  const [tickAt, setTickAt] = useState(0);
+  const send = (action: string, body: Record<string, unknown> = {}) =>
+    call<{ state?: ServerState }>(`/rooms/${encodeURIComponent(code)}/${action}`, "POST", { ...body, playerId: me.id, name: me.name, dir: me.dir })
+      .then((r) => { if (r.state) apply(r.state); })
+      .catch((e: Error & { status?: number }) => {
+        if (e.status === 404) setState((p) => ({ ...p, phase: "missing" }));
+        else if (action !== "ping" && action !== "leave") toast.error(e.message);
+      });
+
+  const refresh = () => call<{ state: ServerState }>(`/rooms/${encodeURIComponent(code)}/state?playerId=${encodeURIComponent(me.id)}`, "GET")
+    .then((r) => apply(r.state)).catch(() => {});
+
+  // The server deals each card once and hides the right answers (-1) until the reveal.
+  const apply = (st: ServerState) => {
+    if ((st.v ?? 0) < version.current) return; // an older copy arrived late
+    version.current = st.v ?? 0;
+    const { content, correctZh, v: _v, readUntil, ...rest } = st;
+    timing.current = { readUntil: st.reading ? (readUntil ?? 0) : 0, deadline: st.phase === "question" ? st.deadline : 0 };
+    setTickAt(st.reading ? (readUntil ?? 0) : st.phase === "question" ? st.deadline : 0);
+    setState((prev0) => {
+      // A rematch starts a new game at the same table: forget the last game's words.
+      const prev = st.phase === "waiting" && prev0.phase === "final" ? { ...prev0, seen: [], missed: [], mastered: [] } : prev0;
+      const seen = content && !(prev.seen ?? []).some((w) => w.id === content.word.id) ? [...(prev.seen ?? []), content.word] : prev.seen;
+      // At the reveal, remember the card if this player got it wrong (judged in their own direction).
+      let missed = prev.missed;
+      const mine = st.players.find((p) => p.id === me.id);
+      if (st.phase === "reveal" && content && mine?.role === "player" && !(missed ?? []).some((w) => w.id === content.word.id)) {
+        const dir = mine.dir ?? me.dir;
+        const right = dir === "ja2zh" || (dir === "en" && mine.lang === "zh") ? correctZh : st.correct;
+        if (mine.choice !== right) missed = [...(missed ?? []), content.word];
+      }
+      return { ...prev, ...rest, seen, missed, word: content?.word, options: content?.options ?? [], drop: content?.drop, zh: content ? { ...content.zh, correct: correctZh ?? -1 } : undefined };
+    });
+  };
+  const addChat = (m: Chat) => {
+    if (m.name !== me.name) playMessage(); // a soft ping for messages from others
+    setState((prev) => (prev.chat.some((c) => c.id === m.id) ? prev : { ...prev, chat: [...prev.chat, m].slice(-100) }));
+  };
+
+  useEffect(() => {
+    if (!hasServer) return;
+    let inkTimer: ReturnType<typeof setTimeout> | undefined;
+    let alive = true;
+    const onItem = (e: ItemEvent) => {
+      // Everyone at the table sees who attacked whom; the player who gets hit gets ink over their answers.
+      if (e.kind === "shield") { playShieldUp(); toast(`🛡 ${e.fromId === me.id ? "You" : e.from} raised a shield.`); return; }
+      const bounced = e.blocked && e.hitId === e.fromId;
+      if (e.blocked) playBlock();
+      if (e.hitId) playSplat(e.hitId === me.id);
+      if (e.hitId === me.id) {
+        toast.error(bounced ? `🛡 ${e.to}'s shield bounced your ink bomb back at you!` : `💣 ${e.from} threw an ink bomb at you!`);
+        setInk({ by: bounced ? e.to : e.from, bounced, key: Date.now() });
+        clearTimeout(inkTimer); inkTimer = setTimeout(() => setInk(null), e.ms);
+      } else if (e.blocked) toast(`🛡 ${e.to}'s shield blocked ${e.from}'s ink bomb${bounced ? " and bounced it back!" : "!"}`);
+      else toast(`💣 ${e.from} threw an ink bomb at ${e.toId === me.id ? "you" : e.to}!`);
+    };
+    const table = tableChannel(code), seat = seatChannel(code, me.id);
+    connectRealtime({
+      channel: table,
+      onMessage: (raw) => {
+        const msg = raw as unknown as TableMessage;
+        if (msg.t === "state") apply(msg.s);
+        else if (msg.t === "sync") void refresh(); // scores are hidden: fetch this seat's own copy
+        else if (msg.t === "chat") addChat(msg.m);
+        else if (msg.t === "item") onItem(msg.e);
+        else if (msg.t === "react") {
+          const r = msg.r;
+          playPop();
+          setReactions((prev) => [...prev, r].slice(-12));
+          setTimeout(() => setReactions((prev) => prev.filter((x) => x.id !== r.id)), 2600);
+        }
+      },
+    });
+    connectRealtime({
+      channel: seat,
+      onMessage: (raw) => {
+        const msg = raw as unknown as SeatMessage;
+        if (msg.t === "saved") toast.success(`Score saved to the leaderboard: ${msg.score} points`);
+        // Practice games: each right answer on a trap word counts toward mastering it.
+        else if (msg.t === "trap") {
+          if (msg.mastered) {
+            toast.success(`${msg.form} mastered! It's off your trap list. 🎉`);
+            setState((prev) => ({ ...prev, mastered: [...new Set([...(prev.mastered ?? []), msg.form])] }));
+          } else toast(`${msg.form}: ${msg.needed - msg.streak} more right answer${msg.needed - msg.streak === 1 ? "" : "s"} to master it.`);
+        }
+      },
+    });
+
+    // Take a seat (or get the same seat back), then load the table chat.
+    (async () => {
+      try {
+        const r = await call<{ state: ServerState; chat: Chat[] }>(`/rooms/${encodeURIComponent(code)}/join`, "POST", { playerId: me.id, name: me.name, dir: me.dir });
+        if (!alive) return;
+        apply(r.state);
+        setState((prev) => ({ ...prev, chat: r.chat }));
+      } catch (e) {
+        if (alive) setState((p) => ({ ...p, phase: (e as { status?: number }).status === 404 ? "missing" : p.phase }));
+        if ((e as { status?: number }).status !== 404) toast.error((e as Error).message);
+      }
+    })();
+    const beat = setInterval(() => void send("ping"), HEARTBEAT_MS);
+
+    // Tell the server right away when the page closes, so the host role moves instantly.
+    const leave = () => { void call(`/rooms/${encodeURIComponent(code)}/leave`, "POST", { playerId: me.id }, true).catch(() => {}); };
+    const back = () => { if (document.visibilityState === "visible") void send("ping"); };
+    window.addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      alive = false;
+      clearTimeout(inkTimer);
+      clearInterval(beat);
+      window.removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", back);
+      disconnectRealtime(table);
+      disconnectRealtime(seat);
+      leave();
+    };
+  }, [code, me.id]);
+
+  // Watchers also hear other watchers' messages while a card is open (players get them after the reveal).
+  const myRole = state.players.find((p) => p.id === me.id)?.role;
+  useEffect(() => {
+    if (myRole !== "spectator") return;
+    const ch = watcherChannel(code);
+    connectRealtime({ channel: ch, onMessage: (raw) => addChat((raw as unknown as { m: Chat }).m) });
+    return () => disconnectRealtime(ch);
+  }, [code, myRole]);
+
+  // When the reading time or the answer clock runs out, nudge the server so the table moves on right away.
+  useEffect(() => {
+    if (!tickAt) return;
+    const t = setTimeout(() => void send("ping"), Math.max(0, tickAt - Date.now()) + 250);
+    return () => clearTimeout(t);
+  }, [tickAt]);
+
+  // "Know neither" players get a random language on each card; the server picks it when it deals.
+  const mineP = state.players.find((p) => p.id === me.id);
+  const dir = me.dir ?? "zh2ja";
+  const view: "ja" | "zh" = dir === "ja2zh" ? "zh" : dir === "en" ? (mineP?.lang ?? "ja") : "ja";
+
+  // Show this player the choices for the language they are guessing.
+  const set = state.zh ? setFor({ options: state.options, correct: state.correct, drop: state.drop ?? [], zh: state.zh }, view === "zh" ? "ja2zh" : "zh2ja") : null;
+  return {
+    view,
+    state: set ? { ...state, view, options: set.options, correct: set.correct, drop: set.drop } : { ...state, view },
+    start: () => void send("start"),
+    next: () => void send("next"),
+    hostDone: (round: number) => void send("host-done", { round }),
+    choose: (i: number) => void send("answer", { choice: i, lang: view }),
+    sendChat: (text: string) => void send("chat", { text }),
+    takeHint: (kind: HintKind) => void send("hint", { kind }),
+    // Ink washes off when the card changes.
+    ink: state.phase === "question" ? ink : null,
+    throwBomb: (targetId: string) => void send("bomb", { targetId }),
+    buyShield: () => void send("shield"),
+    rematch: () => void send("rematch"),
+    reactions,
+    react: (emoji: string) => void send("react", { emoji }),
+  };
+}
