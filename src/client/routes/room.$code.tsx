@@ -101,8 +101,9 @@ function RoomPage() {
       )}
 
       {/* Bottom padding below lg so the chat tab and reaction button never sit over the last answers.
-          On wide screens the table moves right while the chat is open, so the chat never covers an answer. */}
-      <div className={`relative z-10 pb-24 lg:pb-0 ${chatOpen && showChat && (state.phase === "question" || state.phase === "reveal") ? "xl:pl-[22rem]" : ""}`}>
+          On wide screens the table moves right while the chat is open, so the chat never covers an answer.
+          On very wide screens there is room on both sides, so the table stays centred. */}
+      <div className={`relative z-10 pb-24 lg:pb-0 ${chatOpen && showChat && (state.phase === "question" || state.phase === "reveal") ? "xl:pl-[22rem] 2xl:pr-[22rem]" : ""}`}>
         {state.phase === "connecting" && <Notice title="Waking up the game server…" body="Free servers can take up to a minute to wake up." spinner />}
         {state.phase === "missing" && <Notice title="Room not found" body="Check the code with your friend, or create a new room." link />}
         {state.phase === "waiting" && <Waiting state={state} onStart={start} isCreator={state.creatorId === me.id} />}
