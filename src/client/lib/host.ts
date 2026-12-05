@@ -1,7 +1,7 @@
 import { edgeVoiceFor } from "./edge-voices";
 
 export type Lang = "en" | "zh" | "ja" | "es" | "ar" | "fr";
-// The natural (Edge) voices ran on the old Render server; inside Reddit the host uses the device's own voices.
+// Natural (Edge) voices are switched off inside Reddit; the host uses the device's own voices.
 export const EDGE_TTS_ENABLED = false;
 
 export const LANGS: { code: Lang; label: string; bcp: string }[] = [
@@ -236,7 +236,7 @@ function sayOnce(text: string, bcp: string, voice: SpeechSynthesisVoice | undefi
   });
 }
 
-/** Edge on Render first; same-language browser voice as backup. */
+/** Natural voice first when switched on; same-language device voice as backup. */
 async function sayIn(text: string, lang: Lang, preferred: string | undefined, my: number): Promise<{ ok: boolean; fallback: boolean }> {
   if (EDGE_TTS_ENABLED && await playEdge(text, lang, preferred, my)) return { ok: true, fallback: false };
   if (my !== token) return { ok: false, fallback: false };

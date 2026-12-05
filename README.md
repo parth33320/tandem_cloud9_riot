@@ -1,27 +1,25 @@
-## Devvit React Starter
+# Tandem
 
-A starter to build web applications on Reddit's developer platform
+A real-time multiplayer word game for Reddit about Chinese and Japanese "false friends": words that are written the same way in both languages but mean different things. Players sit at a table, see a word, and pick its meaning in their chosen direction before the timer runs out. Hints, a memory trick, bombs, shields and reactions keep the table lively, and a community word pool lets players add and vote on new words.
 
-- [Devvit](https://developers.reddit.com/): A way to build and deploy immersive games on Reddit
-- [Vite](https://vite.dev/): For compiling the webView
-- [React](https://react.dev/): For UI
-- [Hono](https://hono.dev/): For backend logic
-- [Tailwind](https://tailwindcss.com/): For styles
-- [TypeScript](https://www.typescriptlang.org/): For type safety
+## How it runs on Reddit
 
-## Getting Started
-
-> Make sure you have Node 22 downloaded on your machine before running!
-
-1. Run `npm create devvit@latest --template=react`
-2. Go through the installation wizard. You will need to create a Reddit account and connect it to Reddit developers
-3. Copy the command on the success page into your terminal
+- Built with Devvit Web: React, Tailwind and Vite in the post, Hono on the server.
+- Sign-in is your Reddit account. Visitors who are not logged in are asked to log in before playing.
+- Game rooms, words, votes and scores are stored in the app's Redis. Moves reach every player through Devvit realtime.
+- AI hints try the on-device model in Chrome first, then fall back to Gemini through the app's server.
 
 ## Commands
 
-- `npm run dev`: Starts a development server where you can develop your application live on Reddit.
-- `npm run build`: Builds your client and server projects
-- `npm run deploy`: Uploads a new version of your app
-- `npm run launch`: Publishes your app for review
-- `npm run login`: Logs your CLI into Reddit
-- `npm run type-check`: Type checks, lints, and prettifies your app
+- `npm run dev` — playtest on a test subreddit
+- `npm run build` — build the client and server
+- `npm run deploy` — build and upload a new version
+- `npm run check` — type-check the client and server
+
+## Settings
+
+The Gemini key is a secret app setting: `npx devvit settings set geminiApiKey`
+
+## License
+
+Copyright (c) 2026 The Tandem authors. All rights reserved. See [LICENSE](LICENSE).

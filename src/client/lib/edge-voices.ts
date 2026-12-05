@@ -1,6 +1,6 @@
 import type { Lang } from "./host";
 
-/** These names are sent to the Render speech endpoint, not browser speechSynthesis. */
+/** Natural (Edge) voice names. Not used inside Reddit, where the host speaks with the device's own voices. */
 export const EDGE_VOICES: Record<Lang, { name: string; label: string }[]> = {
   en: [{ name: "en-US-JennyNeural", label: "Voice 1 (natural)" }, { name: "en-US-GuyNeural", label: "Voice 2 (natural)" }],
   zh: [{ name: "zh-CN-XiaoxiaoNeural", label: "Voice 1 (natural)" }, { name: "zh-CN-YunxiNeural", label: "Voice 2 (natural)" }],
