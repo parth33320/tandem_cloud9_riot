@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "tandem-friends",
+  "name": "playtandem",
   "post": {
     "dir": "dist/client",
     "entrypoints": {
@@ -68,5 +68,8 @@
   "scripts": {
     "dev": "vite build --watch",
     "build": "vite build"
+  },
+  "dev": {
+    "subreddit": "playtandem_dev2"
   }
 }
