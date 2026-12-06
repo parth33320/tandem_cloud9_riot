@@ -38,6 +38,9 @@ function Index() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"" | "create" | "join" | "daily">("");
   const [daily, setDaily] = useState<DailyInfo | null>(null);
+  // The extra daily numbers stay folded away unless you open them (remembered on this device).
+  const [showStats, setShowStats] = useState(() => { try { return localStorage.getItem("tandem-show-stats") === "1"; } catch { return false; } });
+  const toggleStats = () => setShowStats((v) => { try { localStorage.setItem("tandem-show-stats", v ? "0" : "1"); } catch {} return !v; });
   useEffect(() => { void getDaily().then(setDaily).catch(() => {}); }, [me?.id]);
   const [error, setError] = useState("");
   // Logged-in Redditors start with their Reddit username (they can still change it).
@@ -119,15 +122,8 @@ function Index() {
               <span className="text-xs uppercase tracking-[0.25em] text-primary">📅 Tandem Daily{daily ? ` #${daily.day}` : ""}</span>
               <span className="text-xs text-muted-foreground">{daily ? `${daily.date} · ${daily.plays} played` : "Today"}</span>
             </div>
-            {daily?.me && (
-              <div className="grid grid-cols-3 gap-2">
-                <Stat big={`🔥 ${daily.me.streak}`} small="day streak" hot={daily.me.streak > 0} />
-                <Stat big={String(daily.me.best)} small="best streak" />
-                <Stat big={daily.me.rank ? `#${daily.me.rank}` : "–"} small={daily.me.rank ? `of ${daily.plays} today` : "today's rank"} />
-              </div>
-            )}
             {daily?.me?.result ? (
-              <p className="text-sm">Done today: <b>{daily.me.result.correct}/{daily.me.result.total}</b> · <b>{daily.me.result.score}</b> pts · <span className="tracking-widest">{daily.me.result.marks}</span></p>
+              <p className="text-sm">Done today: <b>{daily.me.result.correct}/{daily.me.result.total}</b> · <b>{daily.me.result.score}</b> pts · <span className="tracking-widest">{daily.me.result.marks}</span>{daily.me.streak > 0 && <> · 🔥 {daily.me.streak}</>}</p>
             ) : (
               <p className="text-sm text-muted-foreground">{daily?.cards ?? 5} cards, the same for everyone today. Can you spot the trap?{daily?.me && daily.me.streak > 0 ? " Play to keep your streak alive!" : ""}</p>
             )}
@@ -135,20 +131,36 @@ function Index() {
               className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg transition hover:brightness-110 disabled:opacity-40">
               {busy === "daily" ? <Spinner label="Dealing today's cards…" /> : daily?.me?.result ? "See today's results" : "▶ Play today's challenge"}
             </button>
-            {daily && daily.top.length > 0 && (
-              <ol className="space-y-1 text-left text-sm">
-                {daily.top.slice(0, 3).map((r) => (
-                  <li key={r.id} className={`flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 ${r.id === me?.id ? "bg-primary/20" : "bg-background/30"}`}>
-                    <span className="truncate">{["👑", "🥈", "🥉"][r.rank - 1]} u/{r.username}</span>
-                    <span className="shrink-0"><span className="hidden tracking-widest sm:inline">{r.marks} </span><b>{r.score}</b></span>
-                  </li>
-                ))}
-              </ol>
-            )}
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <Link to="/daily" className="text-primary underline">📜 Past challenges</Link>
-              {daily && <span>Next challenge in {untilNext(daily.nextInMs)}</span>}
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <span className="flex gap-3">
+                {daily && (daily.me || daily.top.length > 0) && (
+                  <button type="button" onClick={toggleStats} aria-expanded={showStats} className="text-primary underline">📊 {showStats ? "Hide stats" : "My stats"}</button>
+                )}
+                <Link to="/daily" className="text-primary underline">📜 Past challenges</Link>
+              </span>
+              {daily && <span>Next in {untilNext(daily.nextInMs)}</span>}
             </div>
+            {showStats && daily && (
+              <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} className="space-y-2 overflow-hidden">
+              {daily?.me && (
+                <div className="grid grid-cols-3 gap-2">
+                  <Stat big={`🔥 ${daily.me.streak}`} small="day streak" hot={daily.me.streak > 0} />
+                  <Stat big={String(daily.me.best)} small="best streak" />
+                  <Stat big={daily.me.rank ? `#${daily.me.rank}` : "–"} small={daily.me.rank ? `of ${daily.plays} today` : "today's rank"} />
+                </div>
+              )}
+              {daily && daily.top.length > 0 && (
+                <ol className="space-y-1 text-left text-sm">
+                  {daily.top.slice(0, 3).map((r) => (
+                    <li key={r.id} className={`flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 ${r.id === me?.id ? "bg-primary/20" : "bg-background/30"}`}>
+                      <span className="truncate">{["👑", "🥈", "🥉"][r.rank - 1]} u/{r.username}</span>
+                      <span className="shrink-0"><span className="hidden tracking-widest sm:inline">{r.marks} </span><b>{r.score}</b></span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              </motion.div>
+            )}
           </div>
 
           <div className="space-y-3">
@@ -192,7 +204,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function Stat({ big, small, hot = false }: { big: string; small: string; hot?: boolean }) {
   return (
     <div className={`rounded-xl px-2 py-2 ${hot ? "bg-primary/25 ring-1 ring-primary/60" : "bg-background/30"}`}>
-      <b className="block font-display text-2xl leading-tight">{big}</b>
+      <b className="block text-2xl leading-tight tabular-nums">{big}</b>
       <span className="text-[10px] uppercase tracking-widest text-muted-foreground">{small}</span>
     </div>
   );
