@@ -16,13 +16,24 @@ import { HttpError, currentAccount, requireAccount, accountsById, type Account }
 
 /** Cards in a daily challenge: short enough to play every day. */
 export const DAILY_CARDS = 5;
-/** Tandem Daily #1 is 6 December 2026 (days change at midnight UTC, 7 pm US Eastern). */
-const EPOCH = Date.UTC(2026, 11, 6);
+/** Tandem Daily #1 is 5 December 2026. Days change at midnight US Eastern time. */
+const EPOCH = Date.UTC(2026, 11, 5);
 const DAY_MS = 86_400_000;
+const ZONE = 'America/New_York';
 
-export const dayNumber = (now = Date.now()) => Math.floor((now - EPOCH) / DAY_MS) + 1;
+/** The calendar date (as a UTC timestamp) and the time of day on the clock in New York. */
+function eastern(now: number) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: ZONE, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+  }).formatToParts(new Date(now)).map((p) => [p.type, Number(p.value)])) as Record<string, number>;
+  return {
+    date: Date.UTC(parts['year']!, parts['month']! - 1, parts['day']!),
+    msIntoDay: ((parts['hour']! * 60 + parts['minute']!) * 60 + parts['second']!) * 1000,
+  };
+}
+export const dayNumber = (now = Date.now()) => Math.round((eastern(now).date - EPOCH) / DAY_MS) + 1;
 export const dayDate = (n: number) => new Date(EPOCH + (n - 1) * DAY_MS);
-export const msToNextDay = (now = Date.now()) => DAY_MS - ((now - EPOCH) % DAY_MS);
+export const msToNextDay = (now = Date.now()) => Math.max(60_000, DAY_MS - eastern(now).msIntoDay);
 const dateLabel = (n: number) => dayDate(n).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
 /** Every built-in word in one fixed shuffled order; each day takes the next few, so words don't repeat for months. */

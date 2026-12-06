@@ -43,6 +43,8 @@ export type RoomState = {
   view?: "ja" | "zh" | undefined;
   /** Words dealt this game, for the similarity meter. */
   seen?: Word[] | undefined;
+  /** Daily challenge: every card of the game, in order (sent on the final screen). */
+  deck?: Word[] | undefined;
   /** Words this player got wrong (or ran out of time on) this game. */
   missed?: Word[] | undefined;
   /** A practice room deals the creator's trap words. */

@@ -80,7 +80,7 @@
     "tasks": {
       "daily-post": {
         "endpoint": "/internal/scheduler/daily-post",
-        "cron": "1 0 * * *"
+        "cron": "1 4,5 * * *"
       }
     }
   }

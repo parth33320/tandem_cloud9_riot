@@ -25,7 +25,7 @@
    - your 🔥 **daily streak** and your rank among today's players
    - a **Share my result in the comments** button
 
-A new challenge and a new post arrive every day at midnight UTC.
+A new challenge and a new post arrive every day at midnight US Eastern time.
 
 ### Scoring
 | | |

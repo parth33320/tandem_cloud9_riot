@@ -107,6 +107,8 @@ function publicState(r: Room, viewerId: string | null = null) {
   return {
     v: r.v, code: r.code, phase: r.phase === 'dealing' ? 'waiting' : r.phase, round: r.round, deadline: r.deadline, reading: !!r.reading,
     readUntil: r.readUntil, creatorId: r.creatorId ?? undefined, practice: !!r.practiceFor, total: tot(r), daily: r.daily,
+    // The daily result screen lists every card of the game, even if this browser joined partway through.
+    deck: r.daily && r.phase === 'final' ? r.seenIds.map((id) => WORDS.find((w) => w.id === id)).filter(Boolean) : undefined,
     // Same card for everyone; the right answers stay hidden until the reveal.
     content: r.content ? { word: r.content.word, options: r.content.options, drop: r.content.drop, zh: { options: r.content.zh.options, drop: r.content.zh.drop } } : undefined,
     correct: r.phase === 'question' ? -1 : r.correct,

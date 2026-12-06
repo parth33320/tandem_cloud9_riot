@@ -846,6 +846,10 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
   const total = result?.total ?? state.total ?? 5;
   const correct = result?.correct ?? (state.seen?.length ?? total) - (state.missed?.length ?? 0);
   const marks = result?.marks ?? "";
+  // Use the full deck and the saved marks, so a reload mid-game doesn't shrink the meter or hide missed words.
+  const deck = state.deck?.length ? state.deck : state.seen ?? [];
+  const markList = Array.from(marks);
+  const missed = state.deck?.length && markList.length ? deck.filter((_, i) => markList[i] === "🟥") : state.missed ?? [];
   const share = async () => {
     setSharing(true);
     try { await shareDaily(); setShared(true); toast.success("Shared in the comments! 💬"); }
@@ -900,8 +904,8 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
         </div>
       )}
 
-      <SimilarityMeter seen={state.seen ?? []} />
-      <TrapWords missed={state.missed ?? []} />
+      <SimilarityMeter seen={deck} />
+      <TrapWords missed={missed} />
       <nav aria-label="What next" className="mt-8 flex flex-wrap justify-center gap-2">
         <Link to="/" className="rounded-xl bg-secondary px-5 py-3 font-semibold hover:ring-2 hover:ring-primary">🎴 Play live with friends</Link>
         {account && <Link to="/me" className="glass rounded-xl px-5 py-3 font-semibold hover:ring-2 hover:ring-primary">🪤 My trap words</Link>}
