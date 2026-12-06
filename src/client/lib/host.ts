@@ -119,14 +119,15 @@ export function voicesFor(lang: Lang): SpeechSynthesisVoice[] {
   return window.speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang));
 }
 
-const FAILED_KEY = "tandem.failedVoices.v2";
+// Voices that failed during this visit only. (They used to be remembered for good, so one slow start
+// could silence the Chinese or Japanese word on every card from then on.)
+const failedNow = new Set<string>();
+try { localStorage.removeItem("tandem.failedVoices.v2"); } catch { /* Storage can be disabled. */ }
 export function failedVoices(): string[] {
-  if (typeof window === "undefined") return [];
-  try { return JSON.parse(localStorage.getItem(FAILED_KEY) || "[]"); } catch { return []; }
+  return [...failedNow];
 }
 function markFailed(name: string) {
-  const f = failedVoices();
-  try { if (!f.includes(name)) localStorage.setItem(FAILED_KEY, JSON.stringify([...f, name])); } catch { /* Storage can be disabled. */ }
+  failedNow.add(name);
 }
 
 /** Split long text into sentence-sized chunks so browsers don't cut speech off. */
@@ -226,7 +227,8 @@ function sayOnce(text: string, bcp: string, voice: SpeechSynthesisVoice | undefi
     const finish = (ok: boolean) => { if (!done) { done = true; clearTimeout(t); clearTimeout(endTimeout); if (finishCurrent === cancel) finishCurrent = null; resolve(ok); } };
     const cancel = () => finish(false);
     finishCurrent = cancel;
-    const t = setTimeout(() => { if (!started) { finish(false); window.speechSynthesis.cancel(); } }, 5000);
+    // Online voices can take a few seconds to start.
+    const t = setTimeout(() => { if (!started) { finish(false); window.speechSynthesis.cancel(); } }, 9000);
     const endTimeout = setTimeout(() => { finish(false); window.speechSynthesis.cancel(); }, 60000);
     u.onstart = () => { started = true; };
     // Some online voices never fire onstart; treat a real-length playback as success.
@@ -255,6 +257,9 @@ async function sayIn(text: string, lang: Lang, preferred: string | undefined, my
     if (backup) markFailed(backup.name);
   }
   if (my !== token) return { ok: true, fallback: false };
+  // Last resort: let the browser choose any voice for this language.
+  if (await sayOnce(text, bcp, undefined, my)) return { ok: true, fallback: true };
+  if (my !== token) return { ok: true, fallback: false };
   return { ok: false, fallback: true };
 }
 
@@ -269,7 +274,8 @@ export function stopSpeaking() {
   if (typeof window !== "undefined") window.speechSynthesis?.cancel();
 }
 
-export async function speak(text: string, lang: Lang, voiceName?: string, muted?: boolean): Promise<SpeakResult> {
+/** `cjkLang`: which language reads the Chinese/Japanese characters in a host line (the card's word). */
+export async function speak(text: string, lang: Lang, voiceName?: string, muted?: boolean, cjkLang: "ja" | "zh" = "ja"): Promise<SpeakResult> {
   if (typeof window === "undefined") return { ok: false, usedFallback: false };
   const synth = window.speechSynthesis;
   const wasSpeaking = synth?.speaking || synth?.pending;
@@ -282,12 +288,15 @@ export async function speak(text: string, lang: Lang, voiceName?: string, muted?
   const hostIsCjk = lang === "zh" || lang === "ja";
   let ok = true, usedFallback = false;
   for (const run of hostIsCjk ? [{ text, cjk: false }] : splitScripts(text)) {
-    // Characters inside a non-CJK host line are game words: read them in Japanese (or Chinese if no kana and host is zh).
-    const runLang: Lang = run.cjk ? "ja" : lang;
+    // Characters inside a non-CJK host line are the card's word: read them in the language the card shows
+    // (Japanese by default, Chinese for the Chinese form of the word).
+    const runLang: Lang = run.cjk ? (/[぀-ヿ]/.test(run.text) ? "ja" : cjkLang) : lang;
     const runVoice = run.cjk ? undefined : voiceName;
     for (const chunk of splitSentences(run.text)) {
       if (my !== token) return { ok: true, usedFallback };
-      const r = await sayIn(chunk, runLang, runVoice, my);
+      let r = await sayIn(chunk, runLang, runVoice, my);
+      // No voice for that language on this device: try the other one (most characters are shared).
+      if (run.cjk && !r.ok && my === token) r = await sayIn(chunk, runLang === "ja" ? "zh" : "ja", undefined, my);
       if (!run.cjk) usedFallback ||= r.fallback;
       ok &&= r.ok;
     }

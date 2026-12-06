@@ -131,7 +131,8 @@ function RoomPage() {
 function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (round: number) => void) {
   const { s } = useSettings();
   const L = LINES[s.lang];
-  const say = (t: string) => speak(t, s.lang, s.voice, s.muted);
+  // The card's word is read in the language it's shown in (the Chinese form for Chinese-direction players).
+  const say = (t: string) => speak(t, s.lang, s.voice, s.muted, state.view === "zh" ? "zh" : "ja");
   const meP = state.players.find((p) => p.id === meId);
   const prevRole = useRef<string | undefined>(undefined);
   const warned = useRef<string>("");
