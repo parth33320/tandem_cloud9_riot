@@ -6,7 +6,7 @@ import { Chip } from "@/components/SettingsSheet";
 import { Spinner } from "@/components/Spinner";
 import { useAuth } from "@/lib/auth";
 import { DIRECTIONS, useSettings } from "@/lib/settings";
-import { getDaily, openDaily, untilNext, type DailyInfo } from "@/lib/daily";
+import { getArchive, getDaily, openDaily, untilNext, type ArchiveDay, type DailyInfo } from "@/lib/daily";
 import { warmUpOnDeviceModel } from "@/lib/ai";
 import table from "@/assets/table-felt.jpg";
 
@@ -20,16 +20,17 @@ function DailyStart() {
   const [info, setInfo] = useState<DailyInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => { void getDaily().then(setInfo).catch(() => {}); }, []);
+  const [past, setPast] = useState<ArchiveDay[]>([]);
+  useEffect(() => { void getDaily().then(setInfo).catch(() => {}); void getArchive().then((a) => setPast(a.days)).catch(() => {}); }, []);
   useEffect(() => { if (!s.forceCloud) warmUpOnDeviceModel(); }, [s.forceCloud]);
 
   const done = info?.me?.result;
   const name = (me?.username ?? s.name ?? "").slice(0, 24) || "Guest";
-  const play = async () => {
+  const play = async (day?: number) => {
     setBusy(true); setError("");
     try {
       if (name !== s.name && me) set({ name });
-      const code = await openDaily(name, s.dir);
+      const code = await openDaily(name, s.dir, day);
       void nav({ to: "/room/$code", params: { code }, replace: true });
     } catch (e) { setError((e as Error).message); setBusy(false); }
   };
@@ -51,7 +52,7 @@ function DailyStart() {
           <div className="space-y-3">
             <p className="text-lg">You played today: <b>{done.correct}/{done.total}</b> · <b>{done.score}</b> pts</p>
             <p className="text-2xl tracking-widest">{done.marks}</p>
-            <button onClick={play} disabled={busy} className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-50">
+            <button onClick={() => void play()} disabled={busy} className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-50">
               {busy ? <Spinner label="Opening…" /> : "See today's results"}
             </button>
             {info && <p className="text-xs text-muted-foreground">Next challenge in {untilNext(info.nextInMs)}</p>}
@@ -65,7 +66,7 @@ function DailyStart() {
               </div>
               <p className="mt-2 text-xs text-muted-foreground">{DIRECTIONS.find((d) => d.id === s.dir)?.hint}</p>
             </div>
-            <button onClick={play} disabled={busy} className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-50">
+            <button onClick={() => void play()} disabled={busy} className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-50">
               {busy ? <Spinner label="Dealing today's cards…" /> : "▶ Play today's challenge"}
             </button>
           </>
@@ -79,6 +80,25 @@ function DailyStart() {
           <Link to="/" className="text-primary underline">Play live with friends</Link>
         </div>
       </motion.section>
+
+      {past.length > 0 && (
+        <motion.section initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.2 }}
+          className="glass relative mt-5 w-full max-w-md rounded-3xl p-5 text-left">
+          <h2 className="text-xs uppercase tracking-[0.3em] text-muted-foreground">Past challenges</h2>
+          <p className="mt-1 text-xs text-muted-foreground">Replay any earlier day. Replays don't change your streak or the leaderboards.</p>
+          <ul className="mt-3 max-h-64 space-y-1.5 overflow-y-auto pr-1">
+            {past.map((d) => (
+              <li key={d.day}>
+                <button onClick={() => void play(d.day)} disabled={busy}
+                  className="flex w-full items-center justify-between gap-3 rounded-lg bg-secondary/50 px-3 py-2 text-sm hover:ring-1 hover:ring-primary disabled:opacity-50">
+                  <span><b>#{d.day}</b> <span className="text-muted-foreground">· {d.date}</span></span>
+                  <span className="shrink-0 text-xs">{d.mine ? <span className="tracking-widest">{d.mine.marks} {d.mine.score}</span> : <span className="text-primary">▶ Play · {d.plays} played</span>}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </motion.section>
+      )}
     </div>
   );
 }

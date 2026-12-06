@@ -13,7 +13,7 @@ export const REVEAL_SECONDS = 4;
 export const TOTAL_ROUNDS = 10;
 
 export type Role = "player" | "spectator";
-export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean };
+export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean; marks?: string };
 type ItemEvent =
   | { kind: "bomb"; from: string; fromId: string; to: string; toId: string; blocked: boolean; hitId: string | null; ms: number }
   | { kind: "shield"; from: string; fromId: string };
@@ -45,6 +45,8 @@ export type RoomState = {
   seen?: Word[] | undefined;
   /** Daily challenge: every card of the game, in order (sent on the final screen). */
   deck?: Word[] | undefined;
+  /** A past daily challenge replayed from the archive (doesn't count). */
+  archive?: boolean | undefined;
   /** Words this player got wrong (or ran out of time on) this game. */
   missed?: Word[] | undefined;
   /** A practice room deals the creator's trap words. */

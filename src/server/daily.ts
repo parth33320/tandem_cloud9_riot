@@ -6,13 +6,18 @@
 //   daily:<N>:lb       zset  userId, score = points (today's leaderboard)
 //   daily:<N>:plays    counter (everyone who finished today, guests too)
 //   daily:<N>:shared   hash  userId -> 1 (one shared comment per player per day)
+//   daily:<N>:stats    hash  "<card>:n|r|t" -> players / right / fell for the trap (on the day itself)
+//   daily:<N>:bonus    the community word of the day (card 5), or "none"
+//   daily:<N>:post     id of the day's post (the next day's recap comment goes there)
+//   daily:bonusUsed    hash  wordId -> day (a community word is featured once)
 //   streaks            hash  userId -> Streak
+//   streaks:best       zset  userId, score = longest streak (the streak leaderboard)
 //   daily:posted       last day number a daily post was made for
 import { Hono } from 'hono';
 import { context, reddit, redis } from '@devvit/web/server';
 import { WORDS } from '../client/lib/content';
 import { hash, type Word } from '../client/lib/words';
-import { HttpError, currentAccount, requireAccount, accountsById, type Account } from './data';
+import { HttpError, currentAccount, requireAccount, accountsById, approvedWords, netVotes, type Account } from './data';
 
 /** Cards in a daily challenge: short enough to play every day. */
 export const DAILY_CARDS = 5;
@@ -42,6 +47,52 @@ export function dailyWords(n: number): Word[] {
   const start = (((n - 1) * DAILY_CARDS) % ORDER.length + ORDER.length) % ORDER.length;
   return Array.from({ length: DAILY_CARDS }, (_, i) => ORDER[(start + i) % ORDER.length]!);
 }
+/**
+ * Community Word of the Day: the most upvoted approved community word that hasn't been featured yet
+ * becomes card 5 (the double-points card). It's chosen once, the first time the day is needed, and kept.
+ */
+export async function bonusWord(n: number): Promise<Word | null> {
+  const key = `daily:${n}:bonus`;
+  const read = (raw: string | undefined | null) => (raw && raw !== 'none' ? parse<Word>(raw) ?? null : null);
+  const saved = await redis.get(key);
+  if (saved) return read(saved);
+  if (n < dayNumber()) return null; // a past day that never had one
+  const [words, net, used] = await Promise.all([
+    approvedWords().catch(() => [] as Word[]), netVotes().catch(() => ({} as Record<string, number>)), redis.hGetAll('daily:bonusUsed'),
+  ]);
+  const forms = new Set(dailyWords(n).map((w) => w.form));
+  const pick = words
+    .filter((w) => !used[String(w.id)] && !forms.has(w.form))
+    .sort((a, b) => (net[String(b.id)] ?? 0) - (net[String(a.id)] ?? 0) || a.id - b.id)[0];
+  await redis.set(key, pick ? JSON.stringify(pick) : 'none', { nx: true });
+  const word = read(await redis.get(key));
+  if (word) await redis.hSet('daily:bonusUsed', { [String(word.id)]: String(n) });
+  return word;
+}
+/** The day's cards: the fixed built-in cards, with card 5 swapped for the community word of the day if there is one. */
+export async function dailyDeck(n: number): Promise<Word[]> {
+  const deck = dailyWords(n);
+  const bonus = await bonusWord(n).catch(() => null);
+  if (bonus) deck[DAILY_CARDS - 1] = bonus;
+  return deck;
+}
+
+/** How everyone did on one card today (only games played on the day count). */
+export async function countCard(n: number, card: number, right: boolean, trap: boolean) {
+  const key = `daily:${n}:stats`;
+  await redis.hIncrBy(key, `${card}:n`, 1);
+  if (right) await redis.hIncrBy(key, `${card}:r`, 1);
+  if (trap) await redis.hIncrBy(key, `${card}:t`, 1);
+}
+export type CardStat = { n: number; right: number; trap: number };
+export async function cardStats(n: number): Promise<CardStat[]> {
+  const all = await redis.hGetAll(`daily:${n}:stats`);
+  return Array.from({ length: DAILY_CARDS }, (_, i) => ({
+    n: Number(all[`${i + 1}:n`]) || 0, right: Number(all[`${i + 1}:r`]) || 0, trap: Number(all[`${i + 1}:t`]) || 0,
+  }));
+}
+const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+
 /** The same answer order for everyone on a given day and card. */
 export const dailySeed = (n: number, round: number) => hash(`tandem-daily-${n}-${round}`);
 
@@ -78,6 +129,7 @@ export async function recordDaily(acc: Account, n: number, r: { score: number; c
   const count = old.last === n ? old.count : old.last === n - 1 ? old.count + 1 : 1;
   const streak: Streak = { last: n, count, best: Math.max(old.best, count) };
   await redis.hSet('streaks', { [acc.id]: JSON.stringify(streak) });
+  await redis.zAdd('streaks:best', { member: acc.id, score: streak.best });
   await setFlair(acc.username, streak.count).catch((e: unknown) => console.error('Flair failed:', e));
   return true;
 }
@@ -108,6 +160,29 @@ async function topToday(n: number, limit = 10) {
   });
 }
 
+/** The longest streaks ever (with each player's current streak). */
+async function topStreaks(today: number, limit = 10) {
+  if (!(await redis.zCard('streaks:best'))) {
+    // Streaks saved before this board existed.
+    const all = await redis.hGetAll('streaks');
+    for (const [id, raw] of Object.entries(all)) {
+      const s = parse<Streak>(raw);
+      if (s?.best) await redis.zAdd('streaks:best', { member: id, score: s.best });
+    }
+  }
+  const rows = await redis.zRange('streaks:best', 0, limit - 1, { by: 'rank', reverse: true });
+  if (!rows.length) return [];
+  const [raw, accounts] = await Promise.all([redis.hMGet('streaks', rows.map((r) => r.member)), accountsById(rows.map((r) => r.member))]);
+  return rows.map((row, i) => {
+    const s = parse<Streak>(raw[i]);
+    const acc = accounts.get(row.member);
+    return {
+      rank: i + 1, id: row.member, username: acc?.username ?? 'redditor', avatar_url: acc?.avatar_url ?? null,
+      best: row.score, current: s && s.last >= today - 1 ? s.count : 0,
+    };
+  });
+}
+
 /** The comment a player shares: built here from the saved result, so nobody can post made-up scores. */
 const shareText = (n: number, r: DailyResult, streak: number) =>
   `Tandem Daily #${n} · ${r.correct}/${r.total} · ${r.score} pts\n\n${r.marks}${streak >= 2 ? ` · 🔥 ${streak}-day streak` : ''}`;
@@ -120,11 +195,36 @@ export const dailyTitle = (n = dayNumber()) => `Tandem Daily #${n} (${dateLabel(
 export async function postToday(force = false) {
   const n = dayNumber();
   if (!force && Number(await redis.get('daily:posted')) >= n) return null;
+  await bonusWord(n).catch((e: unknown) => console.error('Word of the day failed:', e)); // lock in today's cards
   const post = await reddit.submitCustomPost({ title: dailyTitle(n) });
   await redis.set('daily:posted', String(n));
+  await redis.set(`daily:${n}:post`, post.id);
+  await recap(n - 1, `https://www.reddit.com${post.permalink}`).catch((e: unknown) => console.error('Recap failed:', e));
   // Keep the newest challenge at the top of the community.
   await post.sticky(1).catch((e: unknown) => console.error('Sticky failed:', e));
   return post;
+}
+
+const RELATION: Record<string, string> = { true: 'True friend: same meaning', partial: 'Half friend: related meaning', false: 'False friend: different meaning' };
+
+/** When a new day starts, the app explains yesterday's words under yesterday's post and asks which one fooled people. */
+async function recap(n: number, nextUrl: string) {
+  if (n < 1) return;
+  const postId = await redis.get(`daily:${n}:post`);
+  if (!postId || !(await redis.set(`daily:${n}:recap`, '1', { nx: true }))) return;
+  const [deck, stats, plays] = await Promise.all([dailyDeck(n), cardStats(n), redis.get(`daily:${n}:plays`)]);
+  const lines = deck.map((w, i) => {
+    const st = stats[i]!;
+    const how = st.n ? ` · ${pct(st.right, st.n)}% got it right${w.relation !== 'true' ? `, ${pct(st.trap, st.n)}% fell for the trap` : ''}` : '';
+    return `${i + 1}. **${w.form}** (${w.reading} / ${w.pinyin}): Japanese *${w.ja}* · Chinese *${w.zh}*. ${RELATION[w.relation] ?? ''}${how}${w.by ? ` · community word by u/${w.by}` : ''}`;
+  });
+  const text = [
+    `**Tandem Daily #${n}: the answers**${Number(plays) ? ` (${plays} played)` : ''}`,
+    lines.join('\n\n'),
+    `Which one fooled you? Tell us below.\n\nTandem Daily #${n + 1} is up now: ${nextUrl}`,
+  ].join('\n\n');
+  const comment = await reddit.submitComment({ id: postId as `t3_${string}`, text });
+  await comment.distinguish(true).catch((e: unknown) => console.error('Pin recap failed:', e));
 }
 
 // ---- Routes ---------------------------------------------------------------------------
@@ -132,8 +232,15 @@ export async function postToday(force = false) {
 export const daily = new Hono();
 
 // Today's challenge: number, date, your result and streak, and the top players.
+/** A day from the request (?day=N), or today. Only days that have started. */
+const askedDay = (v: string | undefined) => {
+  const today = dayNumber(), n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= today ? n : today;
+};
+
 daily.get('/', async (c) => {
-  const n = dayNumber();
+  const today = dayNumber();
+  const n = askedDay(c.req.query('day'));
   const acc = await currentAccount();
   const [mine, streak, top, plays] = await Promise.all([
     acc ? redis.hGet(resKey(n), acc.id).then((r) => parse<DailyResult>(r) ?? null) : null,
@@ -141,13 +248,29 @@ daily.get('/', async (c) => {
     topToday(n),
     redis.get(`daily:${n}:plays`).then((v) => Number(v) || 0),
   ]);
+  const [stats, streaks] = await Promise.all([cardStats(n), topStreaks(today)]);
   const rank = acc && mine ? ((await redis.zRank(lbKey(n), acc.id)) ?? null) : null;
   const total = await redis.zCard(lbKey(n));
   return c.json({
-    day: n, date: dateLabel(n), cards: DAILY_CARDS, nextInMs: msToNextDay(), plays,
+    day: n, today, date: dateLabel(n), cards: DAILY_CARDS, nextInMs: msToNextDay(), plays, stats, streaks,
     me: acc ? { result: mine, streak: streak?.count ?? 0, best: streak?.best ?? 0, rank: rank === null ? null : total - rank, shared: !!(await redis.hGet(`daily:${n}:shared`, acc.id)) } : null,
     top,
   });
+});
+
+// Past challenges: replay any earlier day (it doesn't count toward streaks or the boards).
+daily.get('/archive', async (c) => {
+  const today = dayNumber();
+  const acc = await currentAccount();
+  const days = Array.from({ length: Math.min(60, today - 1) }, (_, i) => today - 1 - i);
+  const rows = await Promise.all(days.map(async (n) => {
+    const [plays, mine] = await Promise.all([
+      redis.get(`daily:${n}:plays`).then((v) => Number(v) || 0),
+      acc ? redis.hGet(resKey(n), acc.id).then((r) => parse<DailyResult>(r) ?? null) : null,
+    ]);
+    return { day: n, date: dateLabel(n), plays, mine: mine && { score: mine.score, correct: mine.correct, total: mine.total, marks: mine.marks } };
+  }));
+  return c.json({ days: rows });
 });
 
 // Share your result as a comment on this post (posted as you, or by the app on your behalf if that isn't allowed).

@@ -18,7 +18,7 @@ menu.post('/post-create', async (c) => {
 
 // Moderators: reset community words, votes, scores and trap lists (built-in words stay). Replaces the old admin page.
 menu.post('/reset', async (c) => {
-  const keys = ['cw', 'cw:form', 'cw:net', 'cw:next', 'misses', 'lb:zh2ja', 'lb:ja2zh', 'lb:en', 'streaks'];
+  const keys = ['cw', 'cw:form', 'cw:net', 'cw:next', 'misses', 'lb:zh2ja', 'lb:ja2zh', 'lb:en', 'streaks', 'streaks:best', 'daily:bonusUsed'];
   const players = Object.keys(await redis.hGetAll('players'));
   for (const id of players) keys.push(`votes:${id}`, `missed:${id}`, `scores:${id}`);
   await redis.del(...keys);

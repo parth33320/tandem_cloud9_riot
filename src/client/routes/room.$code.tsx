@@ -24,7 +24,7 @@ import { SiteNav } from "@/components/PageShell";
 import { MASTER_AFTER } from "@/lib/api";
 import { HINT_COST, HINT_LABEL, HINT_ORDER, ITEM_COST, eliminated, pointsFor, streakBonus, type HintKind } from "@/lib/hints";
 import { generateContextSentence, generateLanguageMnemonic, type AiResult } from "@/lib/ai";
-import { getDaily, shareDaily, untilNext, type DailyInfo } from "@/lib/daily";
+import { getDaily, percent, shareDaily, untilNext, type CardStat, type DailyInfo } from "@/lib/daily";
 import table from "@/assets/table-felt.jpg";
 
 export const Route = createFileRoute("/room/$code")({
@@ -92,7 +92,7 @@ function RoomPage() {
         <Link to="/" className="font-display text-2xl font-bold gold-text">Tandem</Link>
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs sm:gap-3 sm:text-sm">
           {state.daily ? (
-            <span className="glass rounded-full px-3 py-1.5 font-semibold text-primary sm:px-4">📅 Tandem Daily #{state.daily}</span>
+            <span className="glass rounded-full px-3 py-1.5 font-semibold text-primary sm:px-4">📅 Tandem Daily #{state.daily}{state.archive ? " · replay" : ""}</span>
           ) : (<>
             <span className="rounded-full bg-success px-3 py-1.5 text-background">● Live room</span>
             <span className="glass rounded-full px-3 py-1.5 tracking-widest sm:px-4">ROOM {code}</span>
@@ -117,6 +117,7 @@ function RoomPage() {
           (isSpectator
             ? <SpectatorView state={state} meName={name} onChat={sendChat} />
             : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} />)}
+        {state.phase === "reveal" && state.daily && !state.archive && <DailyCardStat day={state.daily} round={state.round} relation={state.word?.relation} />}
         {state.phase === "reveal" && <NextBar state={state} meId={me.id} onNext={next} />}
         {showChat && <PlayerChat chat={state.chat} onSend={sendChat} open={chatOpen} setOpen={setChatOpen} />}
         {state.phase === "final" && (state.daily ? <DailyFinal state={state} meId={me.id} /> : <Final state={state} meId={me.id} onRematch={rematch} />)}
@@ -834,18 +835,20 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
   const meP = state.players.find((p) => p.id === meId);
   useEffect(() => {
     let alive = true;
-    const load = () => getDaily().then((d) => { if (alive) setInfo(d); }).catch(() => {});
+    const load = () => getDaily(state.daily).then((d) => { if (alive) setInfo(d); }).catch(() => {});
     void load();
     // The server saves the result just after the last card; reload when it says so (and once more, in case that message was missed).
     const again = setTimeout(load, 2500);
     window.addEventListener("tandem-daily-saved", load);
     return () => { alive = false; clearTimeout(again); window.removeEventListener("tandem-daily-saved", load); };
   }, []);
-  const result = info?.me?.result;
+  // An archive replay shows this game's score; a game on the day shows the saved result.
+  const archive = !!state.archive;
+  const result = archive ? null : info?.me?.result;
   const score = result?.score ?? meP?.score ?? 0;
   const total = result?.total ?? state.total ?? 5;
-  const correct = result?.correct ?? (state.seen?.length ?? total) - (state.missed?.length ?? 0);
-  const marks = result?.marks ?? "";
+  const marks = result?.marks ?? meP?.marks ?? "";
+  const correct = result?.correct ?? (marks ? Array.from(marks).filter((m) => m === "🟩").length : (state.seen?.length ?? total) - (state.missed?.length ?? 0));
   // Use the full deck and the saved marks, so a reload mid-game doesn't shrink the meter or hide missed words.
   const deck = state.deck?.length ? state.deck : state.seen ?? [];
   const markList = Array.from(marks);
@@ -859,7 +862,7 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
   const verdict = correct === total ? "Flawless!" : correct >= total - 1 ? "So close!" : correct >= Math.ceil(total / 2) ? "Nicely done" : "Tricky ones today";
   return (
     <motion.div initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.7 }} className="mx-auto mt-6 max-w-xl px-4 pb-12 text-center">
-      <p className="text-xs uppercase tracking-[0.4em] text-muted-foreground">Tandem Daily #{state.daily}{info ? ` · ${info.date}` : ""}</p>
+      <p className="text-xs uppercase tracking-[0.4em] text-muted-foreground">Tandem Daily #{state.daily}{info ? ` · ${info.date}` : ""}{archive ? " · replay" : ""}</p>
       <h2 className="gold-text mt-2 font-display text-6xl font-bold">{verdict}</h2>
       <div className="glass mx-auto mt-6 rounded-3xl p-6">
         <div className="flex items-end justify-center gap-6">
@@ -867,13 +870,17 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
           <div><b className="gold-text font-display text-6xl">{score}</b><p className="text-xs uppercase tracking-widest text-muted-foreground">points</p></div>
         </div>
         {marks && <p className="mt-4 text-3xl tracking-[0.2em]">{marks}</p>}
-        {info?.me && (
+        {archive ? (
+          <p className="mt-4 text-sm text-muted-foreground">A replay from the archive: it doesn't change your streak or the leaderboards.{info?.me?.result ? <> On the day you scored <b>{info.me.result.correct}/{info.me.result.total}</b> · <b>{info.me.result.score}</b> pts.</> : null}</p>
+        ) : info?.me && (
           <p className="mt-4 text-lg">
             {info.me.streak >= 1 ? <>🔥 <b>{info.me.streak}-day streak</b>{info.me.best > info.me.streak ? <span className="text-sm text-muted-foreground"> · best {info.me.best}</span> : null}</> : null}
             {info.me.rank ? <span className="ml-3 text-sm text-muted-foreground">#{info.me.rank} of {info.top.length >= 10 ? "today's players" : info.plays}</span> : null}
           </p>
         )}
-        {account ? (
+        {archive ? (
+          <Link to="/daily" className="mt-5 block w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110">▶ Today's challenge</Link>
+        ) : account ? (
           <button type="button" onClick={share} disabled={sharing || shared || !!info?.me?.shared || !result}
             className="mt-5 w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-60">
             {shared || info?.me?.shared ? "✓ Shared in the comments" : sharing ? "Sharing…" : !result ? "Saving your result…" : "💬 Share my result in the comments"}
@@ -888,7 +895,7 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
 
       {info && info.top.length > 0 && (
         <div className="glass mx-auto mt-6 rounded-2xl p-5 text-left">
-          <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">Today's top players · {info.plays} played</h3>
+          <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">{archive ? `Top players on #${state.daily}` : "Today's top players"} · {info.plays} played</h3>
           <ol className="space-y-1.5">
             {info.top.map((r) => (
               <li key={r.id} className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${r.id === account?.id ? "bg-primary/20 ring-1 ring-primary" : "bg-secondary/50"}`}>
@@ -904,6 +911,8 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
         </div>
       )}
 
+      {deck.length > 0 && <DailyCards deck={deck} marks={Array.from(marks)} stats={info?.stats ?? []} />}
+      {info && info.streaks.length > 0 && <StreakBoard rows={info.streaks} meId={account?.id} />}
       <SimilarityMeter seen={deck} />
       <TrapWords missed={missed} />
       <nav aria-label="What next" className="mt-8 flex flex-wrap justify-center gap-2">
@@ -912,6 +921,71 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
         <Link to="/words" className="glass rounded-xl px-5 py-3 font-semibold hover:ring-2 hover:ring-primary">📚 Add a word</Link>
       </nav>
     </motion.div>
+  );
+}
+
+/** "62% got this right today": how everyone did on the card that was just revealed. */
+function DailyCardStat({ day, round, relation }: { day: number; round: number; relation?: string | undefined }) {
+  const [stat, setStat] = useState<CardStat | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setStat(null);
+    // Your own answer is counted a moment after the reveal.
+    const t = setTimeout(() => { void getDaily(day).then((d) => { if (alive) setStat(d.stats[round - 1] ?? null); }).catch(() => {}); }, 900);
+    return () => { alive = false; clearTimeout(t); };
+  }, [day, round]);
+  if (!stat?.n) return null;
+  const right = percent(stat.right, stat.n), trap = percent(stat.trap, stat.n);
+  return (
+    <motion.p initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="glass relative z-20 mx-auto mb-4 w-fit max-w-xl rounded-full px-5 py-2 text-center text-sm">
+      👥 <b>{right}%</b> of today's players got this right{relation !== "true" && trap ? <> · <b>{trap}%</b> fell for the trap</> : null}
+    </motion.p>
+  );
+}
+
+/** Today's five cards with your mark and how everyone did. */
+function DailyCards({ deck, marks, stats }: { deck: Word[]; marks: string[]; stats: CardStat[] }) {
+  return (
+    <div className="glass mx-auto mt-6 rounded-2xl p-5 text-left">
+      <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">The cards · how everyone did</h3>
+      <ol className="space-y-3">
+        {deck.map((w, i) => {
+          const st = stats[i], right = st ? percent(st.right, st.n) : null, trap = st ? percent(st.trap, st.n) : null;
+          return (
+            <li key={w.id} className="flex items-start gap-3">
+              <span className="mt-1 shrink-0 text-lg">{marks[i] ?? "▫️"}</span>
+              <span className="shrink-0 whitespace-nowrap font-['Noto_Serif_JP'] text-2xl font-semibold">{w.form}</span>
+              <span className="min-w-0 text-sm">
+                <b>JP</b> {w.ja} · <b>ZH</b> {w.zh} <span className="text-muted-foreground">· {RELATION_LABEL[w.relation as keyof typeof RELATION_LABEL] ?? w.relation}</span>
+                {w.by && <span className="block text-xs text-primary">Community word of the day by u/{w.by}</span>}
+                {right !== null && <span className="block text-xs text-muted-foreground">{right}% got it right{w.relation !== "true" && trap ? ` · ${trap}% fell for the trap` : ""}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+/** The longest daily streaks. */
+function StreakBoard({ rows, meId }: { rows: { rank: number; id: string; username: string; avatar_url: string | null; best: number; current: number }[]; meId?: string | undefined }) {
+  return (
+    <div className="glass mx-auto mt-6 rounded-2xl p-5 text-left">
+      <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">🔥 Longest streaks</h3>
+      <ol className="space-y-1.5">
+        {rows.map((r) => (
+          <li key={r.id} className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${r.id === meId ? "bg-primary/20 ring-1 ring-primary" : "bg-secondary/50"}`}>
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="w-6 shrink-0 text-right">{r.rank}.</span>
+              {r.avatar_url ? <img src={r.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full bg-secondary object-cover" /> : <span className="h-7 w-7 shrink-0 rounded-full bg-secondary" />}
+              <span className="truncate">u/{r.username}</span>
+            </span>
+            <span className="shrink-0 text-right"><b>{r.best} days</b>{r.current > 0 && r.current < r.best ? <span className="text-xs text-muted-foreground"> · now {r.current}</span> : null}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 

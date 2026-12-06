@@ -10,7 +10,9 @@ export function HowToPlay({ compact = false }: { compact?: boolean }) {
       <Step n={1} title="Take a seat">
         Choose what you already know: <b>Chinese</b>, <b>Japanese</b>, or <b>neither</b>.
         Every day there's a new <b>Tandem Daily</b>: 5 cards, the same for everyone. Press <b>Play today's challenge</b>,
-        keep your 🔥 streak going, and share your result in the comments.
+        keep your 🔥 streak going, and share your result in the comments. After each card you see how many of today's players got it right
+        or fell for the trap. Card 5 can be the <b>community word of the day</b>, the most upvoted word players suggested. Missed a day? Replay it from
+        <b> Past challenges</b> (replays don't change your streak).
         To play live with friends, press <b>Create a room</b> and send the room code, or type a friend's code and press <b>Join</b>.
         The person who created the room starts the game when everyone is seated.
       </Step>

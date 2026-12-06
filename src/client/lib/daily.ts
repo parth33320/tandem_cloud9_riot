@@ -5,13 +5,23 @@ import type { Direction } from "./content";
 
 export type DailyResult = { username: string; avatar_url: string | null; score: number; correct: number; total: number; marks: string; dir: string; at: string };
 export type DailyRow = { rank: number; id: string; username: string; avatar_url: string | null; score: number; correct: number; total: number; marks: string };
+export type CardStat = { n: number; right: number; trap: number };
+export type StreakRow = { rank: number; id: string; username: string; avatar_url: string | null; best: number; current: number };
+export type ArchiveDay = { day: number; date: string; plays: number; mine: { score: number; correct: number; total: number; marks: string } | null };
 export type DailyInfo = {
-  day: number; date: string; cards: number; nextInMs: number; plays: number;
+  day: number; today: number; date: string; cards: number; nextInMs: number; plays: number;
+  /** How everyone did on each card (games played on the day). */
+  stats: CardStat[];
+  /** The longest daily streaks. */
+  streaks: StreakRow[];
   me: { result: DailyResult | null; streak: number; best: number; rank: number | null; shared: boolean } | null;
   top: DailyRow[];
 };
 
-export const getDaily = () => api<DailyInfo>("/daily");
+export const getDaily = (day?: number) => api<DailyInfo>(day ? `/daily?day=${day}` : "/daily");
+export const getArchive = () => api<{ days: ArchiveDay[] }>("/daily/archive");
+/** "62%" of a count, or null with nobody counted yet. */
+export const percent = (a: number, b: number) => (b ? Math.round((a / b) * 100) : null);
 export const shareDaily = () => api<{ ok: true }>("/daily/share", { method: "POST" });
 
 /** This browser's player id: a logged-in Redditor's own id, or a guest id kept in this browser. */
@@ -27,9 +37,9 @@ export function playerId(): string {
 }
 
 /** Opens today's table for this player and returns its room code (the same code all day). */
-export async function openDaily(name: string, dir: Direction): Promise<string> {
+export async function openDaily(name: string, dir: Direction, day?: number): Promise<string> {
   const id = playerId();
-  const { code } = await api<{ code: string }>("/rooms/daily", { method: "POST", body: { playerId: id, name, dir } });
+  const { code } = await api<{ code: string }>("/rooms/daily", { method: "POST", body: { playerId: id, name, dir, day } });
   // The room page reuses this seat, so the table knows it's you.
   try { localStorage.setItem(`tandem-seat-${code}`, JSON.stringify({ id, name })); } catch {}
   return code;

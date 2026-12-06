@@ -20,12 +20,14 @@
 3. You get **5 cards**, the **same 5 for everyone today**. Each card shows a word; pick its meaning from four choices before the 20-second timer runs out.
 4. **Watch for the trap.** On a false friend, one of the wrong choices is always the meaning from the *other* language.
 5. After each card you see whether the word is a **True friend** (same meaning), **Half friend** (related meaning) or **False friend** (a trap), with both readings and meanings.
-6. At the end you get your **result card**:
+6. After each card you also see **how many of today's players got it right, and how many fell for the trap**.
+7. At the end you get your **result card**:
    - score and 🟩🟥 marks
    - your 🔥 **daily streak** and your rank among today's players
    - a **Share my result in the comments** button
+   - every card with **how all of today's players did** on it, and the 🔥 **longest streaks** board
 
-A new challenge and a new post arrive every day at midnight US Eastern time.
+A new challenge and a new post arrive every day at midnight US Eastern time. Missed a day? Replay it from **Past challenges** (replays don't change your streak or the boards).
 
 ### Scoring
 | | |
@@ -49,7 +51,11 @@ Press **Create a room** and share the invite link, or type a friend's room code 
 ### Daily content
 - One **shared daily challenge**: 5 cards, the same for everyone, drawn from a 340-word Chinese–Japanese deck without repeats for months.
 - A **new post every day**, created automatically by the app's scheduler and pinned to the top of the community.
-- **Daily streaks**, a **daily leaderboard**, and a countdown to the next challenge.
+- **Daily streaks**, a **daily leaderboard**, a **longest-streaks board**, and a countdown to the next challenge.
+- **Live card stats:** "62% of today's players got this right · 25% fell for the trap".
+- **Community Word of the Day:** the most upvoted word that players suggested becomes card 5 (the double-points card), credited to its author.
+- **Daily recap:** when a new day starts, the app posts a pinned comment under yesterday's post explaining all five words with how everyone did, and asks "Which one fooled you?"
+- **Archive:** every past challenge can be replayed.
 
 ### Built for Reddit
 - **Reddit identity:** no sign-up. Logged-in Redditors keep their streak, scores and trap words. Visitors who aren't logged in can still play.

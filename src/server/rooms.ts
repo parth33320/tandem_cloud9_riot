@@ -15,7 +15,7 @@ import {
   HttpError, approvedWords, currentAccount, recordMiss, recordPracticeRight, saveScore, trapWords, accountsById, DIRS, type Direction,
 } from './data';
 import { fromRow, hash } from '../client/lib/words';
-import { DAILY_CARDS, countGuestPlay, dailySeed, dailyWords, dayNumber, recordDaily } from './daily';
+import { DAILY_CARDS, countCard, countGuestPlay, dailyDeck, dailySeed, dayNumber, recordDaily } from './daily';
 
 type L = {
   ITEM_COST: { bomb: number; shield: number }; INK_MS: number; HIDE_LAST: number; REACTIONS: string[]; HINT_COST: Record<string, number>; MASTER_AFTER: number;
@@ -62,6 +62,8 @@ type Stored = {
   daily?: number;
   /** Cards in this game (daily challenges are shorter). */
   total?: number;
+  /** A past daily challenge replayed from the archive (doesn't count toward streaks, boards or stats). */
+  archive?: boolean;
 };
 /** The room as room-logic.js expects it (players in a Map, `done` as a Set). */
 type Room = Omit<Stored, 'players' | 'done'> & { players: Map<string, Seat>; done: Set<string> };
@@ -77,6 +79,8 @@ const seatChannel = (code: string, id: string) => `tandem_${safe(code)}_p_${safe
 const tot = (r: { total?: number | undefined }) => r.total ?? TOTAL;
 /** Daily challenges are played alone, so scores never "go dark". */
 const hiddenNow = (r: Room) => !r.daily && R.scoresHidden(r, tot(r));
+/** A daily game counts (streak, boards, card stats) only when played on its own day, not from the archive. */
+const counts = (r: { daily?: number | undefined; archive?: boolean | undefined }) => !!r.daily && !r.archive && r.daily === dayNumber();
 const cleanCode = (c: unknown) => String(c ?? '').slice(0, 8).toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 function newRoom(code: string): Stored {
@@ -108,7 +112,8 @@ function publicState(r: Room, viewerId: string | null = null) {
     v: r.v, code: r.code, phase: r.phase === 'dealing' ? 'waiting' : r.phase, round: r.round, deadline: r.deadline, reading: !!r.reading,
     readUntil: r.readUntil, creatorId: r.creatorId ?? undefined, practice: !!r.practiceFor, total: tot(r), daily: r.daily,
     // The daily result screen lists every card of the game, even if this browser joined partway through.
-    deck: r.daily && r.phase === 'final' ? r.seenIds.map((id) => WORDS.find((w) => w.id === id)).filter(Boolean) : undefined,
+    deck: r.daily && r.phase === 'final' ? r.seenIds.map((id) => WORDS.find((w) => w.id === id) ?? Object.values(r.queue).find((w) => w.id === id)).filter(Boolean) : undefined,
+    archive: r.daily ? !counts(r) : undefined,
     // Same card for everyone; the right answers stay hidden until the reveal.
     content: r.content ? { word: r.content.word, options: r.content.options, drop: r.content.drop, zh: { options: r.content.zh.options, drop: r.content.zh.drop } } : undefined,
     correct: r.phase === 'question' ? -1 : r.correct,
@@ -149,9 +154,20 @@ function endRound(r: Room, fx: Effect[]) {
   const held = r.heldChat; r.heldChat = [];
   for (const m of held) fx.push(() => push(tableChannel(r.code), { t: 'chat', m }));
   const word = r.content?.word;
+  const live = counts(r);
   for (const p of r.players.values()) {
     if (p.role !== 'player') continue;
     p.played = (p.played ?? 0) + 1;
+    if (live && word && r.content) {
+      // Today's "how many got it right / fell for the trap" numbers.
+      const zh = p.dir === 'ja2zh' || (p.dir === 'en' && p.lang === 'zh');
+      const options = zh ? r.content.zh.options : r.content.options;
+      const trapText = word.relation === 'true' ? null : zh ? word.ja : word.zh;
+      const right = p.choice === R.rightFor(r, p);
+      const trap = !right && p.choice !== null && !!trapText && options[p.choice] === trapText;
+      const n = r.daily!, round = r.round;
+      fx.push(() => countCard(n, round, right, trap));
+    }
     if (p.choice === R.rightFor(r, p)) {
       p.streak = (p.streak ?? 0) + 1; p.bestStreak = Math.max(p.bestStreak ?? 0, p.streak);
       p.gain = R.roundPoints(p.hints, p.streak, r.round >= tot(r));
@@ -185,6 +201,7 @@ function finish(r: Room, fx: Effect[]) {
 /** Daily challenge: the player's result goes on today's board, streak and flair (once per day). */
 function finishDaily(r: Room, fx: Effect[]) {
   const n = r.daily!;
+  if (!counts(r)) return; // archive replays are just for fun
   for (const p of r.players.values()) {
     if (p.role !== 'player' || !p.played) continue;
     const seat = { ...p };
@@ -296,12 +313,14 @@ rooms.post('/', async (c) => {
 // Coming back later the same day reopens the same table (or its result).
 rooms.post('/daily', async (c) => {
   const b = await body(c), id = seatId(b);
-  const n = dayNumber();
-  const code = 'D' + (hash(`daily-${n}-${id}`) % 32 ** 6).toString(32).toUpperCase().padStart(6, '0').replace(/[^A-Z0-9]/g, '');
+  const today = dayNumber(), want = Number(b['day']);
+  // An earlier day can be replayed from the archive.
+  const n = Number.isInteger(want) && want >= 1 && want < today ? want : today;
+  const code = (n < today ? 'A' : 'D') + (hash(`daily-${n}-${id}`) % 32 ** 6).toString(32).toUpperCase().padStart(6, '0').replace(/[^A-Z0-9]/g, '');
   if (!(await redis.exists(roomKey(code)))) {
     const room = newRoom(code);
-    room.daily = n; room.total = DAILY_CARDS;
-    dailyWords(n).forEach((w, i) => { room.queue[String(i + 1)] = w; });
+    room.daily = n; room.total = DAILY_CARDS; room.archive = n < today;
+    (await dailyDeck(n)).forEach((w, i) => { room.queue[String(i + 1)] = w; });
     // Only the first request creates it, so two taps can't make two different tables.
     await redis.set(roomKey(code), JSON.stringify(room), { expiration: new Date(Date.now() + ROOM_TTL * 1000), nx: true });
   }
