@@ -1,4 +1,8 @@
-import { reddit } from '@devvit/web/server';
+import { postToday } from './daily';
 
-export const createPost = async () =>
-  reddit.submitCustomPost({ title: 'Tandem: Chinese × Japanese false friends. Can you spot the trap?' });
+/** A new post for today's Tandem Daily (a moderator can always add one, even if today's already exists). */
+export const createPost = async () => {
+  const post = await postToday(true);
+  if (!post) throw new Error('No post was created.');
+  return post;
+};

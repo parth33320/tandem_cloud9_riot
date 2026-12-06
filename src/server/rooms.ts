@@ -14,7 +14,8 @@ import { getJSON, mutateJSON, Conflict } from './store';
 import {
   HttpError, approvedWords, currentAccount, recordMiss, recordPracticeRight, saveScore, trapWords, accountsById, DIRS, type Direction,
 } from './data';
-import { fromRow } from '../client/lib/words';
+import { fromRow, hash } from '../client/lib/words';
+import { DAILY_CARDS, countGuestPlay, dailySeed, dailyWords, dayNumber, recordDaily } from './daily';
 
 type L = {
   ITEM_COST: { bomb: number; shield: number }; INK_MS: number; HIDE_LAST: number; REACTIONS: string[]; HINT_COST: Record<string, number>; MASTER_AFTER: number;
@@ -27,7 +28,7 @@ type L = {
 };
 const R = logic as unknown as L;
 
-const ROUND_MS = 20000, READ_CAP_MS = 12000, TOTAL = 10, LEAD_MS = 1500; // TOTAL must match TOTAL_ROUNDS in src/client/lib/room.ts
+const ROUND_MS = 20000, READ_CAP_MS = 12000, TOTAL = 10, LEAD_MS = 1500; // TOTAL must match TOTAL_ROUNDS in src/client/lib/room.ts (daily challenges use DAILY_CARDS)
 /** A seat counts as "at the table" if it sent a heartbeat this recently (seats beat every 4 s). */
 const ONLINE_MS = 15000;
 /** Rooms are forgotten a day after their last change. */
@@ -40,6 +41,8 @@ type Seat = {
   score: number; choice: number | null; hints: string[]; hintsTotal: number;
   streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; correct?: number; played?: number;
   shield?: boolean; bombRound?: number; itemsUsed?: number; lastReact?: number;
+  /** Daily challenge: 🟩 / 🟥 per card, for the shared result. */
+  marks?: string;
   /** Reddit user id of a logged-in player (saves scores and trap words). */
   accountId: string | null;
   /** Last heartbeat. */
@@ -55,6 +58,10 @@ type Stored = {
   deadline: number; readUntil: number; reading: boolean; correct: number; content: Content | null;
   done: string[]; seenIds: number[]; queue: Record<string, Word>; practiceFor: string | null;
   heldChat: Msg[]; games: number; v: number;
+  /** Daily challenge number (one player, the day's fixed cards). */
+  daily?: number;
+  /** Cards in this game (daily challenges are shorter). */
+  total?: number;
 };
 /** The room as room-logic.js expects it (players in a Map, `done` as a Set). */
 type Room = Omit<Stored, 'players' | 'done'> & { players: Map<string, Seat>; done: Set<string> };
@@ -67,6 +74,9 @@ const safe = (s: string) => s.replace(/[^a-zA-Z0-9_]/g, '');
 const tableChannel = (code: string) => `tandem_${safe(code)}`;
 const watcherChannel = (code: string) => `tandem_${safe(code)}_w`;
 const seatChannel = (code: string, id: string) => `tandem_${safe(code)}_p_${safe(id)}`;
+const tot = (r: { total?: number | undefined }) => r.total ?? TOTAL;
+/** Daily challenges are played alone, so scores never "go dark". */
+const hiddenNow = (r: Room) => !r.daily && R.scoresHidden(r, tot(r));
 const cleanCode = (c: unknown) => String(c ?? '').slice(0, 8).toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 function newRoom(code: string): Stored {
@@ -93,15 +103,15 @@ function seatId(body: { playerId?: unknown }): string {
 type Effect = () => Promise<unknown>;
 
 function publicState(r: Room, viewerId: string | null = null) {
-  const hidden = R.scoresHidden(r, TOTAL);
+  const hidden = hiddenNow(r);
   return {
     v: r.v, code: r.code, phase: r.phase === 'dealing' ? 'waiting' : r.phase, round: r.round, deadline: r.deadline, reading: !!r.reading,
-    readUntil: r.readUntil, creatorId: r.creatorId ?? undefined, practice: !!r.practiceFor,
+    readUntil: r.readUntil, creatorId: r.creatorId ?? undefined, practice: !!r.practiceFor, total: tot(r), daily: r.daily,
     // Same card for everyone; the right answers stay hidden until the reveal.
     content: r.content ? { word: r.content.word, options: r.content.options, drop: r.content.drop, zh: { options: r.content.zh.options, drop: r.content.zh.drop } } : undefined,
     correct: r.phase === 'question' ? -1 : r.correct,
     correctZh: r.phase === 'question' || !r.content ? -1 : r.content.zh.correct,
-    hiddenFrom: TOTAL - R.HIDE_LAST + 1,
+    hiddenFrom: r.daily ? undefined : tot(r) - R.HIDE_LAST + 1,
     players: [...r.players.values()].map(({ socketId: _s, accountId, seen: _seen, online, lastReact: _l, ...p }) =>
       R.playerView({ ...p, signedIn: !!accountId, online }, viewerId, hidden)),
   };
@@ -110,7 +120,8 @@ function publicState(r: Room, viewerId: string | null = null) {
 // ---- Game flow (mirrors the original server) -----------------------------------------------
 
 function startRound(r: Room, round: number, lead: number, pool: Word[]) {
-  const n = Math.floor(Math.random() * 1e9);
+  // Daily challenges deal the same answer order to everyone.
+  const n = r.daily ? dailySeed(r.daily, round) : Math.floor(Math.random() * 1e9);
   const pick = r.queue[String(round)];
   // Random shuffle that never repeats a card in a game; community or trap words land on their chosen rounds.
   const content = pick && !r.seenIds.includes(pick.id) ? dealWord(pick, pool, n) : dealRound(n, r.seenIds, pool);
@@ -122,7 +133,7 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
     if (p.role === 'spectator') p.role = 'player';
     // "Know neither" players get a random language on each card. They can't switch, because comparing
     // the Japanese and Chinese answer lists would give the answer away.
-    if (p.dir === 'en') p.lang = Math.random() < 0.5 ? 'ja' : 'zh';
+    if (p.dir === 'en') p.lang = (r.daily ? hash(`${n}-lang`) % 2 === 0 : Math.random() < 0.5) ? 'ja' : 'zh';
   }
 }
 function beginClock(r: Room) {
@@ -141,12 +152,14 @@ function endRound(r: Room, fx: Effect[]) {
     p.played = (p.played ?? 0) + 1;
     if (p.choice === R.rightFor(r, p)) {
       p.streak = (p.streak ?? 0) + 1; p.bestStreak = Math.max(p.bestStreak ?? 0, p.streak);
-      p.gain = R.roundPoints(p.hints, p.streak, r.round >= TOTAL);
+      p.gain = R.roundPoints(p.hints, p.streak, r.round >= tot(r));
       p.score += p.gain; p.correct = (p.correct ?? 0) + 1;
+      if (r.daily) p.marks = (p.marks ?? '') + '🟩';
       if (r.practiceFor && p.accountId && word) fx.push(() => practiceRight(r.code, p, word));
       continue;
     }
     p.lostStreak = p.streak ?? 0; p.streak = 0; p.gain = 0;
+    if (r.daily) p.marks = (p.marks ?? '') + '🟥';
     // A wrong answer (or no answer) automatically goes on a logged-in player's trap list.
     if (p.accountId && word) { const uid = p.accountId; fx.push(() => recordMiss(uid, word.id)); }
   }
@@ -155,6 +168,7 @@ function finish(r: Room, fx: Effect[]) {
   r.phase = 'final';
   // Logged-in players' games go on the leaderboard. Practice games don't: they're made of your hardest words.
   if (r.practiceFor) return;
+  if (r.daily) { finishDaily(r, fx); return; }
   for (const p of r.players.values()) {
     if (!p.accountId || !p.played) continue;
     const seat = { ...p };
@@ -163,6 +177,20 @@ function finish(r: Room, fx: Effect[]) {
       if (!acc) return;
       await saveScore(acc, DIRS.includes(seat.dir) ? seat.dir : 'zh2ja', Math.max(0, seat.score), seat.correct ?? 0, seat.played ?? 1);
       await push(seatChannel(r.code, seat.id), { t: 'saved', score: seat.score });
+    });
+  }
+}
+/** Daily challenge: the player's result goes on today's board, streak and flair (once per day). */
+function finishDaily(r: Room, fx: Effect[]) {
+  const n = r.daily!;
+  for (const p of r.players.values()) {
+    if (p.role !== 'player' || !p.played) continue;
+    const seat = { ...p };
+    fx.push(async () => {
+      if (!seat.accountId) return countGuestPlay(n);
+      const acc = (await accountsById([seat.accountId])).get(seat.accountId);
+      if (acc) await recordDaily(acc, n, { score: seat.score, correct: seat.correct ?? 0, marks: seat.marks ?? '', dir: seat.dir });
+      return push(seatChannel(r.code, seat.id), { t: 'daily' });
     });
   }
 }
@@ -217,7 +245,7 @@ async function withRoom(code: string, playerId: string | null, act: (r: Room, fx
   const r = hydrate(value!);
   if (changed) {
     // While scores are hidden each seat must get its own copy: ask everyone to fetch theirs.
-    const msg = R.scoresHidden(r, TOTAL) ? { t: 'sync' } : { t: 'state', s: publicState(r) };
+    const msg = hiddenNow(r) ? { t: 'sync' } : { t: 'state', s: publicState(r) };
     fx.unshift(() => push(tableChannel(code), msg));
   }
   await Promise.allSettled(fx.map((f) => f().catch((e: unknown) => console.error('Room follow-up failed:', e))));
@@ -262,6 +290,22 @@ rooms.post('/', async (c) => {
   return c.json({ code, practice: !!room.practiceFor }, 201);
 });
 
+// Today's daily challenge for this player: one table per player per day, with the day's fixed cards.
+// Coming back later the same day reopens the same table (or its result).
+rooms.post('/daily', async (c) => {
+  const b = await body(c), id = seatId(b);
+  const n = dayNumber();
+  const code = 'D' + (hash(`daily-${n}-${id}`) % 32 ** 6).toString(32).toUpperCase().padStart(6, '0').replace(/[^A-Z0-9]/g, '');
+  if (!(await redis.exists(roomKey(code)))) {
+    const room = newRoom(code);
+    room.daily = n; room.total = DAILY_CARDS;
+    dailyWords(n).forEach((w, i) => { room.queue[String(i + 1)] = w; });
+    // Only the first request creates it, so two taps can't make two different tables.
+    await redis.set(roomKey(code), JSON.stringify(room), { expiration: new Date(Date.now() + ROOM_TTL * 1000), nx: true });
+  }
+  return c.json({ code, day: n });
+});
+
 // Look a room up before joining.
 rooms.get('/:code', async (c) => {
   const r = await getJSON<Stored>(roomKey(cleanCode(c.req.param('code'))));
@@ -297,6 +341,8 @@ rooms.post('/:code/join', async (c) => {
     p.accountId = account?.id ?? null; // logged-in seats save scores and trap words
     p.seen = Date.now(); p.online = true; p.socketId = 'live';
     r.players.set(id, p);
+    // A daily challenge starts as soon as its player sits down: no lobby, no waiting.
+    if (r.daily && r.phase === 'waiting' && id === r.ownerId) startRound(r, 1, LEAD_MS, WORDS);
   });
   // Earlier messages from everyone at the table (players and watchers share one chat).
   const me = room.players.get(id);
@@ -349,10 +395,10 @@ rooms.post('/:code/next', async (c) => {
   const code = cleanCode(c.req.param('code')), id = seatId(await body(c));
   const stored = await getJSON<Stored>(roomKey(code));
   if (!stored) throw new HttpError(404, 'Room not found.');
-  const pool = stored.round < TOTAL ? [...WORDS, ...(await approvedWords().catch(() => []))] : WORDS;
+  const pool = !stored.daily && stored.round < tot(stored) ? [...WORDS, ...(await approvedWords().catch(() => []))] : WORDS;
   return c.json({ state: (await withRoom(code, id, (r, fx) => {
     if (!R.canAdvance(r, id)) return false;
-    if (r.round >= TOTAL) finish(r, fx);
+    if (r.round >= tot(r)) finish(r, fx);
     else startRound(r, r.round + 1, LEAD_MS, pool);
   })).state });
 });
@@ -382,7 +428,7 @@ rooms.post('/:code/hint', async (c) => {
 rooms.post('/:code/rematch', async (c) => {
   const code = cleanCode(c.req.param('code')), id = seatId(await body(c));
   return c.json({ state: (await withRoom(code, id, (r) => {
-    if (r.phase !== 'final' || r.creatorId !== id) return false;
+    if (r.phase !== 'final' || r.creatorId !== id || r.daily) return false;
     Object.assign(r, { phase: 'waiting', round: 0, content: null, correct: -1, deadline: 0, readUntil: 0, reading: false, heldChat: [], seenIds: [], queue: {}, games: (r.games ?? 1) + 1 });
     for (const p of r.players.values()) {
       Object.assign(p, { score: 0, choice: null, hints: [], hintsTotal: 0, streak: 0, bestStreak: 0, gain: 0, lostStreak: 0, correct: 0, played: 0, shield: false, bombRound: 0, itemsUsed: 0, lang: null });

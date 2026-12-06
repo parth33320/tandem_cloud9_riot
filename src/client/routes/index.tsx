@@ -11,6 +11,7 @@ import { warmUpOnDeviceModel } from "@/lib/ai";
 import { DIRECTIONS, useSettings } from "@/lib/settings";
 import { createRoom, findRoom, hasServer } from "@/lib/room";
 import { useAuth } from "@/lib/auth";
+import { getDaily, openDaily, untilNext, type DailyInfo } from "@/lib/daily";
 import table from "@/assets/table-felt.jpg";
 
 export const Route = createFileRoute("/")({
@@ -35,7 +36,9 @@ function Index() {
   const nav = useNavigate();
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [busy, setBusy] = useState<"" | "create" | "join">("");
+  const [busy, setBusy] = useState<"" | "create" | "join" | "daily">("");
+  const [daily, setDaily] = useState<DailyInfo | null>(null);
+  useEffect(() => { void getDaily().then(setDaily).catch(() => {}); }, [me?.id]);
   const [error, setError] = useState("");
   // Logged-in Redditors start with their Reddit username (they can still change it).
   useEffect(() => { if (me && !name) setName(me.username.slice(0, 24)); }, [me?.id]);
@@ -55,6 +58,14 @@ function Index() {
     if (!s.forceCloud) warmUpOnDeviceModel();
     setBusy("create"); setError("");
     try { const c = await createRoom(); toast.success(`Room ${c} is ready. Share the code with your friends!`); enter(c); }
+    catch { setError(WAKING); setBusy(""); }
+  };
+  // Today's challenge: same cards for everyone, played straight away (a guest plays as "Guest" if no name is typed).
+  const playDaily = async () => {
+    if (!s.forceCloud) warmUpOnDeviceModel();
+    setBusy("daily"); setError("");
+    const who = name.trim().length >= 2 ? name.trim() : "Guest";
+    try { set({ name: who }); const c = await openDaily(who, s.dir); void nav({ to: "/room/$code", params: { code: c } }); }
     catch { setError(WAKING); setBusy(""); }
   };
   const join = async (e?: React.FormEvent) => {
@@ -103,9 +114,27 @@ function Index() {
             </Field>
           </fieldset>
 
-          <div className="space-y-3">
-            <button disabled={!ready || !!busy || !hasServer} onClick={create}
+          <div className="space-y-3 rounded-2xl border border-primary/40 bg-primary/10 p-4 text-center">
+            <div className="flex items-center justify-between gap-2 text-left">
+              <span className="text-xs uppercase tracking-[0.25em] text-primary">📅 Tandem Daily{daily ? ` #${daily.day}` : ""}</span>
+              <span className="text-xs text-muted-foreground">{daily ? `${daily.date} · ${daily.plays} played` : "Today"}</span>
+            </div>
+            {daily?.me?.result ? (
+              <p className="text-sm">Done today: <b>{daily.me.result.correct}/{daily.me.result.total}</b> · <b>{daily.me.result.score}</b> pts · <span className="tracking-widest">{daily.me.result.marks}</span>{daily.me.streak > 0 && <> · 🔥 {daily.me.streak}</>}</p>
+            ) : (
+              <p className="text-sm text-muted-foreground">{daily?.cards ?? 5} cards, the same for everyone today. Can you spot the trap?</p>
+            )}
+            <button disabled={!!busy || !hasServer} onClick={playDaily}
               className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg transition hover:brightness-110 disabled:opacity-40">
+              {busy === "daily" ? <Spinner label="Dealing today's cards…" /> : daily?.me?.result ? "See today's results" : "▶ Play today's challenge"}
+            </button>
+            {daily?.me?.result && <p className="text-xs text-muted-foreground">Next challenge in {untilNext(daily.nextInMs)}</p>}
+          </div>
+
+          <div className="space-y-3">
+            <p className="text-center text-xs uppercase tracking-[0.25em] text-muted-foreground">Or play live with friends</p>
+            <button disabled={!ready || !!busy || !hasServer} onClick={create}
+              className="w-full rounded-xl border border-primary py-3.5 text-lg font-bold text-primary transition hover:bg-primary/10 disabled:opacity-40">
               {busy === "create" ? <Spinner label="Setting the table…" /> : "Create a room"}
             </button>
             <form onSubmit={join} className="flex gap-2">
@@ -114,7 +143,7 @@ function Index() {
               <button type="submit" disabled={!ready || !!busy || !hasServer || code.trim().length < 3}
                 className="shrink-0 rounded-xl border border-primary px-6 font-semibold text-primary disabled:opacity-40">{busy === "join" ? "Joining…" : "Join"}</button>
             </form>
-            {!ready && <p className="text-xs text-muted-foreground">Type a name (at least 2 letters) to sit down.</p>}
+            {!ready && <p className="text-xs text-muted-foreground">Type a name (at least 2 letters) to create or join a live room.</p>}
             {error && <p role="alert" className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">{error}</p>}
           </div>
 

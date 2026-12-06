@@ -12,10 +12,18 @@ import { QueryClient } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { getShareData } from '@devvit/web/client';
 import { routeTree } from './routeTree.gen';
+import { OPEN_DAILY_KEY } from './lib/daily';
 
-// A shared invite link opens straight into that room.
+// A shared invite link opens straight into that room; "Play today's challenge" on the feed card opens the daily challenge.
 const invite = getShareData();
-const start = invite && /^[A-Z0-9]{3,8}$/.test(invite) ? `/room/${invite}` : '/';
+function openDaily() {
+  try {
+    const at = Number(localStorage.getItem(OPEN_DAILY_KEY));
+    localStorage.removeItem(OPEN_DAILY_KEY);
+    return at > 0 && Date.now() - at < 60_000;
+  } catch { return false; }
+}
+const start = invite && /^[A-Z0-9]{3,8}$/.test(invite) ? `/room/${invite}` : openDaily() ? '/daily' : '/';
 
 const queryClient = new QueryClient();
 const router = createRouter({

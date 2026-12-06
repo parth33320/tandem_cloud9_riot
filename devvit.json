@@ -27,7 +27,11 @@
       ]
     },
     "reddit": {
-      "enable": true
+      "enable": true,
+      "scope": "user",
+      "asUser": [
+        "SUBMIT_COMMENT"
+      ]
     }
   },
   "settings": {
@@ -47,8 +51,8 @@
   "menu": {
     "items": [
       {
-        "label": "Tandem: new game post",
-        "description": "Add a Tandem post to this community",
+        "label": "Tandem: post today's daily challenge",
+        "description": "Add a Tandem Daily post to this community",
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-create"
@@ -71,5 +75,13 @@
   },
   "dev": {
     "subreddit": "playtandem_dev2"
+  },
+  "scheduler": {
+    "tasks": {
+      "daily-post": {
+        "endpoint": "/internal/scheduler/daily-post",
+        "cron": "1 0 * * *"
+      }
+    }
   }
 }

@@ -24,6 +24,7 @@ import { SiteNav } from "@/components/PageShell";
 import { MASTER_AFTER } from "@/lib/api";
 import { HINT_COST, HINT_LABEL, HINT_ORDER, ITEM_COST, eliminated, pointsFor, streakBonus, type HintKind } from "@/lib/hints";
 import { generateContextSentence, generateLanguageMnemonic, type AiResult } from "@/lib/ai";
+import { getDaily, shareDaily, untilNext, type DailyInfo } from "@/lib/daily";
 import table from "@/assets/table-felt.jpg";
 
 export const Route = createFileRoute("/room/$code")({
@@ -73,7 +74,8 @@ function RoomPage() {
   const meP = state.players.find((p) => p.id === me.id);
   const isSpectator = meP?.role === "spectator";
   const [chatOpen, setChatOpen] = useChatOpen();
-  const showChat = state.phase !== "final" && state.phase !== "connecting" && state.phase !== "missing" && !isSpectator;
+  // A daily challenge is played alone: no table chat.
+  const showChat = state.phase !== "final" && state.phase !== "connecting" && state.phase !== "missing" && !isSpectator && !state.daily;
   useHostVoice(state, me.id, name, hostDone);
   useSoundEffects(state, me.id);
 
@@ -89,8 +91,12 @@ function RoomPage() {
       <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-6">
         <Link to="/" className="font-display text-2xl font-bold gold-text">Tandem</Link>
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs sm:gap-3 sm:text-sm">
-          <span className="rounded-full bg-success px-3 py-1.5 text-background">● Live room</span>
-          <span className="glass rounded-full px-3 py-1.5 tracking-widest sm:px-4">ROOM {code}</span>
+          {state.daily ? (
+            <span className="glass rounded-full px-3 py-1.5 font-semibold text-primary sm:px-4">📅 Tandem Daily #{state.daily}</span>
+          ) : (<>
+            <span className="rounded-full bg-success px-3 py-1.5 text-background">● Live room</span>
+            <span className="glass rounded-full px-3 py-1.5 tracking-widest sm:px-4">ROOM {code}</span>
+          </>)}
           {state.practice && <span className="rounded-full bg-primary/20 px-3 py-1.5 text-primary">🎴 Practice: your trap words</span>}
           {isSpectator && <span className="rounded-full bg-accent px-3 py-1.5 text-accent-foreground">Watching</span>}
           <RulesButton />
@@ -113,9 +119,9 @@ function RoomPage() {
             : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} />)}
         {state.phase === "reveal" && <NextBar state={state} meId={me.id} onNext={next} />}
         {showChat && <PlayerChat chat={state.chat} onSend={sendChat} open={chatOpen} setOpen={setChatOpen} />}
-        {state.phase === "final" && <Final state={state} meId={me.id} onRematch={rematch} />}
+        {state.phase === "final" && (state.daily ? <DailyFinal state={state} meId={me.id} /> : <Final state={state} meId={me.id} onRematch={rematch} />)}
       </div>
-      {["waiting", "question", "reveal", "final"].includes(state.phase) && <ReactionBar reactions={reactions} onReact={react} />}
+      {["waiting", "question", "reveal", "final"].includes(state.phase) && !state.daily && <ReactionBar reactions={reactions} onReact={react} />}
     </main>
   );
 }
@@ -378,9 +384,9 @@ function WordFace({ state, meId, meName, aiRound = 0 }: { state: RoomState; meId
 
   return (
     <div dir="ltr" className="flex h-full min-h-0 flex-col p-5 text-center md:p-6">
-      {state.round >= TOTAL_ROUNDS
+      {state.round >= (state.total ?? TOTAL_ROUNDS)
         ? <span className="mx-auto animate-pulse rounded-full bg-primary px-3 py-0.5 text-[11px] font-bold uppercase tracking-widest text-primary-foreground">⭐ Final card · double points</span>
-        : <span className="text-xs uppercase tracking-[0.3em] opacity-60">Card {state.round} / {TOTAL_ROUNDS}</span>}
+        : <span className="text-xs uppercase tracking-[0.3em] opacity-60">Card {state.round} / {state.total ?? TOTAL_ROUNDS}</span>}
       {reveal ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3">
           <span className="rounded-full bg-accent px-3 py-1 text-xs font-bold uppercase tracking-widest text-accent-foreground">{RELATION_LABEL[w.relation]}</span>
@@ -515,7 +521,7 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
         })}
       </div>
       {!reveal && <CluesTray state={state} used={used} locked={mine !== null} onHint={hint} streak={meP?.streak ?? 0} />}
-      {!reveal && meP?.role === "player" && <ItemsTray state={state} me={meP} onBomb={onBomb} onShield={onShield} />}
+      {!reveal && meP?.role === "player" && !state.daily && <ItemsTray state={state} me={meP} onBomb={onBomb} onShield={onShield} />}
       {reveal && meP && <RoundResult me={meP} />}
       {reveal && <Standings state={state} meId={meId} />}
     </Stage>
@@ -526,7 +532,7 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
 function NextBar({ state, meId, onNext }: { state: RoomState; meId: string; onNext: () => void }) {
   const isCreator = state.creatorId === meId;
   const creator = state.players.find((p) => p.id === state.creatorId)?.name ?? "the room creator";
-  const last = state.round >= TOTAL_ROUNDS;
+  const last = state.round >= (state.total ?? TOTAL_ROUNDS);
   const [sentFor, setSentFor] = useState(0); // the round we already asked to advance from
   const sent = sentFor === state.round;
   return (
@@ -693,7 +699,7 @@ function Standings({ state, meId }: { state: RoomState; meId: string }) {
   if (ranked.length < 2) return null;
   const hidden = ranked.some((p) => p.scoreHidden);
   const me = ranked.find((p) => p.id === meId);
-  const left = TOTAL_ROUNDS - state.round;
+  const left = (state.total ?? TOTAL_ROUNDS) - state.round;
   if (hidden) return (
     <div className="glass mx-auto mb-6 max-w-md rounded-2xl p-5 text-center">
       <p className="font-display text-2xl">🙈 Scores are hidden</p>
@@ -705,7 +711,7 @@ function Standings({ state, meId }: { state: RoomState; meId: string }) {
   return (
     <div className="glass mx-auto mb-6 max-w-md rounded-2xl p-4">
       <h3 className="mb-2 text-xs uppercase tracking-[0.3em] text-muted-foreground">Standings</h3>
-      {goingDark && <p className="mb-2 animate-pulse rounded-lg bg-primary/15 px-3 py-2 text-center text-sm font-semibold text-primary">🙈 Last look! Scores go dark for the final {TOTAL_ROUNDS - state.round} cards.</p>}
+      {goingDark && <p className="mb-2 animate-pulse rounded-lg bg-primary/15 px-3 py-2 text-center text-sm font-semibold text-primary">🙈 Last look! Scores go dark for the final {(state.total ?? TOTAL_ROUNDS) - state.round} cards.</p>}
       <ol className="space-y-1.5">
         {ranked.map((p, i) => (
           <motion.li key={p.id} layout className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm ${p.id === meId ? "bg-primary/20 ring-1 ring-primary" : "bg-secondary/50"}`}>
@@ -720,7 +726,7 @@ function Standings({ state, meId }: { state: RoomState; meId: string }) {
 
 function CluesTray({ state, used, locked, onHint, streak }: { state: RoomState; used: HintKind[]; locked: boolean; onHint: (k: HintKind) => void; streak: number }) {
   const w = wordOf(state);
-  const final = state.round >= TOTAL_ROUNDS;
+  const final = state.round >= (state.total ?? TOTAL_ROUNDS);
   const worth = (pointsFor(used) + streakBonus(streak + 1)) * (final ? 2 : 1);
   return (
     <div className="glass mx-auto mb-10 max-w-2xl rounded-2xl p-4">
@@ -815,6 +821,92 @@ function Final({ state, meId, onRematch }: { state: RoomState; meId: string; onR
       </ol>
       <Rematch state={state} meId={meId} onRematch={onRematch} />
       <WhatNext dir={me?.dir ?? "zh2ja"} practice={!!state.practice} />
+    </motion.div>
+  );
+}
+
+/** End of a daily challenge: your result card, streak, share to comments, today's top players and what's next. */
+function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
+  const { me: account, signIn } = useAuth();
+  const [info, setInfo] = useState<DailyInfo | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [shared, setShared] = useState(false);
+  const meP = state.players.find((p) => p.id === meId);
+  useEffect(() => {
+    let alive = true;
+    const load = () => getDaily().then((d) => { if (alive) setInfo(d); }).catch(() => {});
+    void load();
+    // The server saves the result just after the last card; reload when it says so (and once more, in case that message was missed).
+    const again = setTimeout(load, 2500);
+    window.addEventListener("tandem-daily-saved", load);
+    return () => { alive = false; clearTimeout(again); window.removeEventListener("tandem-daily-saved", load); };
+  }, []);
+  const result = info?.me?.result;
+  const score = result?.score ?? meP?.score ?? 0;
+  const total = result?.total ?? state.total ?? 5;
+  const correct = result?.correct ?? (state.seen?.length ?? total) - (state.missed?.length ?? 0);
+  const marks = result?.marks ?? "";
+  const share = async () => {
+    setSharing(true);
+    try { await shareDaily(); setShared(true); toast.success("Shared in the comments! 💬"); }
+    catch (e) { toast.error((e as Error).message); }
+    finally { setSharing(false); }
+  };
+  const verdict = correct === total ? "Flawless!" : correct >= total - 1 ? "So close!" : correct >= Math.ceil(total / 2) ? "Nicely done" : "Tricky ones today";
+  return (
+    <motion.div initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.7 }} className="mx-auto mt-6 max-w-xl px-4 pb-12 text-center">
+      <p className="text-xs uppercase tracking-[0.4em] text-muted-foreground">Tandem Daily #{state.daily}{info ? ` · ${info.date}` : ""}</p>
+      <h2 className="gold-text mt-2 font-display text-6xl font-bold">{verdict}</h2>
+      <div className="glass mx-auto mt-6 rounded-3xl p-6">
+        <div className="flex items-end justify-center gap-6">
+          <div><b className="font-display text-6xl">{correct}<span className="text-3xl text-muted-foreground">/{total}</span></b><p className="text-xs uppercase tracking-widest text-muted-foreground">right</p></div>
+          <div><b className="gold-text font-display text-6xl">{score}</b><p className="text-xs uppercase tracking-widest text-muted-foreground">points</p></div>
+        </div>
+        {marks && <p className="mt-4 text-3xl tracking-[0.2em]">{marks}</p>}
+        {info?.me && (
+          <p className="mt-4 text-lg">
+            {info.me.streak >= 1 ? <>🔥 <b>{info.me.streak}-day streak</b>{info.me.best > info.me.streak ? <span className="text-sm text-muted-foreground"> · best {info.me.best}</span> : null}</> : null}
+            {info.me.rank ? <span className="ml-3 text-sm text-muted-foreground">#{info.me.rank} of {info.top.length >= 10 ? "today's players" : info.plays}</span> : null}
+          </p>
+        )}
+        {account ? (
+          <button type="button" onClick={share} disabled={sharing || shared || !!info?.me?.shared || !result}
+            className="mt-5 w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-60">
+            {shared || info?.me?.shared ? "✓ Shared in the comments" : sharing ? "Sharing…" : !result ? "Saving your result…" : "💬 Share my result in the comments"}
+          </button>
+        ) : (
+          <button type="button" onClick={() => signIn("/daily")} className="mt-5 w-full rounded-xl border border-primary py-3 font-semibold text-primary">
+            Log in to Reddit to keep a streak and share your result
+          </button>
+        )}
+        {info && <p className="mt-3 text-sm text-muted-foreground">Next challenge in <b>{untilNext(info.nextInMs)}</b>. A new post goes up every day.</p>}
+      </div>
+
+      {info && info.top.length > 0 && (
+        <div className="glass mx-auto mt-6 rounded-2xl p-5 text-left">
+          <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">Today's top players · {info.plays} played</h3>
+          <ol className="space-y-1.5">
+            {info.top.map((r) => (
+              <li key={r.id} className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${r.id === account?.id ? "bg-primary/20 ring-1 ring-primary" : "bg-secondary/50"}`}>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="w-6 shrink-0 text-right">{r.rank === 1 ? "👑" : `${r.rank}.`}</span>
+                  {r.avatar_url ? <img src={r.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full bg-secondary object-cover" /> : <span className="h-7 w-7 shrink-0 rounded-full bg-secondary" />}
+                  <span className="truncate">u/{r.username}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-3"><span className="hidden tracking-widest sm:inline">{r.marks}</span><b>{r.score}</b></span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      <SimilarityMeter seen={state.seen ?? []} />
+      <TrapWords missed={state.missed ?? []} />
+      <nav aria-label="What next" className="mt-8 flex flex-wrap justify-center gap-2">
+        <Link to="/" className="rounded-xl bg-secondary px-5 py-3 font-semibold hover:ring-2 hover:ring-primary">🎴 Play live with friends</Link>
+        {account && <Link to="/me" className="glass rounded-xl px-5 py-3 font-semibold hover:ring-2 hover:ring-primary">🪤 My trap words</Link>}
+        <Link to="/words" className="glass rounded-xl px-5 py-3 font-semibold hover:ring-2 hover:ring-primary">📚 Add a word</Link>
+      </nav>
     </motion.div>
   );
 }

@@ -8,13 +8,15 @@ export function HowToPlay({ compact = false }: { compact?: boolean }) {
   return (
     <div className={`space-y-6 ${compact ? "text-sm" : ""}`}>
       <Step n={1} title="Take a seat">
-        Type your name and choose what you already know: <b>Chinese</b>, <b>Japanese</b>, or <b>neither</b>.
-        Press <b>Create a room</b> and send the room code to friends, or type a friend's code and press <b>Join</b>.
+        Choose what you already know: <b>Chinese</b>, <b>Japanese</b>, or <b>neither</b>.
+        Every day there's a new <b>Tandem Daily</b>: 5 cards, the same for everyone. Press <b>Play today's challenge</b>,
+        keep your 🔥 streak going, and share your result in the comments.
+        To play live with friends, press <b>Create a room</b> and send the room code, or type a friend's code and press <b>Join</b>.
         The person who created the room starts the game when everyone is seated.
       </Step>
 
       <Step n={2} title="Read the card">
-        You'll get {TOTAL_ROUNDS} cards. Your host reads each one aloud, then you have <b>{ROUND_SECONDS} seconds</b> to pick
+        A live game has {TOTAL_ROUNDS} cards (the daily challenge has 5). Your host reads each one aloud, then you have <b>{ROUND_SECONDS} seconds</b> to pick
         what it means in the other language. Chinese speakers see Japanese words, and Japanese speakers see Chinese words, but
         everyone gets the same card at the same moment.
       </Step>

@@ -1,0 +1,84 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { motion } from "framer-motion";
+import { useEffect, useState } from "react";
+import { Cinematic } from "@/components/Cinematic";
+import { Chip } from "@/components/SettingsSheet";
+import { Spinner } from "@/components/Spinner";
+import { useAuth } from "@/lib/auth";
+import { DIRECTIONS, useSettings } from "@/lib/settings";
+import { getDaily, openDaily, untilNext, type DailyInfo } from "@/lib/daily";
+import { warmUpOnDeviceModel } from "@/lib/ai";
+import table from "@/assets/table-felt.jpg";
+
+export const Route = createFileRoute("/daily")({ component: DailyStart });
+
+/** Today's challenge in two taps: pick how you read, then the cards are dealt. */
+function DailyStart() {
+  const { s, set } = useSettings();
+  const { me, signIn } = useAuth();
+  const nav = useNavigate();
+  const [info, setInfo] = useState<DailyInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { void getDaily().then(setInfo).catch(() => {}); }, []);
+  useEffect(() => { if (!s.forceCloud) warmUpOnDeviceModel(); }, [s.forceCloud]);
+
+  const done = info?.me?.result;
+  const name = (me?.username ?? s.name ?? "").slice(0, 24) || "Guest";
+  const play = async () => {
+    setBusy(true); setError("");
+    try {
+      if (name !== s.name && me) set({ name });
+      const code = await openDaily(name, s.dir);
+      void nav({ to: "/room/$code", params: { code }, replace: true });
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+
+  return (
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-5 py-10">
+      <Cinematic />
+      <img src={table} alt="" className="camera-push absolute inset-0 h-full w-full object-cover opacity-40" />
+      <div className="absolute inset-0 bg-gradient-to-b from-background/40 via-background/70 to-background" />
+      <motion.section initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7 }}
+        className="glass relative w-full max-w-md space-y-5 rounded-3xl p-6 text-center sm:p-8">
+        <div>
+          <p className="text-xs uppercase tracking-[0.4em] text-muted-foreground">{info ? `${info.date}` : "Today"}</p>
+          <h1 className="gold-text mt-2 font-display text-5xl font-bold">Tandem Daily{info ? ` #${info.day}` : ""}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{info?.cards ?? 5} cards, the same for everyone today. Spot the false friends.</p>
+        </div>
+
+        {done ? (
+          <div className="space-y-3">
+            <p className="text-lg">You played today: <b>{done.correct}/{done.total}</b> · <b>{done.score}</b> pts</p>
+            <p className="text-2xl tracking-widest">{done.marks}</p>
+            <button onClick={play} disabled={busy} className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-50">
+              {busy ? <Spinner label="Opening…" /> : "See today's results"}
+            </button>
+            {info && <p className="text-xs text-muted-foreground">Next challenge in {untilNext(info.nextInMs)}</p>}
+          </div>
+        ) : (
+          <>
+            <div className="text-left">
+              <span className="mb-2 block text-xs uppercase tracking-[0.25em] text-muted-foreground">I already know…</span>
+              <div className="grid gap-2">
+                {DIRECTIONS.map((d) => <Chip key={d.id} active={s.dir === d.id} onClick={() => set({ dir: d.id })}>{d.label}</Chip>)}
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">{DIRECTIONS.find((d) => d.id === s.dir)?.hint}</p>
+            </div>
+            <button onClick={play} disabled={busy} className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-50">
+              {busy ? <Spinner label="Dealing today's cards…" /> : "▶ Play today's challenge"}
+            </button>
+          </>
+        )}
+        {error && <p role="alert" className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">{error}</p>}
+
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-border/50 pt-4 text-sm text-muted-foreground">
+          {info?.me && info.me.streak > 0 && <span>🔥 {info.me.streak}-day streak</span>}
+          {info && <span>{info.plays} played today</span>}
+          {!me && <button onClick={() => signIn("/daily")} className="underline">Log in to keep a streak</button>}
+          <Link to="/" className="text-primary underline">Play live with friends</Link>
+        </div>
+      </motion.section>
+    </div>
+  );
+}

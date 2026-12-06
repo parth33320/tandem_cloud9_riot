@@ -51,6 +51,10 @@ export type RoomState = {
   mastered?: string[] | undefined;
   /** From this card on, other players' scores are hidden until the final results. */
   hiddenFrom?: number | undefined;
+  /** Cards in this game (a daily challenge is shorter). */
+  total?: number | undefined;
+  /** Tandem Daily number, for a daily challenge table. */
+  daily?: number | undefined;
 };
 /** A floating emoji someone at the table sent. */
 export type Reaction = { id: string; name: string; emoji: string };
@@ -107,7 +111,8 @@ type TableMessage =
   | { t: "item"; e: ItemEvent };
 type SeatMessage =
   | { t: "trap"; form: string; streak: number; mastered: boolean; needed: number }
-  | { t: "saved"; score: number };
+  | { t: "saved"; score: number }
+  | { t: "daily" };
 
 /** How often each seat tells the server it is still here (and picks up the latest state). */
 const HEARTBEAT_MS = 4000;
@@ -200,6 +205,8 @@ export function useRoom(code: string, me: Player) {
       onMessage: (raw) => {
         const msg = raw as unknown as SeatMessage;
         if (msg.t === "saved") toast.success(`Score saved to the leaderboard: ${msg.score} points`);
+        // Daily challenge: the result, streak and today's board are saved; the result card reloads them.
+        else if (msg.t === "daily") window.dispatchEvent(new Event("tandem-daily-saved"));
         // Practice games: each right answer on a trap word counts toward mastering it.
         else if (msg.t === "trap") {
           if (msg.mastered) {
