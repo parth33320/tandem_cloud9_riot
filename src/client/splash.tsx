@@ -37,8 +37,8 @@ function Splash() {
       <div className="relative flex w-full max-w-sm flex-col items-center gap-3">
         {/* Today's card, fanned between two face-down cards. Hidden when the feed card is short. */}
         <div className="relative mb-1 h-28 w-40 [@media(max-height:470px)]:hidden" aria-hidden>
-          <div className="card-back fan-card absolute left-1/2 top-3 h-24 w-16 -translate-x-[95%] -rotate-[14deg] rounded-lg" style={{ animationDelay: '0.1s' }} />
-          <div className="card-back fan-card absolute left-1/2 top-3 h-24 w-16 -translate-x-[5%] rotate-[14deg] rounded-lg" style={{ animationDelay: '0.2s' }} />
+          <div className="card-back fan-card absolute left-1/2 top-3 h-24 w-16 -translate-x-[118%] -rotate-[16deg] rounded-lg" style={{ animationDelay: '0.1s' }} />
+          <div className="card-back fan-card absolute left-1/2 top-3 h-24 w-16 translate-x-[18%] rotate-[16deg] rounded-lg" style={{ animationDelay: '0.2s' }} />
           <div className="paper-card fan-card float-soft absolute left-1/2 top-0 flex h-28 w-20 -translate-x-1/2 flex-col items-center justify-center rounded-xl" style={{ animationDelay: '0.3s' }}>
             <span className="text-[9px] font-bold uppercase tracking-[0.25em] opacity-60">Daily</span>
             <span className="font-display text-4xl font-bold leading-none">{info ? `#${info.day}` : '…'}</span>
