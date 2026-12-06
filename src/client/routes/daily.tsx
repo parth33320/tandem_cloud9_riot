@@ -75,7 +75,7 @@ function DailyStart() {
         {error && <p role="alert" className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">{error}</p>}
 
         <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-border/50 pt-4 text-sm text-muted-foreground">
-          {info?.me && info.me.streak > 0 && <span><Flame n={info.me.streak} /> streak</span>}
+          {info?.me && info.me.streak > 0 && <span><Flame n={info.me.streak} label="streak" /></span>}
           {info && <span>{info.plays} played today</span>}
           {!me && <button onClick={() => signIn("/daily")} className="underline">Log in to keep a streak</button>}
           <Link to="/" className="text-primary underline">Play live with friends</Link>

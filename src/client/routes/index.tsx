@@ -120,7 +120,7 @@ function Index() {
 
           <div className="space-y-3 rounded-2xl border border-primary/40 bg-primary/10 p-4 text-center">
             <div className="flex items-center justify-between gap-2 text-left">
-              <span className="text-xs uppercase tracking-[0.25em] text-primary">📅 Tandem Daily{daily ? ` #${daily.day}` : ""}</span>
+              <span className="whitespace-nowrap text-xs uppercase tracking-[0.15em] text-primary sm:tracking-[0.25em]">📅 Tandem Daily{daily ? ` #${daily.day}` : ""}</span>
               <span className="text-xs text-muted-foreground">{daily ? `${daily.date} · ${daily.plays} played` : "Today"}</span>
             </div>
             {daily?.me?.result ? (

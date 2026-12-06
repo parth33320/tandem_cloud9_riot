@@ -39,10 +39,13 @@ function Splash() {
         <div className="relative mb-1 h-28 w-40 [@media(max-height:470px)]:hidden" aria-hidden>
           <div className="card-back fan-card absolute left-1/2 top-3 h-24 w-16 -translate-x-[118%] -rotate-[16deg] rounded-lg" style={{ animationDelay: '0.1s' }} />
           <div className="card-back fan-card absolute left-1/2 top-3 h-24 w-16 translate-x-[18%] rotate-[16deg] rounded-lg" style={{ animationDelay: '0.2s' }} />
-          <div className="paper-card fan-card float-soft absolute left-1/2 top-0 flex h-28 w-20 -translate-x-1/2 flex-col items-center justify-center rounded-xl" style={{ animationDelay: '0.3s' }}>
+          {/* The outer box centres the card; the inner one floats (the float animation would undo the centring). */}
+          <div className="absolute left-1/2 top-0 -translate-x-1/2">
+          <div className="paper-card fan-card float-soft flex h-28 w-20 flex-col items-center justify-center rounded-xl" style={{ animationDelay: '0.3s' }}>
             <span className="text-[9px] font-bold uppercase tracking-[0.25em] opacity-60">Daily</span>
             <span className="font-display text-4xl font-bold leading-none">{info ? `#${info.day}` : '…'}</span>
             <span className="mt-1 text-[9px] font-bold uppercase tracking-[0.2em] opacity-60">{info ? info.date.replace(/, d{4}$/, '') : ''}</span>
+          </div>
           </div>
         </div>
 
@@ -71,7 +74,7 @@ function Splash() {
         </button>
 
         <p className="text-xs text-muted-foreground">
-          {!done && streak > 0 && <><Flame n={streak} /> · keep it going · </>}
+          {!done && streak > 0 && <><Flame n={streak} label="streak" /> · keep it going · </>}
           {info ? `${info.plays} played today` : ''}
           {info && <> · next in <Countdown ms={info.nextInMs} /></>}
           {!info?.me && context.username ? ` · playing as u/${context.username}` : ''}

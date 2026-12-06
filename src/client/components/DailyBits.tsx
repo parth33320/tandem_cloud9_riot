@@ -19,12 +19,13 @@ export function Marks({ marks, size = "md", animate = true }: { marks: string; s
 }
 
 /** 🔥 with a gentle flicker while the streak is alive. */
-export function Flame({ n, label = true, className = "" }: { n: number; label?: boolean; className?: string }) {
+/** `label`: true → "2 days", "streak" → "2-day streak", false → just the number. */
+export function Flame({ n, label = true, className = "" }: { n: number; label?: boolean | "streak"; className?: string }) {
   return (
     <span className={`inline-flex items-center gap-1 ${className}`}>
       <span className={n > 0 ? "flame" : "opacity-40 grayscale"} aria-hidden>🔥</span>
-      <b className="tabular-nums">{n}</b>
-      {label && <span>{n === 1 ? "day" : "days"}</span>}
+      {label === "streak" ? <b className="tabular-nums">{n}-day streak</b> : <b className="tabular-nums">{n}</b>}
+      {label === true && <span>{n === 1 ? "day" : "days"}</span>}
     </span>
   );
 }

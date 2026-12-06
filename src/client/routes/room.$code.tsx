@@ -881,7 +881,7 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
           <p className="mt-4 text-sm text-muted-foreground">A replay from the archive: it doesn't change your streak or the leaderboards.{info?.me?.result ? <> On the day you scored <b>{info.me.result.correct}/{info.me.result.total}</b> · <b>{info.me.result.score}</b> pts.</> : null}</p>
         ) : info?.me && (
           <p className="mt-4 text-lg">
-            {info.me.streak >= 1 ? <><Flame n={info.me.streak} /> streak{info.me.best > info.me.streak ? <span className="text-sm text-muted-foreground"> · best {info.me.best}</span> : null}</> : null}
+            {info.me.streak >= 1 ? <><Flame n={info.me.streak} label="streak" />{info.me.best > info.me.streak ? <span className="text-sm text-muted-foreground"> · best {info.me.best}</span> : null}</> : null}
             {info.me.rank ? <span className="ml-3 text-sm text-muted-foreground">#{info.me.rank} of {info.top.length >= 10 ? "today's players" : info.plays}</span> : null}
           </p>
         )}
