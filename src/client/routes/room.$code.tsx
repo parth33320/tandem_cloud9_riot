@@ -26,6 +26,7 @@ import { HINT_COST, HINT_LABEL, HINT_ORDER, ITEM_COST, eliminated, pointsFor, st
 import { generateContextSentence, generateLanguageMnemonic, type AiResult } from "@/lib/ai";
 import { getDaily, percent, shareDaily, untilNext, type CardStat, type DailyInfo } from "@/lib/daily";
 import table from "@/assets/table-felt.jpg";
+import { Countdown, Flame, Marks } from "@/components/DailyBits";
 
 export const Route = createFileRoute("/room/$code")({
   head: ({ params }) => ({
@@ -869,12 +870,12 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
           <div><b className="font-display text-6xl">{correct}<span className="text-3xl text-muted-foreground">/{total}</span></b><p className="text-xs uppercase tracking-widest text-muted-foreground">right</p></div>
           <div><b className="gold-text font-display text-6xl">{score}</b><p className="text-xs uppercase tracking-widest text-muted-foreground">points</p></div>
         </div>
-        {marks && <p className="mt-4 text-3xl tracking-[0.2em]">{marks}</p>}
+        {marks && <div className="mt-4 flex justify-center"><Marks marks={marks} size="lg" /></div>}
         {archive ? (
           <p className="mt-4 text-sm text-muted-foreground">A replay from the archive: it doesn't change your streak or the leaderboards.{info?.me?.result ? <> On the day you scored <b>{info.me.result.correct}/{info.me.result.total}</b> · <b>{info.me.result.score}</b> pts.</> : null}</p>
         ) : info?.me && (
           <p className="mt-4 text-lg">
-            {info.me.streak >= 1 ? <>🔥 <b>{info.me.streak}-day streak</b>{info.me.best > info.me.streak ? <span className="text-sm text-muted-foreground"> · best {info.me.best}</span> : null}</> : null}
+            {info.me.streak >= 1 ? <><Flame n={info.me.streak} /> streak{info.me.best > info.me.streak ? <span className="text-sm text-muted-foreground"> · best {info.me.best}</span> : null}</> : null}
             {info.me.rank ? <span className="ml-3 text-sm text-muted-foreground">#{info.me.rank} of {info.top.length >= 10 ? "today's players" : info.plays}</span> : null}
           </p>
         )}
@@ -882,7 +883,7 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
           <Link to="/daily" className="mt-5 block w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110">▶ Today's challenge</Link>
         ) : account ? (
           <button type="button" onClick={share} disabled={sharing || shared || !!info?.me?.shared || !result}
-            className="mt-5 w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-60">
+            className="btn-shine mt-5 w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-[0_10px_30px_-12px_var(--primary)] transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60">
             {shared || info?.me?.shared ? "✓ Shared in the comments" : sharing ? "Sharing…" : !result ? "Saving your result…" : "💬 Share my result in the comments"}
           </button>
         ) : (
@@ -890,7 +891,7 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
             Log in to Reddit to keep a streak and share your result
           </button>
         )}
-        {info && <p className="mt-3 text-sm text-muted-foreground">Next challenge in <b>{untilNext(info.nextInMs)}</b>. A new post goes up every day.</p>}
+        {info && <p className="mt-3 text-sm text-muted-foreground">Next challenge in <b><Countdown ms={info.nextInMs} /></b>. A new post goes up every day.</p>}
       </div>
 
       {info && info.top.length > 0 && (
@@ -904,7 +905,7 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
                   {r.avatar_url ? <img src={r.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full bg-secondary object-cover" /> : <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/30 text-xs font-bold">{r.username.slice(0, 1).toUpperCase()}</span>}
                   <span className="truncate">u/{r.username}</span>
                 </span>
-                <span className="flex shrink-0 items-center gap-3"><span className="hidden tracking-widest sm:inline">{r.marks}</span><b>{r.score}</b></span>
+                <span className="flex shrink-0 items-center gap-3"><span className="hidden sm:inline"><Marks marks={r.marks} size="sm" animate={false} /></span><b>{r.score}</b></span>
               </li>
             ))}
           </ol>
@@ -953,7 +954,7 @@ function DailyCards({ deck, marks, stats }: { deck: Word[]; marks: string[]; sta
           const st = stats[i], right = st ? percent(st.right, st.n) : null, trap = st ? percent(st.trap, st.n) : null;
           return (
             <li key={w.id} className="flex items-start gap-3">
-              <span className="mt-1 shrink-0 text-lg">{marks[i] ?? "▫️"}</span>
+              <span className="mt-2 shrink-0">{marks[i] ? <Marks marks={marks[i]!} size="md" animate={false} /> : <span className="block h-5 w-5 rounded-md bg-secondary" />}</span>
               <span className="shrink-0 whitespace-nowrap font-['Noto_Serif_JP'] text-2xl font-semibold">{w.form}</span>
               <span className="min-w-0 text-sm">
                 <b>JP</b> {w.ja} · <b>ZH</b> {w.zh} <span className="text-muted-foreground">· {RELATION_LABEL[w.relation as keyof typeof RELATION_LABEL] ?? w.relation}</span>

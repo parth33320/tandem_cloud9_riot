@@ -9,6 +9,7 @@ import { DIRECTIONS, useSettings } from "@/lib/settings";
 import { getArchive, getDaily, openDaily, untilNext, type ArchiveDay, type DailyInfo } from "@/lib/daily";
 import { warmUpOnDeviceModel } from "@/lib/ai";
 import table from "@/assets/table-felt.jpg";
+import { Countdown, Flame, Marks } from "@/components/DailyBits";
 
 export const Route = createFileRoute("/daily")({ component: DailyStart });
 
@@ -51,11 +52,11 @@ function DailyStart() {
         {done ? (
           <div className="space-y-3">
             <p className="text-lg">You played today: <b>{done.correct}/{done.total}</b> · <b>{done.score}</b> pts</p>
-            <p className="text-2xl tracking-widest">{done.marks}</p>
-            <button onClick={() => void play()} disabled={busy} className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-50">
+            <Marks marks={done.marks} size="lg" />
+            <button onClick={() => void play()} disabled={busy} className="btn-shine w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-[0_10px_30px_-12px_var(--primary)] transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50">
               {busy ? <Spinner label="Opening…" /> : "See today's results"}
             </button>
-            {info && <p className="text-xs text-muted-foreground">Next challenge in {untilNext(info.nextInMs)}</p>}
+            {info && <p className="text-xs text-muted-foreground">Next challenge in <Countdown ms={info.nextInMs} /></p>}
           </div>
         ) : (
           <>
@@ -66,7 +67,7 @@ function DailyStart() {
               </div>
               <p className="mt-2 text-xs text-muted-foreground">{DIRECTIONS.find((d) => d.id === s.dir)?.hint}</p>
             </div>
-            <button onClick={() => void play()} disabled={busy} className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-50">
+            <button onClick={() => void play()} disabled={busy} className="btn-shine w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-[0_10px_30px_-12px_var(--primary)] transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50">
               {busy ? <Spinner label="Dealing today's cards…" /> : "▶ Play today's challenge"}
             </button>
           </>
@@ -74,7 +75,7 @@ function DailyStart() {
         {error && <p role="alert" className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">{error}</p>}
 
         <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-border/50 pt-4 text-sm text-muted-foreground">
-          {info?.me && info.me.streak > 0 && <span>🔥 {info.me.streak}-day streak</span>}
+          {info?.me && info.me.streak > 0 && <span><Flame n={info.me.streak} /> streak</span>}
           {info && <span>{info.plays} played today</span>}
           {!me && <button onClick={() => signIn("/daily")} className="underline">Log in to keep a streak</button>}
           <Link to="/" className="text-primary underline">Play live with friends</Link>
@@ -94,7 +95,7 @@ function DailyStart() {
                 <button onClick={() => void play(d.day)} disabled={busy}
                   className="flex w-full items-center justify-between gap-3 rounded-lg bg-secondary/50 px-3 py-2 text-sm hover:ring-1 hover:ring-primary disabled:opacity-50">
                   <span><b>#{d.day}</b> <span className="text-muted-foreground">· {d.date}</span></span>
-                  <span className="shrink-0 text-xs">{d.mine ? <span className="tracking-widest">{d.mine.marks} {d.mine.score}</span> : <span className="text-primary">▶ Play · {d.plays} played</span>}</span>
+                  <span className="shrink-0 text-xs">{d.mine ? <span className="inline-flex items-center gap-2"><Marks marks={d.mine.marks} size="sm" animate={false} /> <b>{d.mine.score}</b></span> : <span className="text-primary">▶ Play · {d.plays} played</span>}</span>
                 </button>
               </li>
             ))}

@@ -236,3 +236,42 @@
 @media (prefers-reduced-motion: reduce) {
   .cine-grain, .cine-haze, .cine-tension, .camera-push { animation: none; }
 }
+
+/* ---------- Daily challenge pieces (Marks, Flame, shiny buttons, the feed card's fanned cards) ---------- */
+@utility mark-right {
+  background: linear-gradient(160deg, color-mix(in oklab, var(--success) 85%, white), var(--success));
+  box-shadow: 0 2px 6px -2px color-mix(in oklab, var(--success) 70%, black), inset 0 1px 0 oklch(1 0 0 / 30%);
+}
+@utility mark-wrong {
+  background: linear-gradient(160deg, color-mix(in oklab, var(--destructive) 80%, white), var(--destructive));
+  box-shadow: 0 2px 6px -2px color-mix(in oklab, var(--destructive) 70%, black), inset 0 1px 0 oklch(1 0 0 / 30%);
+}
+@utility mark-pop { animation: mark-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+@utility flame { display: inline-block; transform-origin: 50% 90%; animation: flame 1.6s ease-in-out infinite; }
+@utility btn-shine {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(110deg, transparent 35%, oklch(1 0 0 / 35%) 50%, transparent 65%);
+    transform: translateX(-120%);
+    animation: shine 4.5s ease-in-out 1.2s infinite;
+  }
+}
+@utility fan-card { animation: fan-in 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@utility float-soft { animation: float-soft 6s ease-in-out infinite; }
+
+@keyframes mark-pop { from { transform: scale(0.2) rotate(-12deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes flame { 0%, 100% { transform: rotate(-4deg) scale(1); } 30% { transform: rotate(3deg) scale(1.08); } 60% { transform: rotate(-2deg) scale(0.96); } }
+@keyframes shine { 0%, 60% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+@keyframes fan-in { from { transform: translateY(40px) rotate(0deg); opacity: 0; } }
+@keyframes float-soft { 0%, 100% { translate: 0 0; } 50% { translate: 0 -5px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mark-pop, .flame, .fan-card, .float-soft { animation: none; }
+  .btn-shine::after { animation: none; }
+}

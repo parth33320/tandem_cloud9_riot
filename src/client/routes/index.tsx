@@ -13,6 +13,7 @@ import { createRoom, findRoom, hasServer } from "@/lib/room";
 import { useAuth } from "@/lib/auth";
 import { getDaily, openDaily, untilNext, type DailyInfo } from "@/lib/daily";
 import table from "@/assets/table-felt.jpg";
+import { Countdown, Flame, Marks } from "@/components/DailyBits";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -123,12 +124,12 @@ function Index() {
               <span className="text-xs text-muted-foreground">{daily ? `${daily.date} · ${daily.plays} played` : "Today"}</span>
             </div>
             {daily?.me?.result ? (
-              <p className="text-sm">Done today: <b>{daily.me.result.correct}/{daily.me.result.total}</b> · <b>{daily.me.result.score}</b> pts · <span className="tracking-widest">{daily.me.result.marks}</span>{daily.me.streak > 0 && <> · 🔥 {daily.me.streak}</>}</p>
+              <p className="text-sm">Done today: <b>{daily.me.result.correct}/{daily.me.result.total}</b> · <b>{daily.me.result.score}</b> pts · <Marks marks={daily.me.result.marks} size="sm" />{daily.me.streak > 0 && <> · <Flame n={daily.me.streak} /></>}</p>
             ) : (
               <p className="text-sm text-muted-foreground">{daily?.cards ?? 5} cards, the same for everyone today. Can you spot the trap?{daily?.me && daily.me.streak > 0 ? " Play to keep your streak alive!" : ""}</p>
             )}
             <button disabled={!!busy || !hasServer} onClick={playDaily}
-              className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg transition hover:brightness-110 disabled:opacity-40">
+              className="btn-shine w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-[0_10px_30px_-12px_var(--primary)] transition hover:brightness-110 active:scale-[0.98] disabled:opacity-40">
               {busy === "daily" ? <Spinner label="Dealing today's cards…" /> : daily?.me?.result ? "See today's results" : "▶ Play today's challenge"}
             </button>
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -138,13 +139,13 @@ function Index() {
                 )}
                 <Link to="/daily" className="text-primary underline">📜 Past challenges</Link>
               </span>
-              {daily && <span>Next in {untilNext(daily.nextInMs)}</span>}
+              {daily && <span>Next in <Countdown ms={daily.nextInMs} /></span>}
             </div>
             {showStats && daily && (
               <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} className="space-y-2 overflow-hidden">
               {daily?.me && (
                 <div className="grid grid-cols-3 gap-2">
-                  <Stat big={`🔥 ${daily.me.streak}`} small="day streak" hot={daily.me.streak > 0} />
+                  <Stat big={<Flame n={daily.me.streak} label={false} />} small="day streak" hot={daily.me.streak > 0} />
                   <Stat big={String(daily.me.best)} small="best streak" />
                   <Stat big={daily.me.rank ? `#${daily.me.rank}` : "–"} small={daily.me.rank ? `of ${daily.plays} today` : "today's rank"} />
                 </div>
@@ -154,7 +155,7 @@ function Index() {
                   {daily.top.slice(0, 3).map((r) => (
                     <li key={r.id} className={`flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 ${r.id === me?.id ? "bg-primary/20" : "bg-background/30"}`}>
                       <span className="truncate">{["👑", "🥈", "🥉"][r.rank - 1]} u/{r.username}</span>
-                      <span className="shrink-0"><span className="hidden tracking-widest sm:inline">{r.marks} </span><b>{r.score}</b></span>
+                      <span className="shrink-0"><span className="mr-2 hidden sm:inline"><Marks marks={r.marks} size="sm" animate={false} /></span><b>{r.score}</b></span>
                     </li>
                   ))}
                 </ol>
@@ -201,7 +202,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** One number in the daily box (streak, best, rank). */
-function Stat({ big, small, hot = false }: { big: string; small: string; hot?: boolean }) {
+function Stat({ big, small, hot = false }: { big: React.ReactNode; small: string; hot?: boolean }) {
   return (
     <div className={`rounded-xl px-2 py-2 ${hot ? "bg-primary/25 ring-1 ring-primary/60" : "bg-background/30"}`}>
       <b className="block text-2xl leading-tight tabular-nums">{big}</b>
