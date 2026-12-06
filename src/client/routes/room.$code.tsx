@@ -901,7 +901,7 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
               <li key={r.id} className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${r.id === account?.id ? "bg-primary/20 ring-1 ring-primary" : "bg-secondary/50"}`}>
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="w-6 shrink-0 text-right">{r.rank === 1 ? "👑" : `${r.rank}.`}</span>
-                  {r.avatar_url ? <img src={r.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full bg-secondary object-cover" /> : <span className="h-7 w-7 shrink-0 rounded-full bg-secondary" />}
+                  {r.avatar_url ? <img src={r.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full bg-secondary object-cover" /> : <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/30 text-xs font-bold">{r.username.slice(0, 1).toUpperCase()}</span>}
                   <span className="truncate">u/{r.username}</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-3"><span className="hidden tracking-widest sm:inline">{r.marks}</span><b>{r.score}</b></span>
@@ -978,10 +978,10 @@ function StreakBoard({ rows, meId }: { rows: { rank: number; id: string; usernam
           <li key={r.id} className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${r.id === meId ? "bg-primary/20 ring-1 ring-primary" : "bg-secondary/50"}`}>
             <span className="flex min-w-0 items-center gap-2">
               <span className="w-6 shrink-0 text-right">{r.rank}.</span>
-              {r.avatar_url ? <img src={r.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full bg-secondary object-cover" /> : <span className="h-7 w-7 shrink-0 rounded-full bg-secondary" />}
+              {r.avatar_url ? <img src={r.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full bg-secondary object-cover" /> : <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/30 text-xs font-bold">{r.username.slice(0, 1).toUpperCase()}</span>}
               <span className="truncate">u/{r.username}</span>
             </span>
-            <span className="shrink-0 text-right"><b>{r.best} days</b>{r.current > 0 && r.current < r.best ? <span className="text-xs text-muted-foreground"> · now {r.current}</span> : null}</span>
+            <span className="shrink-0 text-right"><b>{r.best} {r.best === 1 ? "day" : "days"}</b>{r.current > 0 && r.current < r.best ? <span className="text-xs text-muted-foreground"> · now {r.current}</span> : null}</span>
           </li>
         ))}
       </ol>
