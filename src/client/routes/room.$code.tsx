@@ -135,6 +135,8 @@ function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (r
   const meP = state.players.find((p) => p.id === meId);
   const prevRole = useRef<string | undefined>(undefined);
   const warned = useRef<string>("");
+  // True while the host reads the card aloud: short announcements wait instead of cutting it off.
+  const reading = useRef(false);
 
   useEffect(() => {
     if (!meP) return;
@@ -148,10 +150,12 @@ function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (r
       const w = wordOf(state);
       const round = state.round;
       // The countdown only starts once this host has finished reading (the server caps the wait).
-      say(`${L.round(round)} ${L.question(state.view === "zh" ? w.zhForm : w.form, state.options)}`).finally(() => hostDone(round));
+      reading.current = true;
+      say(`${L.round(round)} ${L.question(state.view === "zh" ? w.zhForm : w.form, state.options)}`).finally(() => { reading.current = false; hostDone(round); });
     } else if (state.phase === "question") {
       hostDone(state.round);
     }
+    if (state.phase !== "question") reading.current = false;
     if (state.phase === "reveal" && meP?.role === "player") {
       const verdict = meP.choice === null ? L.timeUp : meP.choice === state.correct ? L.correct : L.wrong;
       say(`${verdict} ${L.answer(state.options[state.correct] ?? "")}`);
@@ -171,6 +175,7 @@ function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (r
     const key = `${state.round}-${list.length}`;
     if (!last || spokenHints.current === key) return;
     spokenHints.current = key;
+    if (reading.current) return; // the clue shows on screen; don't cut the host off mid-card
     const w = wordOf(state);
     if (last === "eliminate") say(L.hintEliminate);
     if (last === "category") say(L.hintCategory(w.category));
@@ -181,7 +186,7 @@ function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (r
     const id = setInterval(() => {
       const left = Math.ceil((state.deadline - Date.now()) / 1000);
       const key = `${state.round}-${left}`;
-      if ((left === 10 || left === 3) && warned.current !== key && meP.choice === null) {
+      if ((left === 10 || left === 3) && warned.current !== key && meP.choice === null && !reading.current) {
         warned.current = key;
         say(left === 10 ? L.tenLeft : L.threeLeft);
       }

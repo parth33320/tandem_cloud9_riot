@@ -28,7 +28,7 @@ type L = {
 };
 const R = logic as unknown as L;
 
-const ROUND_MS = 20000, READ_CAP_MS = 12000, TOTAL = 10, LEAD_MS = 1500; // TOTAL must match TOTAL_ROUNDS in src/client/lib/room.ts (daily challenges use DAILY_CARDS)
+const ROUND_MS = 20000, READ_CAP_MS = 25000, TOTAL = 10, LEAD_MS = 1500; // TOTAL must match TOTAL_ROUNDS in src/client/lib/room.ts (daily challenges use DAILY_CARDS)
 /** A seat counts as "at the table" if it sent a heartbeat this recently (seats beat every 4 s). */
 const ONLINE_MS = 15000;
 /** Rooms are forgotten a day after their last change. */
@@ -133,7 +133,7 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   // Random shuffle that never repeats a card in a game; community or trap words land on their chosen rounds.
   const content = pick && !r.seenIds.includes(pick.id) ? dealWord(pick, pool, n) : dealRound(n, r.seenIds, pool);
   r.seenIds.push(content.word.id);
-  // The clock waits for the hosts to finish reading (at most READ_CAP_MS).
+  // The clock waits for the hosts to finish reading (at most READ_CAP_MS, long enough to read four long answers aloud).
   Object.assign(r, { round, phase: 'question', content, correct: content.correct, deadline: 0, reading: true, readUntil: Date.now() + lead + READ_CAP_MS, done: new Set() });
   for (const p of r.players.values()) {
     p.choice = null; p.hints = []; p.lang = null; p.gain = 0; p.lostStreak = 0;
