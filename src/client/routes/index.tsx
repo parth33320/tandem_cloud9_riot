@@ -119,16 +119,36 @@ function Index() {
               <span className="text-xs uppercase tracking-[0.25em] text-primary">📅 Tandem Daily{daily ? ` #${daily.day}` : ""}</span>
               <span className="text-xs text-muted-foreground">{daily ? `${daily.date} · ${daily.plays} played` : "Today"}</span>
             </div>
+            {daily?.me && (
+              <div className="grid grid-cols-3 gap-2">
+                <Stat big={`🔥 ${daily.me.streak}`} small="day streak" hot={daily.me.streak > 0} />
+                <Stat big={String(daily.me.best)} small="best streak" />
+                <Stat big={daily.me.rank ? `#${daily.me.rank}` : "–"} small={daily.me.rank ? `of ${daily.plays} today` : "today's rank"} />
+              </div>
+            )}
             {daily?.me?.result ? (
-              <p className="text-sm">Done today: <b>{daily.me.result.correct}/{daily.me.result.total}</b> · <b>{daily.me.result.score}</b> pts · <span className="tracking-widest">{daily.me.result.marks}</span>{daily.me.streak > 0 && <> · 🔥 {daily.me.streak}</>}</p>
+              <p className="text-sm">Done today: <b>{daily.me.result.correct}/{daily.me.result.total}</b> · <b>{daily.me.result.score}</b> pts · <span className="tracking-widest">{daily.me.result.marks}</span></p>
             ) : (
-              <p className="text-sm text-muted-foreground">{daily?.cards ?? 5} cards, the same for everyone today. Can you spot the trap?</p>
+              <p className="text-sm text-muted-foreground">{daily?.cards ?? 5} cards, the same for everyone today. Can you spot the trap?{daily?.me && daily.me.streak > 0 ? " Play to keep your streak alive!" : ""}</p>
             )}
             <button disabled={!!busy || !hasServer} onClick={playDaily}
               className="w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg transition hover:brightness-110 disabled:opacity-40">
               {busy === "daily" ? <Spinner label="Dealing today's cards…" /> : daily?.me?.result ? "See today's results" : "▶ Play today's challenge"}
             </button>
-            {daily?.me?.result && <p className="text-xs text-muted-foreground">Next challenge in {untilNext(daily.nextInMs)}</p>}
+            {daily && daily.top.length > 0 && (
+              <ol className="space-y-1 text-left text-sm">
+                {daily.top.slice(0, 3).map((r) => (
+                  <li key={r.id} className={`flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 ${r.id === me?.id ? "bg-primary/20" : "bg-background/30"}`}>
+                    <span className="truncate">{["👑", "🥈", "🥉"][r.rank - 1]} u/{r.username}</span>
+                    <span className="shrink-0"><span className="hidden tracking-widest sm:inline">{r.marks} </span><b>{r.score}</b></span>
+                  </li>
+                ))}
+              </ol>
+            )}
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <Link to="/daily" className="text-primary underline">📜 Past challenges</Link>
+              {daily && <span>Next challenge in {untilNext(daily.nextInMs)}</span>}
+            </div>
           </div>
 
           <div className="space-y-3">
@@ -164,6 +184,16 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div>
       <span className="mb-2 block text-xs uppercase tracking-[0.25em] text-muted-foreground">{label}</span>
       {children}
+    </div>
+  );
+}
+
+/** One number in the daily box (streak, best, rank). */
+function Stat({ big, small, hot = false }: { big: string; small: string; hot?: boolean }) {
+  return (
+    <div className={`rounded-xl px-2 py-2 ${hot ? "bg-primary/25 ring-1 ring-primary/60" : "bg-background/30"}`}>
+      <b className="block font-display text-2xl leading-tight">{big}</b>
+      <span className="text-[10px] uppercase tracking-widest text-muted-foreground">{small}</span>
     </div>
   );
 }

@@ -81,11 +81,13 @@ function DailyStart() {
         </div>
       </motion.section>
 
-      {past.length > 0 && (
+      {(
+
         <motion.section initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.2 }}
           className="glass relative mt-5 w-full max-w-md rounded-3xl p-5 text-left">
           <h2 className="text-xs uppercase tracking-[0.3em] text-muted-foreground">Past challenges</h2>
           <p className="mt-1 text-xs text-muted-foreground">Replay any earlier day. Replays don't change your streak or the leaderboards.</p>
+          {past.length === 0 && <p className="mt-3 rounded-lg bg-secondary/50 px-3 py-2 text-sm">Today is the very first Tandem Daily. From tomorrow, earlier days show up here to replay.</p>}
           <ul className="mt-3 max-h-64 space-y-1.5 overflow-y-auto pr-1">
             {past.map((d) => (
               <li key={d.day}>
