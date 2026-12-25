@@ -987,6 +987,17 @@ export function executeSlotSpin(
     delete room.activeFate.targets[playerId];
   }
 
+  // Stamp Auto-Vow for next round if none active yet
+  if (!player.activeVow && !isCard10Room(room)) {
+    const leaderScore = Math.max(0, ...players.map((p) => Number(p.score ?? 0)));
+    player.activeVow = (logic as any).createAutoVow({
+      perk: rolled,
+      playerScore: Number(player.score ?? 0),
+      leaderScore,
+      targetRound: (room.round ?? 1) + 1,
+    });
+  }
+
   if (pityGuarantee) {
     // Force a non-whiff: any real perk is fine here; keep the roll.
     player.consecutiveSlotWhiffs = 0;
@@ -1386,7 +1397,8 @@ rooms.post('/:code/answer', async (c) => {
     if (!p || r.phase !== 'question' || p.role !== 'player' || p.choice !== null) return false;
     if (p.personalDeadline && Date.now() >= p.personalDeadline) return false;
     const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
-    if (isRecallCard && typeof b['assembledWord'] === 'string') {
+    if (isRecallCard) {
+      if (typeof b['assembledWord'] !== 'string') return false;
       // Recall card: player assembles the word from component tiles; compare server-side.
       p.assembledWord = String(b['assembledWord']);
       p.choice = -1; // mark answered via word assembly (no option index)

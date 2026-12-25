@@ -482,7 +482,7 @@ export function useRoom(code: string, me: Player) {
     // Prompt 5: [Let It Hit] intercept accept/reject.
     respondLetItHit: (accept: boolean) => void send("immunity/let-it-hit", { accept }),
     // Prompt 2: Submit assembled Recall word.
-    submitRecallAssembly: (assembled: string) => void send("answer", { assembled, lang: view }),
+    submitRecallAssembly: (assembledWord: string) => void send("answer", { assembledWord, lang: view }),
     // Prompt 6: Hit the active Raid Boss.
     hitRaidBoss: () => void send("raid-hit"),
   };

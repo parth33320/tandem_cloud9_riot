@@ -9,6 +9,7 @@ import {
   markExperimentStatus,
   type MatchTelemetryPayload,
 } from '../src/server/db/telemetry-dao.ts';
+import { executeSlotSpin } from '../src/server/rooms.ts';
 
 function makeSampleMatch(
   idx: number,
@@ -162,4 +163,29 @@ test('director_experiments enforces min/max clamps and status transitions', asyn
   // Valid transition: approved -> reverted
   const reverted = await markExperimentStatus(exp.id, 'reverted', 'Reverted after patch');
   assert.equal(reverted.status, 'reverted');
+});
+
+test('Bug 1: executeSlotSpin stamps Auto-Vow when player has no active vow', () => {
+  const room = {
+    isDaily: false,
+    isSolo: false,
+    phase: 'question',
+    round: 1,
+    players: new Map([
+      ['p1', { id: 'p1', score: 100, choice: null, activeVow: undefined }],
+    ]),
+    stickyLockOn: {},
+    baseDeadline: Date.now() + 20000,
+  };
+
+  const origRandom = Math.random;
+  Math.random = () => 0.99; // High value: won't whiff, so Auto-Vow block is reached
+
+  try {
+    const result = executeSlotSpin(room, 'p1');
+    assert.ok(room.players.get('p1').activeVow, 'Active Vow should be stamped after spin');
+    assert.equal(room.players.get('p1').activeVow.perk, result.perk);
+  } finally {
+    Math.random = origRandom;
+  }
 });

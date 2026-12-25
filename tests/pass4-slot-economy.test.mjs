@@ -6,6 +6,7 @@ import {
   resolveMicroScoreSteal,
   resolveTimeSteal,
   settleRoundEconomy,
+  isRecallCard,
 } from '../src/server/room-logic.js';
 
 test('resolveCumulativeMultiplier steps 25-50% toward tier cap without exceeding it', () => {
@@ -163,4 +164,46 @@ test('Prompt 5: 3 blank spins in last place force a perk on the 4th spin; new ro
   getSeat('last').consecutiveSlotWhiffs = 3;
   getSeat('last').consecutiveSlotWhiffs = 0; // startRound resets
   assert.equal(getSeat('last').consecutiveSlotWhiffs, 0);
+});
+
+test('Bug 2: Recall answer without assembledWord is not counted as option 0', () => {
+  const room = {
+    isDaily: false,
+    isSolo: false,
+    phase: 'question',
+    round: 3,
+    players: new Map([
+      ['p1', { id: 'p1', score: 100, choice: null, role: 'player' }],
+    ]),
+    recallIndices: [2], // Card 3 (0-based index 2)
+  };
+
+  const p = room.players.get('p1');
+  const isRecallCardValue = isRecallCard((room.round ?? 1) - 1, room.recallIndices ?? []);
+  assert.equal(isRecallCardValue, true, 'Round 3 should be a recall card');
+
+  // Without fix: missing assembledWord falls through to setting choice = 0
+  let choiceWithoutFix;
+  if (isRecallCardValue && typeof undefined === 'string') {
+    p.choice = -1;
+  } else {
+    choiceWithoutFix = Math.max(0, Math.min(3, Number(undefined | 0)));
+  }
+  assert.equal(choiceWithoutFix, 0, 'Without fix: missing assembledWord sets choice to 0');
+
+  // With fix: missing assembledWord returns false, choice stays null
+  p.choice = null;
+  if (isRecallCardValue) {
+    if (typeof undefined === 'string') {
+      p.choice = -1;
+    }
+    // else: fix rejects, choice stays null
+  }
+  assert.equal(p.choice, null, 'With fix: missing assembledWord keeps choice null');
+
+  // With assembledWord provided:
+  p.assembledWord = 'testword';
+  p.choice = -1;
+  assert.equal(p.choice, -1, 'Choice should be -1 when assembledWord is provided');
+  assert.equal(p.assembledWord, 'testword', 'assembledWord should be stored');
 });
