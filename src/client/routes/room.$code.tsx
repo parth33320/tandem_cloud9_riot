@@ -15,7 +15,7 @@ import { PageCard } from "@/components/PageCard";
 import { Deck } from "@/components/Deck";
 import { LINES, speak } from "@/lib/host";
 import { useSettings } from "@/lib/settings";
-import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, REVEAL_BEAT1_SECONDS, SLOT_PERK, type Ink, type Player, type Reaction, type RoomState } from "@/lib/room";
+import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, REVEAL_BEAT1_SECONDS, SLOT_PERK, SLOT_COOLDOWN_MS, type Ink, type Player, type Reaction, type RoomState, type BellCurve, type BombState } from "@/lib/room";
 import type { Word } from "@/lib/words";
 import { playClue, playCorrect, playDark, playFinale, playStreak, playSwoosh, playTick, playWrong, setSfxMuted } from "@/utils/soundEffects.js";
 import { RELATION_LABEL, personalFact } from "@/lib/words";
@@ -71,7 +71,7 @@ function RoomPage() {
   const seat = useSeat(code, s.name);
   const name = seat.name || "Guest";
   const me = useMemo(() => ({ id: seat.id, name, dir: s.dir, role: "player" as const, score: 0, choice: null }), [name, seat.id, s.dir]);
-  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk } = useRoom(code, me);
+  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk, spinSlot, movePaddle } = useRoom(code, me);
   const meP = state.players.find((p) => p.id === me.id);
   const now = useNow();
   const isSpectator = meP?.role === "spectator";
@@ -114,12 +114,13 @@ function RoomPage() {
       <div className={`relative z-10 pb-24 lg:pb-0 ${chatOpen && showChat && (state.phase === "question" || state.phase === "reveal") ? "xl:pl-[22rem] 2xl:pr-[22rem]" : ""}`}>
         {state.phase === "connecting" && <Notice title="Waking up the game server…" body="Free servers can take up to a minute to wake up." spinner />}
         <Phase1Bits state={state} meId={me.id} now={now} onRevealAction={revealAction} onUsePerk={usePerk} />
+        {state.bellCurve && <BellCurveBits state={state} meId={me.id} />}
         {state.phase === "missing" && <Notice title="Room not found" body="Check the code with your friend, or create a new room." link />}
         {state.phase === "waiting" && <Waiting state={state} onStart={start} isCreator={state.creatorId === me.id} />}
         {(state.phase === "question" || state.phase === "reveal") &&
           (isSpectator
             ? <SpectatorView state={state} meName={name} onChat={sendChat} />
-            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} />)}
+            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} onSpin={spinSlot} onMovePaddle={movePaddle} />)}
         {state.phase === "reveal" && state.daily && !state.archive && <DailyCardStat day={state.daily} round={state.round} relation={state.word?.relation} />}
         {state.phase === "reveal" && <NextBar state={state} meId={me.id} onNext={next} />}
         {showChat && <PlayerChat chat={state.chat} onSend={sendChat} open={chatOpen} setOpen={setChatOpen} />}
@@ -501,7 +502,7 @@ function Stage({ state, meId, meName, children, side, aiRound = 0 }: { state: Ro
   );
 }
 
-function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void }) {
+function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield, onSpin, onMovePaddle }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void; onSpin: () => void; onMovePaddle: (lanePct: number) => void }) {
   const meP = state.players.find((p) => p.id === meId);
   const mine = meP?.choice ?? null;
   const myDisabled = meP?.disabledChoices ?? [];
@@ -518,6 +519,8 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
   const narrow = mobile || short;
   return (
     <Stage state={state} meId={meId} meName={meName} aiRound={aiRound}>
+      {state.bellCurve && <BombLane state={state} onMovePaddle={onMovePaddle} />}
+      {state.bellCurve && <SpinSlotButton state={state} meId={meId} onSpin={onSpin} />}
       <div className="relative mx-auto mt-8 grid w-full max-w-sm grid-cols-2 justify-items-center gap-3 pb-8 [perspective:1200px] md:flex md:max-w-none md:justify-center md:gap-4 short:mt-4 short:grid! short:max-w-md! short:gap-3! short:pb-4">
         <AnimatePresence>{ink && !reveal && <InkSplat key={ink.key} ink={ink} />}</AnimatePresence>
         {state.options.map((opt, i) => {
@@ -617,6 +620,81 @@ function Phase1Bits({ state, meId, now, onRevealAction, onUsePerk }: {
   );
 }
 
+/** Pass 3/4: this seat's live tier, active Bell-Curve multiplier, and margin debt (normal live rooms only). */
+function BellCurveBits({ state, meId }: { state: RoomState; meId: string }) {
+  const curve = state.bellCurve;
+  if (!curve) return null;
+  const me = state.players.find((p) => p.id === meId);
+  if (!me) return null;
+  const tierInfo = curve.byId[me.id];
+  return (
+    <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs">
+      {tierInfo && <span className="glass rounded-full px-3 py-1">Tier: {tierInfo.tier}</span>}
+      {typeof me.roundMultiplier === "number" && me.roundMultiplier > 1 && (
+        <span className="glass rounded-full px-3 py-1">{me.roundMultiplier.toFixed(1)}x</span>
+      )}
+      {(me.marginDebt ?? 0) > 0 && <span className="glass rounded-full px-3 py-1">Debt: {me.marginDebt}</span>}
+    </div>
+  );
+}
+
+/** Pass 4: spin a random slot perk; disabled after an answer, in overtime, on Card 10, or during the 1s cooldown. */
+function SpinSlotButton({ state, meId, onSpin }: { state: RoomState; meId: string; onSpin: () => void }) {
+  const me = state.players.find((p) => p.id === meId);
+  if (!me || !state.bellCurve || state.phase !== "question") return null;
+  const answered = me.choice !== null;
+  const total = state.total ?? TOTAL_ROUNDS;
+  const card10 = (state.round ?? 0) >= total;
+  const overtime = !!state.deadline && Date.now() >= state.deadline;
+  const cooldown = typeof me.lastSpinAt === "number" && Date.now() - me.lastSpinAt < SLOT_COOLDOWN_MS;
+  const disabled = answered || overtime || card10 || cooldown;
+  return (
+    <div className="relative z-10 flex justify-center px-4 pb-2">
+      <button type="button" onClick={onSpin} disabled={disabled}
+        className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-bold text-white shadow hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60">
+        🎰 Spin Slot
+      </button>
+    </div>
+  );
+}
+
+/** Pass 5: the falling-bomb lane — each seat's paddle (width from its tier), up to 3 active bombs, and the queue badge.
+ *  Clicking the lane moves your paddle to that position. */
+function BombLane({ state, onMovePaddle }: { state: RoomState; onMovePaddle: (lanePct: number) => void }) {
+  const curve = state.bellCurve;
+  if (!curve) return null;
+  const bombState = state.bombState ?? { active: [], queue: [] };
+  const active = (bombState.active ?? []).slice(0, 3);
+  return (
+    <div className="relative mx-auto mb-2 w-full max-w-2xl px-4 py-1 text-xs"
+      onClick={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (rect.width > 0) {
+          const x = ((e.clientX - rect.left) / rect.width) * 100;
+          onMovePaddle(Math.max(0, Math.min(100, Math.round(x))));
+        }
+      }}>
+      {/* Paddles: one per seat, width from the live Bell-Curve tier. */}
+      {state.players.map((p) => {
+        const tierInfo = curve.byId[p.id];
+        const pos = state.paddlePositions?.[p.id] ?? 50;
+        const widthPct = tierInfo?.paddleWidthPct ?? 34;
+        return (
+          <div key={p.id} className="absolute top-0 h-2.5 -translate-x-1/2 rounded-full bg-primary/70"
+            style={{ left: `${pos}%`, width: `${widthPct}%` }} title={`${p.name} paddle`} />
+        );
+      })}
+      {/* Up to 3 active falling bombs. */}
+      {active.map((b) => (
+        <span key={b.id} className="absolute top-0" style={{ left: `${b.lanePct ?? 50}%` }}>💣</span>
+      ))}
+      {(bombState.queue?.length ?? 0) > 0 && (
+        <span className="glass ml-2 rounded-full px-2 py-0.5">+{bombState.queue.length} Queued</span>
+      )}
+    </div>
+  );
+}
+
 /** Your result for this card: points won (with streak / final-card bonus) or the streak you just lost. */
 function RoundResult({ me }: { me: Player }) {
   const gain = me.gain ?? 0, streak = me.streak ?? 0, lost = me.lostStreak ?? 0;
@@ -665,6 +743,10 @@ function InkSplat({ ink }: { ink: NonNullable<Ink> }) {
 function ItemsTray({ state, me, onBomb, onShield }: { state: RoomState; me: Player; onBomb: (id: string) => void; onShield: () => void }) {
   const [aiming, setAiming] = useState(false);
   const rivals = state.players.filter((p) => p.role === "player" && p.id !== me.id && p.online !== false);
+  // Pass 3: tier-scaled item prices (only in rooms with a live Bell-Curve).
+  const myTier = state.bellCurve?.byId?.[me.id];
+  const bombCost = myTier ? Math.max(1, Math.round(ITEM_COST.bomb * myTier.shopPriceFactor)) : ITEM_COST.bomb;
+  const shieldCost = myTier ? Math.max(1, Math.round(ITEM_COST.shield * myTier.shopPriceFactor)) : ITEM_COST.shield;
   // Playing alone: show what the items are, so people know to bring a friend.
   if (!rivals.length) return (
     <div className="glass mx-auto -mt-6 mb-10 max-w-2xl rounded-2xl p-4 text-center opacity-80">
@@ -675,8 +757,8 @@ function ItemsTray({ state, me, onBomb, onShield }: { state: RoomState; me: Play
   );
   const targets = rivals.filter((p) => p.choice === null);
   const thrown = me.bombRound === state.round;
-  const bombOff = !!state.reading || thrown || me.score < ITEM_COST.bomb || !targets.length;
-  const why = state.reading ? "after the clock starts" : thrown ? "one per card" : me.score < ITEM_COST.bomb ? `needs ${ITEM_COST.bomb} points` : !targets.length ? "everyone answered" : "";
+  const bombOff = !!state.reading || thrown || me.score < bombCost || !targets.length;
+  const why = state.reading ? "after the clock starts" : thrown ? "one per card" : me.score < bombCost ? `needs ${bombCost} points` : !targets.length ? "everyone answered" : "";
   return (
     <div className="glass mx-auto -mt-6 mb-10 max-w-2xl rounded-2xl p-4">
       <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">Items · paid with your points</h3>
@@ -684,12 +766,12 @@ function ItemsTray({ state, me, onBomb, onShield }: { state: RoomState; me: Play
         <button type="button" disabled={bombOff} onClick={() => setAiming((a) => !a)}
           className={`rounded-xl border px-2 py-3 text-center text-sm transition disabled:cursor-not-allowed disabled:opacity-40 ${aiming && !bombOff ? "border-destructive bg-destructive/15" : "border-input hover:bg-secondary"}`}>
           <span className="block text-lg">💣</span><span className="block font-semibold">Ink bomb</span>
-          <span className="block text-xs text-muted-foreground">−{ITEM_COST.bomb}{why && ` · ${why}`}</span>
+          <span className="block text-xs text-muted-foreground">−{bombCost}{why && ` · ${why}`}</span>
         </button>
-        <button type="button" disabled={!!me.shield || me.score < ITEM_COST.shield} onClick={onShield}
-          className={`rounded-xl border px-2 py-3 text-center text-sm transition disabled:cursor-not-allowed ${me.shield ? "border-primary bg-primary/15" : "border-input hover:bg-secondary disabled:opacity-40"}`}>
+          <button type="button" disabled={!!me.shield || me.score < shieldCost} onClick={onShield}
+            className={`rounded-xl border px-2 py-3 text-center text-sm transition disabled:cursor-not-allowed ${me.shield ? "border-primary bg-primary/15" : "border-input hover:bg-secondary disabled:opacity-40"}`}>
           <span className="block text-lg">🛡</span><span className="block font-semibold">{me.shield ? "Shield up" : "Shield"}</span>
-          <span className="block text-xs text-muted-foreground">{me.shield ? "blocks the next bomb" : `−${ITEM_COST.shield}${me.score < ITEM_COST.shield ? ` · needs ${ITEM_COST.shield} points` : ""}`}</span>
+          <span className="block text-xs text-muted-foreground">{me.shield ? "blocks the next bomb" : `−${shieldCost}${me.score < shieldCost ? ` · needs ${shieldCost} points` : ""}`}</span>
         </button>
       </div>
       <AnimatePresence>
