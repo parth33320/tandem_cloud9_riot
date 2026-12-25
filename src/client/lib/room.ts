@@ -15,7 +15,14 @@ export const TOTAL_ROUNDS = 10;
 export type Role = "player" | "spectator";
 export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean; marks?: string; /** Phase 1 slot perks and per-card effects. */
   activePerk?: string | null | undefined; shieldCooldownUntilCard?: number | undefined; inkBombCooldownUntilCard?: number | undefined;
-  mindPeekFlash?: { targetId: string; peekedChoice: number; expiresAt: number } | null | undefined; disabledChoices?: number[] | undefined; };
+  mindPeekFlash?: { targetId: string; peekedChoice: number; expiresAt: number } | null | undefined; disabledChoices?: number[] | undefined;
+  /** Pass 4: live Bell-Curve multiplier (CUMULATIVE_MULT perk). */
+  roundMultiplier?: number | undefined;
+  /** Pass 4: margin debt from MARGIN_LEVERAGE. */
+  marginDebt?: number | undefined;
+  /** Pass 4: last slot spin time (1s cooldown after a spin). */
+  lastSpinAt?: number | undefined;
+  };
 type ItemEvent =
   | { kind: "bomb"; from: string; fromId: string; to: string; toId: string; blocked: boolean; hitId: string | null; ms: number }
   | { kind: "shield"; from: string; fromId: string };
@@ -73,7 +80,29 @@ export type RoomState = {
   total?: number | undefined;
   /** Tandem Daily number, for a daily challenge table. */
   daily?: number | undefined;
+  /** Pass 3/4: live Bell-Curve (null in Daily/solo rooms). */
+  bellCurve?: BellCurve | null | undefined;
+  /** Pass 5: global falling bombs (active, capped at 3) and the overflow queue. */
+  bombState?: BombState | null | undefined;
+  /** Pass 5: each seat's paddle lane position (0-100). */
+  paddlePositions?: Record<string, number> | null | undefined;
+  /** Pass 4: the last round's economy ledger. */
+  lastRoundLedger?: LedgerEntry[] | null | undefined;
 };
+/** One seat's Bell-Curve tier (Pass 3; see src/server/room-logic.js). */
+export type BellTierInfo = {
+  id: string; score: number; zScore: number; ratio: number; intraMod: number;
+  tier: string; maxTierMultiplier: number; shopPriceFactor: number; stealWeight: number;
+  underdogInterest: number; revealVotes: number; revealVoteMaxPerk: number; bombFallSec: number; paddleWidthPct: number;
+};
+/** The live lobby Bell-Curve for a normal (non-Daily/solo) room. */
+export type BellCurve = { mean: number; stdDev: number; spread: number; spreadFactor: number; byId: Record<string, BellTierInfo> };
+/** A falling bomb (Pass 5). */
+export type Bomb = { id: string; throwerId: string; lanePct: number; bounceCount?: number; fallSec?: number; spawnedAt?: number; landAt?: number };
+export type BombState = { active: Bomb[]; queue: Bomb[] };
+/** A round economy ledger entry (Pass 4). */
+export type LedgerEntry = Record<string, unknown>;
+
 /** A floating emoji someone at the table sent. */
 export type Reaction = { id: string; name: string; emoji: string };
 export const REACTIONS = ["😂", "😱", "🔥", "👏", "😭", "🤯"] as const; // must match server/room-logic.js
@@ -302,6 +331,10 @@ export function useRoom(code: string, me: Player) {
     revealMode: (timed: boolean) => void send("reveal-mode", { timedReveal: timed }),
     revealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void send("reveal-action", patch),
     usePerk: () => void send("perk/use"),
+    // Pass 4/5: spin a slot perk, throw a falling bomb at a lane, move your paddle.
+    spinSlot: () => void send("spin"),
+    fireBomb: (lanePct: number) => void send("bomb/fire", { lanePct }),
+    movePaddle: (lanePct: number) => void send("paddle", { lanePct }),
     // Ink washes off when the card changes.
     ink: state.phase === "question" ? ink : null,
     throwBomb: (targetId: string) => void send("bomb", { targetId }),
@@ -322,6 +355,7 @@ export const RECALL_MIN_CARD = 4; // 1-indexed Card 4
 export const RECALL_MAX_CARD = 9; // 1-indexed Card 9
 
 export const INK_MS = 4000; // 4s visual ink with pointer-events-none click-through (no button lockout)
+export const SLOT_COOLDOWN_MS = 1000; // 1s cooldown between slot spins (server/room-logic.js)
 
 export const SLOT_PERK = {
   DISARM: 'DISARM',

@@ -26,6 +26,26 @@ import {
 import { fromRow, hash } from '../client/lib/words';
 import { DAILY_CARDS, countCard, countGuestPlay, dailyDeck, dailySeed, dayNumber, recordDaily } from './daily';
 
+// The room-logic.js exports are untyped (plain JS); pull the Pass 4/5 helpers off the module.
+const {
+  EXTENDED_PERKS, ROUND_MS, SLOT_COOLDOWN_MS, MAX_ACTIVE_BOMBS,
+  computeLobbyBellCurve, getScaledShopPrice, computeSpeedMultiplier, computeBellCurveCardPoints,
+  resolveCumulativeMultiplier, resolveMicroScoreSteal, resolveTimeSteal,
+  resolveShortBet, resolveGamblersLink, resolveMarginLeverage, settleRoundEconomy,
+  enqueueFallingBomb, promoteQueuedBombs, resolveBombWave,
+} = logic as any;
+// Short local aliases for the Map/array shaped helpers.
+const microScoreSteal = resolveMicroScoreSteal;
+const timeSteal = resolveTimeSteal;
+const shortBet = resolveShortBet;
+const gamblersLink = resolveGamblersLink;
+const marginLeverage = resolveMarginLeverage;
+const cumulativeMultiplier = resolveCumulativeMultiplier;
+const settleRoundEconomyLoose = settleRoundEconomy;
+const resolveBombWaveLoose = resolveBombWave;
+const enqueueFallingBombLoose = enqueueFallingBomb;
+const promoteQueuedBombsLoose = promoteQueuedBombs;
+
 type L = {
   ITEM_COST: { bomb: number; shield: number }; INK_MS: number; HIDE_LAST: number; REACTIONS: string[]; HINT_COST: Record<string, number>; MASTER_AFTER: number;
   canBomb: (r: Room, a?: Seat, b?: Seat) => boolean; canShield: (r: Room, p?: Seat) => boolean; bombHits: (a: Seat, b: Seat) => Seat | null;
@@ -46,7 +66,7 @@ type L = {
 };
 const R = logic as unknown as L;
 
-const READ_CAP_MS = 25000, TOTAL = 10, LEAD_MS = 1500; // TOTAL must match TOTAL_ROUNDS in src/client/lib/room.ts (daily challenges use DAILY_CARDS)
+const READ_CAP_MS = 25000, TOTAL = 10, LEAD_MS = 1500; // TOTAL must match TOTAL_ROUNDS in src/client/lib/room.ts (daily challenges use DAILY_CARDS) // ROUND_MS comes from room-logic.js
 /** A seat counts as "at the table" if it sent a heartbeat this recently (seats beat every 4 s). */
 const ONLINE_MS = 15000;
 /** Rooms are forgotten a day after their last change. */
@@ -203,6 +223,11 @@ function publicState(r: Room, viewerId: string | null = null) {
     revealDeadline: r.revealDeadline ?? undefined,
     stickyLockOn: r.stickyLockOn ?? undefined,
     stickyTeamUp: r.stickyTeamUp ?? undefined,
+    // Pass 3/4/5: live Bell-Curve, falling bombs, paddle positions and the round economy ledger.
+    bellCurve: getRoomBellCurve(r) ?? null,
+    bombState: r.bombState ?? { active: [], queue: [] },
+    paddlePositions: r.paddlePositions ?? {},
+    lastRoundLedger: r.lastRoundLedger ?? [],
     // The daily result screen lists every card of the game, even if this browser joined partway through.
     deck: r.daily && r.phase === 'final' ? r.seenIds.map((id) => WORDS.find((w) => w.id === id) ?? Object.values(r.queue).find((w) => w.id === id)).filter(Boolean) : undefined,
     archive: r.daily ? !counts(r) : undefined,
@@ -534,21 +559,13 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
   const rolled = pool[Math.floor(Math.random() * pool.length)] ?? '';
 
   if (rolled === EXTENDED_PERKS.CUMULATIVE_MULT) {
-    const res = resolveCumulativeMultiplier({
-      currentMult: player.roundMultiplier ?? 1.0,
-      tierInfo,
-    });
+    const res = cumulativeMultiplier({ currentMult: player.roundMultiplier ?? 1.0, tierInfo });
     player.roundMultiplier = res.newMult;
     return { perk: rolled, ...res };
   }
 
   if (rolled === EXTENDED_PERKS.MICRO_STEAL) {
-    const res = resolveMicroScoreSteal({
-      players,
-      thiefId: playerId,
-      bellCurve: curve,
-      stickyTargetId,
-    } as any);
+    const res = microScoreSteal({ players, thiefId: playerId, bellCurve: curve, stickyTargetId });
     if (res.victimId && res.stolen > 0) {
       const victim = seatByIdOf(room, res.victimId);
       if (victim) {
@@ -560,14 +577,7 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
   }
 
   if (rolled === EXTENDED_PERKS.TIME_STEAL) {
-    const res = resolveTimeSteal({
-      players,
-      thiefId: playerId,
-      baseDeadline: room.baseDeadline,
-      currentOvertimeMs: room.overtimeMs ?? 0,
-      now,
-      stickyTargetId,
-    });
+    const res = timeSteal({ players, thiefId: playerId, baseDeadline: room.baseDeadline, currentOvertimeMs: room.overtimeMs ?? 0, now, stickyTargetId });
     if (res.applied && res.targetId) {
       room.overtimeMs = res.newOvertimeMs;
       const target = seatByIdOf(room, res.targetId);
@@ -582,13 +592,7 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
 
   if (rolled === EXTENDED_PERKS.SHORT_BET) {
     room.shortBets = room.shortBets ?? [];
-    const res = resolveShortBet({
-      players,
-      bettorId: playerId,
-      existingShorts: room.shortBets,
-      spread: curve.spread,
-      stickyTargetId,
-    });
+    const res = shortBet({ players, bettorId: playerId, existingShorts: room.shortBets, spread: curve.spread, stickyTargetId });
     if (res.applied && res.bet) {
       room.shortBets.push(res.bet);
     }
@@ -597,12 +601,7 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
 
   if (rolled === EXTENDED_PERKS.GAMBLERS_LINK) {
     room.gamblersLinks = room.gamblersLinks ?? [];
-    const res = resolveGamblersLink({
-      players,
-      ownerId: playerId,
-      existingLinks: room.gamblersLinks,
-      stickyTargetId,
-    });
+    const res = gamblersLink({ players, ownerId: playerId, existingLinks: room.gamblersLinks, stickyTargetId });
     if (res.applied && res.link) {
       room.gamblersLinks.push(res.link);
     }
@@ -610,11 +609,7 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
   }
 
   if (rolled === EXTENDED_PERKS.MARGIN_LEVERAGE) {
-    const res = resolveMarginLeverage({
-      player,
-      spread: curve.spread,
-      tierInfo,
-    });
+    const res = marginLeverage({ player, spread: curve.spread, tierInfo });
     if (res.applied) {
       player.score += res.borrowedAmount;
       player.marginDebt = res.newDebt;
@@ -640,7 +635,7 @@ export function finalizeLiveRoundEconomy(
   const players: Record<string, Record<string, any>> = {};
   for (const p of seatListOf(room)) players[p.id] = p;
 
-  const ledger = settleRoundEconomy({
+  const ledger = settleRoundEconomyLoose({
     players,
     roundEarningsById,
     correctById,
@@ -678,14 +673,7 @@ function resolveFallingBombs(r: Room, fx: Effect[], now: number) {
   };
 
   for (const bomb of due) {
-    const res = resolveBombWave({
-      bomb,
-      players,
-      bellCurve: curve,
-      paddlePositions,
-      isCard10: isCard10Room(r),
-      now,
-    });
+    const res = resolveBombWaveLoose({ bomb, players, bellCurve: curve, paddlePositions, isCard10: isCard10Room(r), now });
     if (res.outcome === 'HIT_CARDS') {
       for (const id of res.inkedIds) {
         const p = r.players.get(id);
@@ -709,13 +697,7 @@ function resolveFallingBombs(r: Room, fx: Effect[], now: number) {
     } else if (res.outcome === 'PADDLE_PARRY') {
       if (res.reboundBomb) {
         const rb = res.reboundBomb;
-        state = enqueueFallingBomb(state, {
-          id: rb.id,
-          throwerId: rb.throwerId,
-          lanePct: rb.lanePct ?? 50,
-          bounceCount: rb.bounceCount ?? 0,
-          fallSec: rb.fallSec ?? 2.4,
-        }, now);
+        state = enqueueFallingBombLoose(state, { id: rb.id, throwerId: rb.throwerId, lanePct: rb.lanePct ?? 50, bounceCount: rb.bounceCount ?? 0, fallSec: rb.fallSec ?? 2.4 }, now);
       }
       if (res.selfCatchThrowerId) {
         const p = r.players.get(res.selfCatchThrowerId);
@@ -726,7 +708,7 @@ function resolveFallingBombs(r: Room, fx: Effect[], now: number) {
       }
     }
   }
-  r.bombState = promoteQueuedBombs(state, now);
+  r.bombState = promoteQueuedBombsLoose(state, now);
 }
 
 // ---- HTTP routes -----------------------------------------------------------------------
@@ -1083,7 +1065,7 @@ rooms.post('/:code/bomb/fire', async (c) => {
       const tierInfo = curve.byId[id];
       if (!tierInfo) throw new HttpError(400, 'PLAYER_NOT_IN_CURVE');
       const bombState = r.bombState ?? { active: [], queue: [] };
-      const res = enqueueFallingBomb(bombState, { throwerId: id, lanePct: Math.max(0, Math.min(100, lanePct)), fallSec: tierInfo.bombFallSec ?? 2.4 }, Date.now());
+      const res = enqueueFallingBombLoose(bombState, { throwerId: id, lanePct: Math.max(0, Math.min(100, lanePct)), fallSec: tierInfo.bombFallSec ?? 2.4 }, Date.now());
       r.bombState = res;
     })).state });
   } catch (e) {
