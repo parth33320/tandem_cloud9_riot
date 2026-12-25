@@ -12,6 +12,7 @@ import { WORDS, dealRound, dealWord } from '../client/lib/content';
 import type { Word } from '../client/lib/words';
 import { getJSON, mutateJSON, Conflict } from './store';
 import { getHintsBatch, type WordHint } from './db/hints-dao.js';
+import { recordMatchLog, type PlayerMatchSummary } from './db/telemetry-dao.js';
 import { getDeterministicHintForWord } from './ai.js';
 import {
   HttpError, approvedWords, currentAccount, recordMiss, recordPracticeRight, saveScore, trapWords, accountsById, DIRS, type Direction,
@@ -373,6 +374,43 @@ function endRound(r: Room, fx: Effect[]) {
 }
 function finish(r: Room, fx: Effect[]) {
   r.phase = 'final';
+  const activeSeats = [...r.players.values()].filter((p) => p.role === 'player');
+  const sortedLeaderboard = [...activeSeats]
+    .sort((a, b) => Number(b.score ?? 0) - Number(a.score ?? 0))
+    .map((p, idx) => ({ id: p.id, score: Number(p.score ?? 0), rank: idx + 1 }));
+  const mode = r.daily ? 'daily' : r.practiceFor ? 'practice' : 'live';
+  const startSnap = r.card10StartScores ?? {};
+
+  fx.push(() =>
+    recordMatchLog({
+      room_code: r.code,
+      mode,
+      player_count: activeSeats.length,
+      winner_id: sortedLeaderboard[0]?.id ?? null,
+      rules_version: 'v1.0-flat',
+      summary_json: {
+        perCardScores: [],
+        players: activeSeats.map((p) => {
+          const entry: PlayerMatchSummary = {
+            id: p.id,
+            name: p.name,
+            finalScore: Number(p.score ?? 0),
+            bombsBought: Number(p.bombRound ? 1 : 0),
+            bombsBounced: 0,
+            shieldsBought: Number(p.shield || p.hasShield ? 1 : 0),
+            avgAnswerMs: null,
+            quitRound: p.online ? null : r.round,
+            quitAfterEffect: null,
+            perksTriggered: p.activePerk ? [p.activePerk] : [],
+          };
+          if (p.id in startSnap) entry.card10StartScore = Number(startSnap[p.id]);
+          return entry;
+        }),
+        leaderboard: sortedLeaderboard,
+      },
+    }),
+  );
+
   // Logged-in players' games go on the leaderboard. Practice games don't: they're made of your hardest words.
   if (r.practiceFor) return;
   if (r.daily) { finishDaily(r, fx); return; }
