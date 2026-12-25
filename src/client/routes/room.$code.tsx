@@ -17,7 +17,7 @@ import { LINES, speak } from "@/lib/host";
 import { useSettings } from "@/lib/settings";
 import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, REVEAL_BEAT1_SECONDS, SLOT_PERK, SLOT_COOLDOWN_MS, type Ink, type Player, type Reaction, type RoomState, type BellCurve, type BombState } from "@/lib/room";
 import type { Word } from "@/lib/words";
-import { playClue, playCorrect, playDark, playFinale, playStreak, playSwoosh, playTick, playWrong, setSfxMuted } from "@/utils/soundEffects.js";
+import { playClue, playCorrect, playDark, playFinale, playStreak, playSwoosh, playTick, playWrong, setSfxMuted, playHorrorHatchCue } from "@/utils/soundEffects.js";
 import { RELATION_LABEL, personalFact } from "@/lib/words";
 import { similarity, similaritySentence, type Direction } from "@/lib/content";
 import { SiteNav } from "@/components/PageShell";
@@ -49,6 +49,81 @@ function Left({ p }: { p: { online?: boolean } }) {
   return p.online === false ? <span className="ml-1 text-xs italic opacity-80">(left)</span> : null;
 }
 
+/** Minimalist Horror Mode overlay: zero extra HUD buttons; two 36px screen-edge press-and-hold
+ *  strips open the floor hatches (Amnesia Peek). Everything else is pointer-events-none so the
+ *  4 answer buttons stay 100% clickable even at 0% Lantern blackout/jumpscare. */
+function HorrorModeLayer({ state, onPeek }: { state: RoomState; onPeek: (side: "left" | "right" | null) => void }) {
+  if (!state.horrorMode) return null;
+  const lantern = state.lanternPct ?? 100;
+  const isReveal = state.phase === "reveal";
+  const peekSide = isReveal ? null : (state.activePeekSide ?? null);
+  const lowLantern = !isReveal && lantern > 0 && lantern < 25;
+  const blackout = !isReveal && lantern === 0;
+
+  const startPeek = (side: "left" | "right") => {
+    if (isReveal) return;
+    playHorrorHatchCue(side, "creak");
+    onPeek(side);
+  };
+  const endPeek = () => {
+    if (peekSide) playHorrorHatchCue(peekSide, "rattle");
+    onPeek(null);
+  };
+
+  return (
+    <>
+      <div
+        aria-hidden
+        data-testid="horror-edge-left"
+        onPointerDown={() => startPeek("left")}
+        onPointerUp={endPeek}
+        onPointerLeave={endPeek}
+        onPointerCancel={endPeek}
+        className="fixed inset-y-0 left-0 z-40 w-9 touch-none select-none"
+      />
+      <div
+        aria-hidden
+        data-testid="horror-edge-right"
+        onPointerDown={() => startPeek("right")}
+        onPointerUp={endPeek}
+        onPointerLeave={endPeek}
+        onPointerCancel={endPeek}
+        className="fixed inset-y-0 right-0 z-40 w-9 touch-none select-none"
+      />
+      <div
+        aria-hidden
+        className={`pointer-events-none fixed bottom-0 left-0 z-30 h-44 w-28 rounded-tr-2xl border-r-2 border-t-2 border-primary/40 bg-background/95 transition-transform duration-200 ${
+          peekSide === "left" ? "translate-x-0 translate-y-0" : "-translate-x-full translate-y-full"
+        }`}>
+        {state.mugshotState?.side === "left" && state.mugshotState.active && <div className="flex h-full items-center justify-center text-4xl">👁️</div>}
+      </div>
+      <div
+        aria-hidden
+        className={`pointer-events-none fixed bottom-0 right-0 z-30 h-44 w-28 rounded-tl-2xl border-l-2 border-t-2 border-primary/40 bg-background/95 transition-transform duration-200 ${
+          peekSide === "right" ? "translate-x-0 translate-y-0" : "translate-x-full translate-y-full"
+        }`}>
+        {state.mugshotState?.side === "right" && state.mugshotState.active && <div className="flex h-full items-center justify-center text-4xl">👁️</div>}
+      </div>
+      {lowLantern && (
+        <div
+          aria-hidden
+          data-testid="horror-low-lantern-tint"
+          className="pointer-events-none fixed inset-0 z-30 bg-emerald-950/35 ring-inset ring-8 ring-emerald-500/20 transition-opacity duration-300"
+        />
+      )}
+      {blackout && (
+        <div
+          aria-hidden
+          data-testid="horror-blackout-overlay"
+          className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center bg-black/85 animate-pulse"
+        >
+          <span className="select-none text-7xl opacity-70">👹</span>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** Remembers this browser's seat (player id + name) per room, so a refresh or reopened tab gets the same seat back. */
 function useSeat(code: string, liveName: string) {
   const key = `tandem-seat-${code.toUpperCase()}`;
@@ -71,19 +146,23 @@ function RoomPage() {
   const seat = useSeat(code, s.name);
   const name = seat.name || "Guest";
   const me = useMemo(() => ({ id: seat.id, name, dir: s.dir, role: "player" as const, score: 0, choice: null }), [name, seat.id, s.dir]);
-  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk, spinSlot, fireBomb, movePaddle } = useRoom(code, me);
+  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk, spinSlot, fireBomb, movePaddle, horrorPeek } = useRoom(code, me);
   const meP = state.players.find((p) => p.id === me.id);
   const now = useNow();
   const isSpectator = meP?.role === "spectator";
   const [chatOpen, setChatOpen] = useChatOpen();
   // A daily challenge is played alone: no table chat.
   const showChat = state.phase !== "final" && state.phase !== "connecting" && state.phase !== "missing" && !isSpectator && !state.daily;
+  const activeHex: "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null =
+    state.phase === "question" && meP?.choice === null && meP?.cursorHex && Date.now() < meP.cursorHex.until
+      ? meP.cursorHex.type : null;
   useHostVoice(state, me.id, name, hostDone);
   useSoundEffects(state, me.id);
 
   return (
     <main className="no-cursor relative min-h-screen overflow-hidden">
       <HandPointer />
+      <HorrorModeLayer state={state} onPeek={horrorPeek} />
       <CineLayer state={state} meId={me.id} />
       <img src={table} alt="" className="camera-push absolute inset-0 h-full w-full object-cover opacity-80" />
       <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-transparent to-background/80" />
@@ -120,7 +199,7 @@ function RoomPage() {
         {(state.phase === "question" || state.phase === "reveal") &&
           (isSpectator
             ? <SpectatorView state={state} meName={name} onChat={sendChat} />
-            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} onSpin={spinSlot} onFireBomb={fireBomb} onMovePaddle={movePaddle} />)}
+            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} onSpin={spinSlot} onFireBomb={fireBomb} onMovePaddle={movePaddle} hex={activeHex} />)}
         {state.phase === "reveal" && state.daily && !state.archive && <DailyCardStat day={state.daily} round={state.round} relation={state.word?.relation} />}
         {state.phase === "reveal" && <NextBar state={state} meId={me.id} onNext={next} />}
         {showChat && <PlayerChat chat={state.chat} onSend={sendChat} open={chatOpen} setOpen={setChatOpen} />}
@@ -502,7 +581,7 @@ function Stage({ state, meId, meName, children, side, aiRound = 0 }: { state: Ro
   );
 }
 
-function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield, onSpin, onFireBomb, onMovePaddle }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void; onSpin: () => void; onFireBomb: (lanePct: number) => void; onMovePaddle: (lanePct: number) => void }) {
+function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield, onSpin, onFireBomb, onMovePaddle, hex }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void; onSpin: () => void; onFireBomb: (lanePct: number) => void; onMovePaddle: (lanePct: number) => void; hex: "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null }) {
   const meP = state.players.find((p) => p.id === meId);
   const mine = meP?.choice ?? null;
   const myDisabled = meP?.disabledChoices ?? [];
@@ -528,10 +607,13 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
     meP?.role === "player" &&
     meP?.choice === null &&
     ((meP?.inkBombCount ?? 0) > 0 || ((meP?.score ?? 0) >= myBombCost && (meP?.bombRound ?? 0) !== state.round));
+  // Reveal votes bar (only while revealing)
+  const myVote = state.revealVotes?.[meId];
   return (
     <Stage state={state} meId={meId} meName={meName} aiRound={aiRound}>
       {state.bellCurve && <BombLane state={state} onMovePaddle={onMovePaddle} />}
       {state.bellCurve && <SpinSlotButton state={state} meId={meId} onSpin={onSpin} />}
+      <OverclockBar meP={meP} disabled={mine !== null || reveal} onOverclockSpin={() => {}} />
       {/* Falling Bomb & Paddle Controls (normal live rooms during QUESTION phase) */}
       {!state.daily && !state.practice && state.phase === "question" && !state.reading && meP?.role === "player" && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-700/60 bg-slate-900/80 px-3 py-2 text-xs">
@@ -568,30 +650,35 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
           </div>
         </div>
       )}
-      <div className="relative mx-auto mt-8 grid w-full max-w-sm grid-cols-2 justify-items-center gap-3 pb-8 [perspective:1200px] md:flex md:max-w-none md:justify-center md:gap-4 short:mt-4 short:grid! short:max-w-md! short:gap-3! short:pb-4">
-        <AnimatePresence>{ink && !reveal && <InkSplat key={ink.key} ink={ink} />}</AnimatePresence>
-        {state.options.map((opt, i) => {
-          const rot = (i - 1.5) * (narrow ? 1.5 : 6);
-          const isRight = reveal && i === state.correct;
-          const isWrongPick = reveal && mine === i && i !== state.correct;
-          return (
-            <motion.button key={`${state.round}-${i}`} onClick={() => onChoose(i)} disabled={mine !== null || reveal || gone.includes(i) || myDisabled.includes(i)}
-              initial={{ y: 200, opacity: 0, rotate: 0 }}
-              animate={{ y: mine === i ? (narrow ? -6 : -30) : narrow ? 0 : Math.abs(i - 1.5) * 10, opacity: gone.includes(i) ? 0.15 : 1, filter: gone.includes(i) ? "grayscale(1) blur(1px)" : "none", rotate: rot, scale: isRight ? 1.08 : 1 }}
-              whileHover={mine === null && !reveal && !gone.includes(i) ? { y: -24, rotate: rot / 2, scale: 1.05 } : {}}
-              transition={{ delay: 0.9 + i * 0.1, type: "spring", stiffness: 200, damping: 18 }}
-              className={`paper-card relative flex h-32 w-full max-w-40 flex-col items-center justify-center overflow-hidden rounded-xl px-3 pb-3 pt-8 text-center sm:h-36 md:h-44 md:w-36 md:px-4 lg:h-48 lg:w-40 short:h-28! short:w-full! short:max-w-52!
-                ${isRight ? "ring-4 ring-success" : ""} ${isWrongPick ? "ring-4 ring-destructive" : ""} ${mine === i && !reveal ? "ring-4 ring-primary" : ""}`}>
-              <span className="absolute left-3 top-2 font-display text-2xl font-bold opacity-60">{LETTERS[i]}</span>
-              <span className="max-w-full font-display font-semibold leading-tight [hyphens:auto] [overflow-wrap:anywhere]" style={{ fontSize: `clamp(0.85rem, ${opt.length > 14 ? 1.6 : 2.2}vw, ${opt.length > 14 ? "1.05rem" : "1.25rem"})` }}>{opt}</span>
-            </motion.button>
-          );
-        })}
-      </div>
+      {hex ? (
+        <CursorHexAnswerGrid state={state} mine={mine} reveal={reveal} gone={gone} hex={{ type: hex, until: Date.now() + 4000 }} onChoose={onChoose} />
+      ) : (
+        <div className="relative mx-auto mt-8 grid w-full max-w-sm grid-cols-2 justify-items-center gap-3 pb-8 [perspective:1200px] md:flex md:max-w-none md:justify-center md:gap-4 short:mt-4 short:grid! short:max-w-md! short:gap-3! short:pb-4">
+          <AnimatePresence>{ink && !reveal && <InkSplat key={ink.key} ink={ink} />}</AnimatePresence>
+          {state.options.map((opt, i) => {
+            const rot = (i - 1.5) * (narrow ? 1.5 : 6);
+            const isRight = reveal && i === state.correct;
+            const isWrongPick = reveal && mine === i && i !== state.correct;
+            return (
+              <motion.button key={`${state.round}-${i}`} onClick={() => onChoose(i)} disabled={mine !== null || reveal || gone.includes(i) || myDisabled.includes(i)}
+                initial={{ y: 200, opacity: 0, rotate: 0 }}
+                animate={{ y: mine === i ? (narrow ? -6 : -30) : narrow ? 0 : Math.abs(i - 1.5) * 10, opacity: gone.includes(i) ? 0.15 : 1, filter: gone.includes(i) ? "grayscale(1) blur(1px)" : "none", rotate: rot, scale: isRight ? 1.08 : 1 }}
+                whileHover={mine === null && !reveal && !gone.includes(i) ? { y: -24, rotate: rot / 2, scale: 1.05 } : {}}
+                transition={{ delay: 0.9 + i * 0.1, type: "spring", stiffness: 200, damping: 18 }}
+                className={`paper-card relative flex h-32 w-full max-w-40 flex-col items-center justify-center overflow-hidden rounded-xl px-3 pb-3 pt-8 text-center sm:h-36 md:h-44 md:w-36 md:px-4 lg:h-48 lg:w-40 short:h-28! short:w-full! short:max-w-52!
+                  ${isRight ? "ring-4 ring-success" : ""} ${isWrongPick ? "ring-4 ring-destructive" : ""} ${mine === i && !reveal ? "ring-4 ring-primary" : ""}`}>
+                <span className="absolute left-3 top-2 font-display text-2xl font-bold opacity-60">{LETTERS[i]}</span>
+                <span className="max-w-full font-display font-semibold leading-tight [hyphens:auto] [overflow-wrap:anywhere]" style={{ fontSize: `clamp(0.85rem, ${opt.length > 14 ? 1.6 : 2.2}vw, ${opt.length > 14 ? "1.05rem" : "1.25rem"})` }}>{opt}</span>
+              </motion.button>
+            );
+          })}
+        </div>
+      )}
       {!reveal && <CluesTray state={state} used={used} locked={mine !== null} onHint={hint} streak={meP?.streak ?? 0} />}
       {!reveal && meP?.role === "player" && !state.daily && <ItemsTray state={state} me={meP} onBomb={onBomb} onShield={onShield} />}
       {reveal && meP && <RoundResult me={meP} />}
       {reveal && <Standings state={state} meId={meId} />}
+      {reveal && <RevealVotesBar myVote={myVote} onVote={() => {}} />}
     </Stage>
   );
 }
@@ -635,6 +722,11 @@ function Phase1Bits({ state, meId, now, onRevealAction, onUsePerk }: {
   return (
     <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs">
       {isRecall && <span className="rounded-full bg-amber-500/20 px-3 py-1 text-amber-300">Recall Card</span>}
+      {me?.activeVow?.honored && (
+        <span className="rounded-full border border-primary/50 px-3 py-1 font-bold tracking-wider text-primary">
+          HOLD: +{me.activeVow.bonusPts} pts
+        </span>
+      )}
       {state.phase === "reveal" && revealRemaining !== null && (
         <span className="glass rounded-full px-3 py-1">Next card in {revealRemaining}s</span>
       )}
@@ -768,7 +860,7 @@ function InkSplat({ ink }: { ink: NonNullable<Ink> }) {
   const drops = [[25, 8], [50, 6], [64, 9], [78, 7], [12, 6], [92, 5], [36, 5]] as const;
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.6 } }}
-      className="pointer-events-none absolute inset-0 z-20" aria-live="assertive">
+      className="pointer-events-none absolute inset-0 z-20" aria-live="assertive" data-testid="ink-splat">
       {blobs.map(([x, y, s], i) => (
         <motion.span key={i} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: i * 0.05, type: "spring", stiffness: 300, damping: 12 }}
           className="absolute" style={{ left: `${x}%`, top: `${y}%`, width: `${s}%`, aspectRatio: "1", translate: "-50% -50%", rotate: `${i * 47}deg`,
@@ -995,6 +1087,171 @@ function SpectatorView({ state, meName, onChat }: { state: RoomState; meName: st
   );
 }
 
+/** Overclock 0.3s rapid spin control (40% baseline -> 100% overheat lock). */
+function OverclockBar({ meP, disabled, onOverclockSpin }: { meP: Player | undefined; disabled: boolean; onOverclockSpin: () => void }) {
+  if (!meP) return null;
+  const heat = meP.overclockHeat ?? 40;
+  const locked = disabled || Boolean(meP.slotLockedCard) || (meP.breakdownRoundsLeft ?? 0) > 0;
+  return (
+    <div className="glass mx-auto mt-3 flex max-w-md items-center justify-between gap-3 rounded-xl px-4 py-2 text-xs">
+      <div className="flex-1">
+        <div className="flex justify-between">
+          <span className="uppercase tracking-wider text-muted-foreground">Overclock Heat</span>
+          <b className={heat >= 85 ? "text-destructive" : "text-primary"}>{heat}%</b>
+        </div>
+        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-secondary">
+          <div className="h-full bg-primary transition-all duration-150" style={{ width: `${heat}%` }} />
+        </div>
+      </div>
+      <button type="button" disabled={locked} onClick={onOverclockSpin}
+        className="rounded-lg bg-primary px-3 py-1.5 font-bold text-primary-foreground disabled:opacity-40">
+        {meP.slotLockedCard ? "OVERHEATED" : "⚡ Spin (0.3s)"}
+      </button>
+    </div>
+  );
+}
+
+/** Reveal Votes UI (0-5 tier votes adjusting next-card perk weights & whiff rate). */
+function RevealVotesBar({ myVote, onVote }: { myVote: number | undefined; onVote: (tier: number) => void }) {
+  return (
+    <div className="glass mx-auto mb-4 flex max-w-md items-center justify-between gap-2 rounded-xl px-4 py-2 text-xs">
+      <span className="text-muted-foreground">Chaos Vote:</span>
+      <div className="flex gap-1">
+        {[0, 1, 2, 3, 4, 5].map((v) => (
+          <button key={v} type="button" onClick={() => onVote(v)}
+            className={`h-7 w-7 rounded-md border font-bold transition ${myVote === v ? "border-primary bg-primary text-primary-foreground" : "border-input hover:bg-secondary"}`}>
+            {v}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Expandable turn-by-turn financial ledger on the Final screen. */
+function MatchLedgerAccordion({ ledger }: { ledger: Array<{ round: number; playerId: string; playerName?: string; label: string; delta: number }> }) {
+  const [open, setOpen] = useState(false);
+  if (!ledger.length) return null;
+  return (
+    <div className="glass mx-auto mt-6 rounded-2xl p-4 text-left text-sm">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+        className="flex w-full items-center justify-between font-semibold">
+        <span>📒 Turn-by-Turn Financial Ledger ({ledger.length} entries)</span>
+        <span className="text-xs text-primary">{open ? "▲ Hide" : "▼ Expand"}</span>
+      </button>
+      {open && (
+        <ul className="mt-3 max-h-60 divide-y divide-border/40 overflow-y-auto text-xs">
+          {ledger.map((row, idx) => (
+            <li key={idx} className="flex items-center justify-between gap-2 py-2">
+              <span><b className="text-muted-foreground">C{row.round}</b> · {row.playerName ?? row.playerId}: {row.label}</span>
+              <b className={row.delta >= 0 ? "text-success" : "text-destructive"}>{row.delta >= 0 ? `+${row.delta}` : row.delta}</b>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Cursor Hex answer grid: HEAVY_CURSOR needs 1.5s press-and-hold; INVERTED_CONTROLS mirrors
+ *  the fingertip (desktop) or swaps the 2x2 grid every 1.5s (mobile). Clears on lock-in/expiry. */
+function CursorHexAnswerGrid({ state, mine, reveal, gone, hex, onChoose }: {
+  state: RoomState; mine: number | null; reveal: boolean; gone: number[];
+  hex: { type: "HEAVY_CURSOR" | "INVERTED_CONTROLS"; until: number } | null | undefined; onChoose: (i: number) => void }) {
+  const [isTouch] = useState(() => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
+  const [now, setNow] = useState(() => Date.now());
+  const [swapTick, setSwapTick] = useState(0);
+  const [holdState, setHoldState] = useState<{ idx: number; progress: number } | null>(null);
+  const isPointerDownRef = useRef(false);
+  const holdRafRef = useRef<number | null>(null);
+  const buttonRefs = useRef<Array<HTMLButtonElement | null>>([null, null, null, null]);
+  const activeHex = mine === null && !reveal && hex && now < hex.until ? hex : null;
+  const HEX_HOLD_MS = 1500, HEX_SWAP_MS = 1500;
+
+  useEffect(() => {
+    if (!hex || mine !== null || reveal) return;
+    const remaining = hex.until - Date.now();
+    if (remaining <= 0) { setNow(Date.now()); return; }
+    const timer = setTimeout(() => setNow(Date.now()), remaining + 20);
+    return () => clearTimeout(timer);
+  }, [hex, mine, reveal]);
+
+  useEffect(() => {
+    if (!isTouch || activeHex?.type !== "INVERTED_CONTROLS") { setSwapTick(0); return; }
+    const id = setInterval(() => { if (!isPointerDownRef.current) setSwapTick((t) => t + 1); }, HEX_SWAP_MS);
+    return () => clearInterval(id);
+  }, [isTouch, activeHex?.type]);
+
+  const cancelHold = () => { isPointerDownRef.current = false; if (holdRafRef.current !== null) { cancelAnimationFrame(holdRafRef.current); holdRafRef.current = null; } setHoldState(null); };
+  useEffect(() => { if (mine !== null || reveal || !activeHex) cancelHold(); return cancelHold; }, [mine, reveal, activeHex?.type]);
+
+  const displayOrder = useMemo(() => {
+    const base = [0, 1, 2, 3];
+    if (!isTouch || activeHex?.type !== "INVERTED_CONTROLS" || swapTick === 0) return base;
+    return swapTick % 2 === 1 ? [3, 2, 1, 0] : base;
+  }, [isTouch, activeHex?.type, swapTick]);
+
+  const handleDesktopClick = (e: React.MouseEvent<HTMLButtonElement>, directIdx: number) => {
+    if (mine !== null || reveal) return;
+    if (!isTouch && activeHex?.type === "INVERTED_CONTROLS") {
+      e.preventDefault();
+      const mirrorX = window.innerWidth - e.clientX, mirrorY = window.innerHeight - e.clientY;
+      for (let i = 0; i < 4; i++) {
+        const el = buttonRefs.current[i];
+        if (!el || el.disabled) continue;
+        const rect = el.getBoundingClientRect();
+        if (mirrorX >= rect.left && mirrorX <= rect.right && mirrorY >= rect.top && mirrorY <= rect.bottom) { onChoose(i); return; }
+      }
+      return;
+    }
+    if (!isTouch || activeHex?.type !== "HEAVY_CURSOR") onChoose(directIdx);
+  };
+
+  const handlePointerDown = (idx: number, disabled: boolean) => {
+    if (disabled) return;
+    isPointerDownRef.current = true;
+    if (!isTouch || activeHex?.type !== "HEAVY_CURSOR") return;
+    const startedAt = performance.now();
+    setHoldState({ idx, progress: 0 });
+    const step = (ts: number) => {
+      if (!isPointerDownRef.current) return;
+      const pct = Math.min(1, (ts - startedAt) / HEX_HOLD_MS);
+      setHoldState({ idx, progress: pct });
+      if (pct >= 1) { cancelHold(); onChoose(idx); }
+      else holdRafRef.current = requestAnimationFrame(step);
+    };
+    holdRafRef.current = requestAnimationFrame(step);
+  };
+
+  return (
+    <div className="mx-auto mt-8 grid w-full max-w-sm grid-cols-2 justify-items-center gap-3 pb-8 [perspective:1200px] md:flex md:max-w-none md:justify-center md:gap-4">
+      {displayOrder.map((optIdx, slotPos) => {
+        const opt = state.options[optIdx] ?? "";
+        const rot = (slotPos - 1.5) * 6;
+        const isRight = reveal && optIdx === state.correct;
+        const isWrongPick = reveal && mine === optIdx && optIdx !== state.correct;
+        const disabled = mine !== null || reveal || gone.includes(optIdx);
+        const holdPct = holdState?.idx === optIdx ? Math.round(holdState.progress * 100) : 0;
+        return (
+          <button key={`${state.round}-${optIdx}`} ref={(el) => { buttonRefs.current[optIdx] = el; }}
+            data-choice-idx={optIdx} disabled={disabled}
+            onClick={(e) => handleDesktopClick(e, optIdx)}
+            onPointerDown={() => handlePointerDown(optIdx, disabled)}
+            onPointerUp={cancelHold} onPointerLeave={cancelHold} onPointerCancel={cancelHold}
+            className={`paper-card relative flex h-32 w-full max-w-40 flex-col items-center justify-center overflow-hidden rounded-xl px-3 pb-3 pt-8 text-center sm:h-36 md:h-44 md:w-36 md:px-4 lg:h-48 lg:w-40
+              ${isRight ? "ring-4 ring-success" : ""} ${isWrongPick ? "ring-4 ring-destructive" : ""} ${mine === optIdx && !reveal ? "ring-4 ring-primary" : ""}`}>
+            {holdPct > 0 && <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 bg-primary/30 transition-none" style={{ height: `${holdPct}%` }} />}
+            <span className="absolute left-3 top-2 font-display text-2xl font-bold opacity-60">{LETTERS[optIdx]}</span>
+            {isTouch && activeHex?.type === "HEAVY_CURSOR" && !disabled && <span className="absolute right-2 top-2 text-[10px] font-bold uppercase tracking-wider text-primary">Hold 1.5s</span>}
+            <span className="relative z-10 max-w-full font-display font-semibold leading-tight [hyphens:auto] [overflow-wrap:anywhere]"
+              style={{ fontSize: `clamp(0.85rem, ${opt.length > 14 ? 1.6 : 2.2}vw, ${opt.length > 14 ? "1.05rem" : "1.25rem"})` }}>{opt}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function Final({ state, meId, onRematch }: { state: RoomState; meId: string; onRematch: () => void }) {
   const ranked = [...state.players].sort((a, b) => b.score - a.score);
   const top = ranked[0]?.score ?? 0;
@@ -1007,6 +1264,7 @@ function Final({ state, meId, onRematch }: { state: RoomState; meId: string; onR
       {state.practice && <PracticeSummary state={state} mine={state.creatorId === meId} />}
       <SimilarityMeter seen={state.seen ?? []} />
       <TrapWords missed={state.missed ?? []} isPractice={!!state.practice} />
+      <MatchLedgerAccordion ledger={state.matchLedger ?? []} />
       <ol className="glass mt-8 space-y-2 rounded-2xl p-6 text-left">
         {ranked.map((p, i) => (
           <motion.li key={p.id} initial={{ x: -30, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 0.3 + i * 0.15 }}

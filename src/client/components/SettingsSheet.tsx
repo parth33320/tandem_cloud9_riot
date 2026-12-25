@@ -40,6 +40,15 @@ export function SettingsSheet({ className = "" }: { className?: string }) {
           <SheetDescription>{me ? "Saved to your account, so they follow you to any device." : "Saved in this browser. Log in to Reddit to keep them on every device."}</SheetDescription>
         </SheetHeader>
         <div className="mt-6 space-y-7">
+          <Group label="Host personality">
+            <div className="grid grid-cols-2 gap-2">
+              <Chip active={s.hostTone === "clean"} onClick={() => set({ hostTone: "clean" })}>🎩 Clean DJ</Chip>
+              <Chip active={s.hostTone === "spicy"} onClick={() => set({ hostTone: "spicy" })}>🌶️ Spicy Late-Night</Chip>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Cheeky late-night radio host banter. Spicy turns up the roasts and bluffs without profanity.
+            </p>
+          </Group>
           <Group label="AI Inference Mode">
             <div className="grid grid-cols-2 gap-2">
               <Chip active={!s.forceCloud} onClick={() => set({ forceCloud: false })}>⚡ Hybrid (Nano + Cloud)</Chip>

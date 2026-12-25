@@ -968,3 +968,248 @@ export function resolveBombWave({
     reboundBomb: null,
   };
 }
+
+// --- Pass 6: Auto-Vows, Remaining Slot Perks, Recall Assembly, Horror Mode, Cursor Hexes, Overclock & Votes ---
+
+export const VOW_CATEGORY_MAP = Object.freeze({
+  CUMULATIVE_MULT: 'OFFENSIVE',
+  MICRO_STEAL: 'OFFENSIVE',
+  TIME_STEAL: 'OFFENSIVE',
+  SWAP: 'OFFENSIVE',
+  SHORT_BET: 'OFFENSIVE',
+  MIND_PEEK: 'OFFENSIVE',
+  DISARM: 'OFFENSIVE',
+  BODY_DOUBLE: 'DEFENSIVE',
+  LUCKY_BREAK: 'DEFENSIVE',
+  MOOD_FLIP: 'DEFENSIVE',
+  GAMBLERS_LINK: 'UTILITY',
+  MARGIN_LEVERAGE: 'UTILITY',
+  PARALLEL_FUTURE: 'UTILITY',
+  BOOKMARK: 'UTILITY',
+  TIME_SKIP: 'UTILITY',
+});
+
+export const VOW_RULES = Object.freeze({
+  OFFENSIVE: { rule: 'NO_LIFELINE', label: 'No lifeline next card' },
+  DEFENSIVE: { rule: 'FAST_NO_RESPIN', label: 'Answer fast without respinning' },
+  UTILITY: { rule: 'NO_EXTRA_SPIN', label: 'No extra spin/perk next card' },
+});
+
+export const ALL_PERKS = Object.freeze({
+  ...EXTENDED_PERKS,
+  MOOD_FLIP: 'MOOD_FLIP',
+  PARALLEL_FUTURE: 'PARALLEL_FUTURE',
+  BOOKMARK: 'BOOKMARK',
+  SWAP: 'SWAP',
+  TIME_SKIP: 'TIME_SKIP',
+});
+
+/** Stamps a zero-penalty restraint Auto-Vow scaled by deficit behind 1st place. */
+export function createAutoVow({ perk, playerScore = 0, leaderScore = 0, targetRound = 1 }) {
+  const category = VOW_CATEGORY_MAP[perk] ?? 'UTILITY';
+  const def = VOW_RULES[category];
+  const deficit = Math.max(0, leaderScore - playerScore);
+  const bonusPts = Math.min(240, 80 + Math.round(deficit * 0.25));
+  return {
+    perk,
+    category,
+    rule: def.rule,
+    label: def.label,
+    bonusPts,
+    honored: true,
+    targetRound,
+  };
+}
+
+/** Evaluates Auto-Vow at Reveal: awards bonusPts if honored, never penalizes if broken. */
+export function resolveAutoVow(player, currentRound) {
+  const vow = player?.activeVow;
+  if (!vow || vow.targetRound !== currentRound) return { awarded: 0, honored: false };
+  const honored = Boolean(vow.honored);
+  const awarded = honored ? vow.bonusPts : 0;
+  player.activeVow = null;
+  if (awarded > 0) player.score = (player.score ?? 0) + awarded;
+  return { awarded, honored, category: vow.category };
+}
+
+/** MOOD_FLIP: Converts next jumpscare or Ink Bomb into a harmless puff (+15% Lantern in Horror mode). */
+export function interceptWithMoodFlip(player, room) {
+  if (!player?.moodFlipActive) return { intercepted: false };
+  player.moodFlipActive = false;
+  if (room?.horrorMode) {
+    room.lanternPct = Math.min(100, (room.lanternPct ?? 100) + 15);
+  }
+  return { intercepted: true, lanternPct: room?.lanternPct ?? null };
+}
+
+/** SWAP: Transfers active negative status onto sticky Lock-On target before locking answer. */
+export function resolveSwapPerk(actor, target, now = Date.now()) {
+  if (!actor || !target) return { swapped: false, reason: 'NO_TARGET' };
+  if (actor.choice !== null && actor.choice !== undefined) {
+    return { swapped: false, reason: 'ACTOR_ALREADY_ANSWERED' };
+  }
+  if (target.choice !== null && target.choice !== undefined) {
+    return { swapped: false, reason: 'TARGET_ALREADY_ANSWERED' };
+  }
+
+  const statuses = [];
+
+  if (actor.cursorHex && actor.cursorHex.until > now) {
+    target.cursorHex = { type: actor.cursorHex.type, until: actor.cursorHex.until };
+    actor.cursorHex = null;
+    statuses.push(target.cursorHex.type);
+  }
+
+  if (actor.inkUntil && actor.inkUntil > now) {
+    target.inkUntil = actor.inkUntil;
+    actor.inkUntil = 0;
+    statuses.push('INK');
+  }
+
+  if ((actor.nextCardTimePenaltyMs ?? 0) > 0) {
+    target.nextCardTimePenaltyMs = (target.nextCardTimePenaltyMs ?? 0) + actor.nextCardTimePenaltyMs;
+    actor.nextCardTimePenaltyMs = 0;
+    statuses.push('TIME_PENALTY');
+  }
+
+  return { swapped: statuses.length > 0, statuses };
+}
+
+/** Cursor hex types applied to opponents for 4s. */
+export const CURSOR_HEX_DURATION_MS = 4000;
+
+export const CURSOR_HEX_TYPES = Object.freeze({
+  HEAVY_CURSOR: 'HEAVY_CURSOR',
+  INVERTED_CONTROLS: 'INVERTED_CONTROLS',
+});
+
+/**
+ * Applies a 4s Cursor Hex (HEAVY_CURSOR or INVERTED_CONTROLS).
+ * Skips players who already answered (choice !== null).
+ * Respects stickyLockOn first, falling back to the highest-ranked un-hexed active player via cascade.
+ */
+export function resolveCursorHex({
+  players = [],
+  actorId,
+  hexType,
+  stickyTargetId = null,
+  now = Date.now(),
+}) {
+  if (!CURSOR_HEX_TYPES[hexType]) return { applied: false, reason: 'INVALID_HEX_TYPE' };
+
+  const cascade = getCascadeTargets(players, actorId, { requireUnanswered: true });
+  if (stickyTargetId) {
+    const pinnedIdx = cascade.findIndex((p) => p.id === stickyTargetId);
+    if (pinnedIdx > 0) {
+      const [pinned] = cascade.splice(pinnedIdx, 1);
+      cascade.unshift(pinned);
+    }
+  }
+
+  // Prefer an unanswered opponent who does not already have an active (unexpired) hex
+  const target =
+    cascade.find((p) => !p.cursorHex || p.cursorHex.until <= now) ??
+    cascade[0] ??
+    null;
+
+  if (!target) return { applied: false, reason: 'NO_UNANSWERED_TARGET' };
+
+  const cursorHex = {
+    type: hexType,
+    until: now + CURSOR_HEX_DURATION_MS,
+  };
+
+  return {
+    applied: true,
+    targetId: target.id,
+    cursorHex,
+  };
+}
+
+/** TIME_SKIP: Clears active penalty time, or refunds on Card 10 as instant points + rematch credit. */
+export function resolveTimeSkip(player, { isCard10 = false } = {}) {
+  if (!player) return { applied: false };
+  if (isCard10) {
+    const bonusPts = 120;
+    player.score = (player.score ?? 0) + bonusPts;
+    player.rematchCredit = true;
+    return { applied: true, refundedOnCard10: true, bonusPts, rematchCredit: true };
+  }
+  player.nextCardTimePenaltyMs = 0;
+  player.personalDeadline = undefined;
+  player.inkUntil = 0;
+  player.cursorHex = null;
+  return { applied: true, refundedOnCard10: false };
+}
+
+/** Prompt 2: Recall Character Assembly builder for 2+ character words seen earlier in the match. */
+export function buildRecallAssembly(wordForm, seenWords = [], rng = Math.random) {
+  const chars = [...String(wordForm ?? '')];
+  if (chars.length < 2) return null;
+  const decoyPool = seenWords
+    .flatMap((w) => [...String(w.form ?? '')])
+    .filter((ch) => !chars.includes(ch));
+  const uniqueDecoys = [...new Set(decoyPool)].slice(0, 3);
+  const tiles = [...chars, ...uniqueDecoys];
+  for (let i = tiles.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
+  }
+  return {
+    enabled: true,
+    targetLength: chars.length,
+    tiles,
+  };
+}
+
+/** Prompt 3: Horror Mode Lantern & Amnesia Peek state updates (paused during Reveal). */
+export function updateHorrorLantern(room, { action, side = null, deltaMs = 0 } = {}) {
+  if (!room?.horrorMode) return null;
+  if (room.phase === 'reveal') {
+    room.activePeekSide = null;
+    return { lanternPct: room.lanternPct ?? 100, paused: true };
+  }
+  room.lanternPct = room.lanternPct ?? 100;
+
+  if (action === 'PEEK_START') {
+    room.activePeekSide = side;
+  } else if (action === 'PEEK_END') {
+    room.activePeekSide = null;
+  } else if (action === 'TICK' && room.activePeekSide) {
+    const drain = Math.max(1, Math.round((deltaMs / 1000) * 2));
+    room.lanternPct = Math.max(0, room.lanternPct - drain);
+  } else if (action === 'WRONG_PEEK') {
+    room.lanternPct = Math.max(0, room.lanternPct - 5);
+  } else if (action === 'CATCH') {
+    room.lanternPct = Math.min(100, room.lanternPct + 15);
+    room.mugshotState = { side, caught: true, active: false };
+  }
+
+  return {
+    lanternPct: room.lanternPct,
+    activePeekSide: room.activePeekSide ?? null,
+    lowLanternTint: room.lanternPct > 0 && room.lanternPct < 25,
+    blackoutActive: room.lanternPct === 0,
+  };
+}
+
+/** Prompt 5: Overclock rapid spin heat calculation (0.3s cooldown from 40% baseline). */
+export const OVERCLOCK_COOLDOWN_MS = 300;
+export const OVERCLOCK_BASE_HEAT = 40;
+
+export function stepOverclockHeat(player, rng = Math.random) {
+  const currentHeat = player.overclockHeat ?? OVERCLOCK_BASE_HEAT;
+  const gain = 15 + Math.floor(rng() * 31); // +15..+45%
+  const nextHeat = Math.min(100, currentHeat + gain);
+  const overheated = nextHeat >= 100;
+  player.overclockHeat = nextHeat;
+  if (overheated) player.slotLockedCard = true;
+  return { heatPct: nextHeat, gain, overheated };
+}
+
+/** Prompt 5: Level 2 Immunity [Let It Hit] net-gain check when a steal shifts multiplier tier. */
+export function shouldPromptLetItHit({ playerScore, stealAmount, currentMaxMult, postStealMaxMult, expectedBasePts = 100 }) {
+  if (postStealMaxMult <= currentMaxMult) return { worthTaking: false, netGain: -stealAmount };
+  const projectedGain = Math.round(expectedBasePts * (postStealMaxMult - currentMaxMult)) - stealAmount;
+  return { worthTaking: projectedGain > 0, netGain: projectedGain };
+}

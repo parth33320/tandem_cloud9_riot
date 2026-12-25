@@ -1,4 +1,6 @@
-import { edgeVoiceFor } from "./edge-voices";
+import { edgeVoiceFor } from "./edge-voices.ts";
+import { playDeadAirStatic } from "../utils/soundEffects.js";
+import type { HostTone } from "./settings";
 
 export type Lang = "en" | "zh" | "ja" | "es" | "ar" | "fr";
 // Natural (Edge) voices are switched off inside Reddit; the host uses the device's own voices.
@@ -114,6 +116,43 @@ export const LINES: Record<Lang, Lines> = {
   },
 };
 
+export type SpeakDelivery = {
+  tone?: HostTone;
+  secondsLeft?: number;
+  round?: number;
+  totalRounds?: number;
+  isBluff?: boolean;
+};
+
+export const SPICY_EN = {
+  welcome: (n: string) => `You're on the midnight frequency with ${n}. Keep your chips close and your ego closer—let's deal.`,
+  round: (r: number) => `Card ${r}. Don't blink, or that false friend will take your lunch money.`,
+  correct: "Clean read! Somebody actually studied instead of guessing.",
+  wrong: "Ouch. Walked straight into the trap with confidence too.",
+  timeUp: "Clock's dead. Silence on the airwaves.",
+  bluff: "Wait—are you sure about that pick, or are you bluffing the table?",
+  outroRematch: (n: string) => `That's a wrap on Card 10, ${n}. Run it back for a rematch while the table's still hot!`,
+};
+
+export const CLEAN_OUTRO_REMATCH = (n: string) =>
+  `That's the final card, ${n}! Ready for a rematch at the same table?`;
+
+export function computeUtteranceProsody(delivery?: SpeakDelivery) {
+  const isFinal5s =
+    typeof delivery?.secondsLeft === "number" && delivery.secondsLeft > 0 && delivery.secondsLeft <= 5;
+  const round = delivery?.round ?? 1;
+  const total = delivery?.totalRounds ?? 10;
+  const isBlindRound = round >= Math.max(8, total - 2); // Cards 8–10
+
+  return {
+    rate: isFinal5s ? 1.18 : 0.98,
+    volume: isBlindRound ? 0.45 : 1.0,
+    pitch: isBlindRound ? 0.92 : 1.0,
+    isBlindRound,
+    isFinal5s,
+  };
+}
+
 export function voicesFor(lang: Lang): SpeechSynthesisVoice[] {
   if (typeof window === "undefined" || !window.speechSynthesis) return [];
   return window.speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang));
@@ -215,13 +254,16 @@ async function playEdge(text: string, lang: Lang, preferred: string | undefined,
   }
 }
 
-function sayOnce(text: string, bcp: string, voice: SpeechSynthesisVoice | undefined, my: number): Promise<boolean> {
+function sayOnce(text: string, bcp: string, voice: SpeechSynthesisVoice | undefined, my: number, delivery?: SpeakDelivery): Promise<boolean> {
   return new Promise((resolve) => {
     if (my !== token) return resolve(false);
     const u = new SpeechSynthesisUtterance(text);
     u.lang = voice?.lang ?? bcp;
     if (voice) u.voice = voice;
-    u.rate = 0.98;
+    const p = computeUtteranceProsody(delivery);
+    u.rate = p.rate;
+    u.volume = p.volume;
+    u.pitch = p.pitch;
     const t0 = Date.now();
     let started = false, done = false;
     const finish = (ok: boolean) => { if (!done) { done = true; clearTimeout(t); clearTimeout(endTimeout); if (finishCurrent === cancel) finishCurrent = null; resolve(ok); } };
@@ -239,7 +281,7 @@ function sayOnce(text: string, bcp: string, voice: SpeechSynthesisVoice | undefi
 }
 
 /** Natural voice first when switched on; same-language device voice as backup. */
-async function sayIn(text: string, lang: Lang, preferred: string | undefined, my: number): Promise<{ ok: boolean; fallback: boolean }> {
+async function sayIn(text: string, lang: Lang, preferred: string | undefined, my: number, delivery?: SpeakDelivery): Promise<{ ok: boolean; fallback: boolean }> {
   if (EDGE_TTS_ENABLED && await playEdge(text, lang, preferred, my)) return { ok: true, fallback: false };
   if (my !== token) return { ok: false, fallback: false };
   const bcp = LANGS.find((l) => l.code === lang)?.bcp ?? "en-US";
@@ -249,16 +291,16 @@ async function sayIn(text: string, lang: Lang, preferred: string | undefined, my
     ?? all.find((x) => x.localService && !failed.includes(x.name))
     ?? all.find((x) => !failed.includes(x.name));
   if (voice) {
-    if (await sayOnce(text, bcp, voice, my)) return { ok: true, fallback: EDGE_TTS_ENABLED || (voice.name !== preferred && !!preferred) };
+    if (await sayOnce(text, bcp, voice, my, delivery)) return { ok: true, fallback: EDGE_TTS_ENABLED || (voice.name !== preferred && !!preferred) };
     if (my !== token) return { ok: true, fallback: false };
     markFailed(voice.name);
     const backup = pickFallback(all, voice.name, failedVoices());
-    if (backup && (await sayOnce(text, bcp, backup, my))) return { ok: true, fallback: true };
+    if (backup && (await sayOnce(text, bcp, backup, my, delivery))) return { ok: true, fallback: true };
     if (backup) markFailed(backup.name);
   }
   if (my !== token) return { ok: true, fallback: false };
   // Last resort: let the browser choose any voice for this language.
-  if (await sayOnce(text, bcp, undefined, my)) return { ok: true, fallback: true };
+  if (await sayOnce(text, bcp, undefined, my, delivery)) return { ok: true, fallback: true };
   if (my !== token) return { ok: true, fallback: false };
   return { ok: false, fallback: true };
 }

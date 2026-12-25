@@ -149,3 +149,69 @@ export function playFinale(won) {
     [659, 587, 523, 392].forEach((f, i) => tone(f, i * 0.16, 0.28, { gain: 0.1 }));
   }
 }
+
+/** Subtle dead-air radio static burst before host bluffs/teases. */
+export function playDeadAirStatic(durationSec = 0.35) {
+  const a = audio();
+  if (!a || muted) return;
+  const len = Math.floor(a.sampleRate * durationSec);
+  const buf = a.createBuffer(1, len, a.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    const env = Math.sin((Math.PI * i) / len);
+    d[i] = (Math.random() * 2 - 1) * env * 0.25;
+  }
+  const src = a.createBufferSource();
+  src.buffer = buf;
+  const filter = a.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.value = 1800;
+  filter.Q.value = 2.4;
+  const g = a.createGain();
+  g.gain.value = 0.14;
+  src.connect(filter).connect(g).connect(a.destination);
+  src.start();
+}
+
+/** Stereo-panned Web Audio creak / chain-rattle synced to Horror Mode left/right hatch activity. */
+export function playHorrorHatchCue(side = "left", kind = "creak") {
+  const a = audio();
+  if (!a || muted) return;
+  const panner = typeof a.createStereoPanner === "function" ? a.createStereoPanner() : null;
+  if (panner) {
+    panner.pan.value = side === "left" ? -0.85 : 0.85;
+    panner.connect(a.destination);
+  }
+  const dest = panner ?? a.destination;
+  const t = a.currentTime;
+
+  if (kind === "creak") {
+    const osc = a.createOscillator();
+    const g = a.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(115, t);
+    osc.frequency.exponentialRampToValueAtTime(62, t + 0.28);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.12, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    osc.connect(g).connect(dest);
+    osc.start(t);
+    osc.stop(t + 0.32);
+  } else {
+    // Metallic chain rattle: 3 rapid high-Q noise/triangle bursts
+    for (let i = 0; i < 3; i++) {
+      const start = t + i * 0.065;
+      const osc = a.createOscillator();
+      const g = a.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(920 + i * 240, start);
+      osc.frequency.exponentialRampToValueAtTime(480, start + 0.05);
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(0.11, start + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + 0.055);
+      osc.connect(g).connect(dest);
+      osc.start(start);
+      osc.stop(start + 0.06);
+    }
+  }
+}

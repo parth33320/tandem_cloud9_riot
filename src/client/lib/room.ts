@@ -29,7 +29,28 @@ export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | 
   freeEliminateAvailable?: boolean | undefined;
   /** Bug #5: hints consumed for free (not deducted from base points). */
   freeHints?: string[] | undefined;
-  };
+  /** Prompt 1: Auto-Vow restraint pending on this seat. */
+  activeVow?: { category: string; rule: string; bonusPts: number; honored: boolean; targetRound: number } | null | undefined;
+  /** Prompt 1: perk bookmarked via PARALLEL_FUTURE, rounds remaining. */
+  bookmarkedPerk?: string | null | undefined;
+  bookmarkRoundsLeft?: number | undefined;
+  /** Prompt 5: Overclock heat (0-100). */
+  overclockHeat?: number | undefined;
+  /** Prompt 5: seat locked out of spinning when overheat reached 100%. */
+  slotLockedCard?: boolean | undefined;
+  /** Prompt 5: breakdown rounds remaining. */
+  breakdownRoundsLeft?: number | undefined;
+  /** Prompt 5: Level 2 Immunity active flag. */
+  level2ImmunityActive?: boolean | undefined;
+  /** Prompt 6: Cursor Hex applied to this seat. */
+  cursorHex?: { type: "HEAVY_CURSOR" | "INVERTED_CONTROLS"; until: number } | null | undefined;
+  /** Prompt 1: MOOD_FLIP active flag. */
+  moodFlipActive?: boolean | undefined;
+  /** Prompt 5: rematch credit granted via Card 10 TIME_SKIP. */
+  rematchCredit?: boolean | undefined;
+  /** Prompt 5: Let It Hit intercept prompt (steal bracket). */
+  letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;
+};
 type ItemEvent =
   | { kind: "bomb"; from: string; fromId: string; to: string; toId: string; blocked: boolean; hitId: string | null; ms: number }
   | { kind: "shield"; from: string; fromId: string };
@@ -96,6 +117,21 @@ export type RoomState = {
   paddlePositions?: Record<string, number> | null | undefined;
   /** Pass 4: the last round's economy ledger. */
   lastRoundLedger?: LedgerEntry[] | null | undefined;
+  /** Prompt 3: Horror Mode toggles. */
+  horrorMode?: boolean | undefined;
+  lanternPct?: number | undefined;
+  activePeekSide?: "left" | "right" | null | undefined;
+  mugshotState?: { side: "left" | "right" | null; active: boolean; caught: boolean } | null | undefined;
+  /** Prompt 6: Reveal chaos vote per seat (0-5). */
+  revealVotes?: Record<string, number> | undefined;
+  /** Prompt 1/6: turn-by-turn financial ledger. */
+  matchLedger?: Array<{ round: number; playerId: string; playerName?: string; label: string; delta: number }> | undefined;
+  /** Prompt 1: PARALLEL_FUTURE 3s private preview of next card. */
+  parallelFuturePreview?: { word: string; isGuaranteedRecall?: boolean; cue?: string; expiresAt: number } | null | undefined;
+  /** Prompt 2: Recall Character Assembly for 2+ char Recall words. */
+  recallAssembly?: { enabled: boolean; targetLength: number; tiles: string[] } | null | undefined;
+  /** Prompt 5: [Let It Hit] intercept prompt. */
+  letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;
 };
 /** One seat's Bell-Curve tier (Pass 3; see src/server/room-logic.js). */
 export type BellTierInfo = {
@@ -354,6 +390,18 @@ export function useRoom(code: string, me: Player) {
     rematch: () => void send("rematch"),
     reactions,
     react: (emoji: string) => void send("react", { emoji }),
+    // Prompt 3: Horror Mode Amnesia Peek.
+    horrorPeek: (side: "left" | "right" | null) => void send("horror-peek", { side }),
+    // Prompt 5: Overclock rapid spin.
+    overclockSpin: () => void send("overclock"),
+    // Prompt 5: Reveal chaos vote (0-5).
+    castRevealVote: (vote: number) => void send("reveal-vote", { vote }),
+    // Prompt 5: Level 2 Immunity toggle.
+    toggleImmunity: () => void send("immunity/toggle"),
+    // Prompt 5: [Let It Hit] intercept accept/reject.
+    respondLetItHit: (accept: boolean) => void send("immunity/let-it-hit", { accept }),
+    // Prompt 2: Submit assembled Recall word.
+    submitRecallAssembly: (assembled: string) => void send("answer", { assembled, lang: view }),
   };
 }
 
