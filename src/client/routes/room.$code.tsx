@@ -15,7 +15,7 @@ import { PageCard } from "@/components/PageCard";
 import { Deck } from "@/components/Deck";
 import { LINES, speak } from "@/lib/host";
 import { useSettings } from "@/lib/settings";
-import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, type Ink, type Player, type Reaction, type RoomState } from "@/lib/room";
+import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, REVEAL_BEAT1_SECONDS, SLOT_PERK, type Ink, type Player, type Reaction, type RoomState } from "@/lib/room";
 import type { Word } from "@/lib/words";
 import { playClue, playCorrect, playDark, playFinale, playStreak, playSwoosh, playTick, playWrong, setSfxMuted } from "@/utils/soundEffects.js";
 import { RELATION_LABEL, personalFact } from "@/lib/words";
@@ -71,8 +71,9 @@ function RoomPage() {
   const seat = useSeat(code, s.name);
   const name = seat.name || "Guest";
   const me = useMemo(() => ({ id: seat.id, name, dir: s.dir, role: "player" as const, score: 0, choice: null }), [name, seat.id, s.dir]);
-  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react } = useRoom(code, me);
+  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk } = useRoom(code, me);
   const meP = state.players.find((p) => p.id === me.id);
+  const now = useNow();
   const isSpectator = meP?.role === "spectator";
   const [chatOpen, setChatOpen] = useChatOpen();
   // A daily challenge is played alone: no table chat.
@@ -112,6 +113,7 @@ function RoomPage() {
           On very wide screens there is room on both sides, so the table stays centred. */}
       <div className={`relative z-10 pb-24 lg:pb-0 ${chatOpen && showChat && (state.phase === "question" || state.phase === "reveal") ? "xl:pl-[22rem] 2xl:pr-[22rem]" : ""}`}>
         {state.phase === "connecting" && <Notice title="Waking up the game server…" body="Free servers can take up to a minute to wake up." spinner />}
+        <Phase1Bits state={state} meId={me.id} now={now} onRevealAction={revealAction} onUsePerk={usePerk} />
         {state.phase === "missing" && <Notice title="Room not found" body="Check the code with your friend, or create a new room." link />}
         {state.phase === "waiting" && <Waiting state={state} onStart={start} isCreator={state.creatorId === me.id} />}
         {(state.phase === "question" || state.phase === "reveal") &&
@@ -214,6 +216,13 @@ function useSecondsLeft(deadline: number) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 200); return () => clearInterval(id); }, []);
   return Math.max(0, Math.ceil((deadline - now) / 1000));
+}
+
+/** A ticking clock for reveal countdowns and peek expiry. */
+function useNow(intervalMs = 500) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), intervalMs); return () => clearInterval(id); }, [intervalMs]);
+  return now;
 }
 
 const CHAT_EMOJI = ["😀", "😂", "🤣", "😅", "😊", "😍", "😎", "🤔", "😮", "😱", "😭", "😡", "🥳", "🤯", "😴", "🙈", "👍", "👎", "👏", "🙏", "💪", "🔥", "💯", "🎉", "❤️", "💔", "✨", "💣", "🛡️", "🏆", "🍀", "🀄"];
@@ -495,6 +504,7 @@ function Stage({ state, meId, meName, children, side, aiRound = 0 }: { state: Ro
 function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void }) {
   const meP = state.players.find((p) => p.id === meId);
   const mine = meP?.choice ?? null;
+  const myDisabled = meP?.disabledChoices ?? [];
   // The AI Hint starts on this device at once (so Gemini Nano works offline); the charge goes to the server
   // in the same click, and Socket.IO queues it before the answer if the connection is down.
   const [aiRound, setAiRound] = useState(0);
@@ -515,7 +525,7 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
           const isRight = reveal && i === state.correct;
           const isWrongPick = reveal && mine === i && i !== state.correct;
           return (
-            <motion.button key={`${state.round}-${i}`} onClick={() => onChoose(i)} disabled={mine !== null || reveal || gone.includes(i)}
+            <motion.button key={`${state.round}-${i}`} onClick={() => onChoose(i)} disabled={mine !== null || reveal || gone.includes(i) || myDisabled.includes(i)}
               initial={{ y: 200, opacity: 0, rotate: 0 }}
               animate={{ y: mine === i ? (narrow ? -6 : -30) : narrow ? 0 : Math.abs(i - 1.5) * 10, opacity: gone.includes(i) ? 0.15 : 1, filter: gone.includes(i) ? "grayscale(1) blur(1px)" : "none", rotate: rot, scale: isRight ? 1.08 : 1 }}
               whileHover={mine === null && !reveal && !gone.includes(i) ? { y: -24, rotate: rot / 2, scale: 1.05 } : {}}
@@ -552,6 +562,56 @@ function NextBar({ state, meId, onNext }: { state: RoomState; meId: string; onNe
         </motion.button>
       ) : (
         <p className="glass animate-pulse rounded-xl px-5 py-3 text-center text-muted-foreground">Waiting for {creator} to deal the next card…</p>
+      )}
+    </div>
+  );
+}
+
+/** Phase 1 table bits: Recall badge, timed Reveal countdown, Beat 2 sticky actions, perk pill, Mind Peek flash. */
+function Phase1Bits({ state, meId, now, onRevealAction, onUsePerk }: {
+  state: RoomState; meId: string; now: number;
+  onRevealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void;
+  onUsePerk: () => void;
+}) {
+  const recallIndices = state.recallIndices ?? [];
+  const isRecall = state.phase !== "waiting" && recallIndices.includes((state.round ?? 0) - 1);
+  const revealRemaining = state.phase === "reveal" && state.timedReveal && state.revealDeadline ? Math.max(0, Math.ceil((state.revealDeadline - now) / 1000)) : null;
+  const revealElapsed = state.phase === "reveal" && state.revealStartedAt ? Math.max(0, (now - state.revealStartedAt) / 1000) : 0;
+  const isRevealBeat2 = state.phase === "reveal" && (!state.timedReveal || revealElapsed >= REVEAL_BEAT1_SECONDS);
+  const me = state.players.find((p) => p.id === meId);
+  const activePerk = me?.activePerk ?? null;
+  const mindPeek = me?.mindPeekFlash && me.mindPeekFlash.expiresAt > now ? me.mindPeekFlash : null;
+  const rivals = state.players.filter((p) => p.id !== meId && p.role === "player");
+  return (
+    <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs">
+      {isRecall && <span className="rounded-full bg-amber-500/20 px-3 py-1 text-amber-300">Recall Card</span>}
+      {state.phase === "reveal" && revealRemaining !== null && (
+        <span className="glass rounded-full px-3 py-1">Next card in {revealRemaining}s</span>
+      )}
+      {!state.daily && state.phase === "reveal" && isRevealBeat2 && (
+        <div className="flex items-center gap-2">
+          <select aria-label="Sticky Lock-On Target" value={state.stickyLockOn?.[meId] ?? ""} onChange={(e) => void onRevealAction({ lockOnTargetId: e.target.value || null })}
+            className="rounded bg-slate-800 px-2 py-1 text-slate-100">
+            <option value="">Lock-On: None</option>
+            {rivals.map((opp) => (<option key={opp.id} value={opp.id}>{opp.name}</option>))}
+          </select>
+          <select aria-label="Sticky Team Up" value={state.stickyTeamUp?.[meId] ?? ""} onChange={(e) => void onRevealAction({ teamUpId: e.target.value || null })}
+            className="rounded bg-slate-800 px-2 py-1 text-slate-100">
+            <option value="">Team Up: Solo</option>
+            {rivals.map((opp) => (<option key={opp.id} value={opp.id}>{opp.name}</option>))}
+          </select>
+        </div>
+      )}
+      {activePerk && !state.daily && (
+        <div className="flex items-center gap-1.5">
+          <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-indigo-200">{activePerk.replace(/_/g, " ")}</span>
+          {(activePerk === SLOT_PERK.DISARM || activePerk === SLOT_PERK.MIND_PEEK) && (
+            <button type="button" onClick={onUsePerk} className="rounded bg-indigo-600 px-2 py-0.5 text-white hover:bg-indigo-500">Use</button>
+          )}
+        </div>
+      )}
+      {mindPeek && (
+        <div className="rounded border border-cyan-400/40 bg-cyan-950/80 px-2.5 py-1 text-cyan-200">Peeked choice: Option {mindPeek.peekedChoice + 1}</div>
       )}
     </div>
   );

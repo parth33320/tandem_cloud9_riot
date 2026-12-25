@@ -15,7 +15,7 @@
     "resolveJsonModule": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
-    "noPropertyAccessFromIndexSignature": true,
+    "noPropertyAccessFromIndexSignature": false,
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
     "paths": { "@/*": ["./src/client/*"] }

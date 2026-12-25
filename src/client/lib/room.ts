@@ -13,7 +13,9 @@ export const REVEAL_SECONDS = 4;
 export const TOTAL_ROUNDS = 10;
 
 export type Role = "player" | "spectator";
-export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean; marks?: string };
+export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean; marks?: string; /** Phase 1 slot perks and per-card effects. */
+  activePerk?: string | null | undefined; shieldCooldownUntilCard?: number | undefined; inkBombCooldownUntilCard?: number | undefined;
+  mindPeekFlash?: { targetId: string; peekedChoice: number; expiresAt: number } | null | undefined; disabledChoices?: number[] | undefined; };
 type ItemEvent =
   | { kind: "bomb"; from: string; fromId: string; to: string; toId: string; blocked: boolean; hitId: string | null; ms: number }
   | { kind: "shield"; from: string; fromId: string };
@@ -51,6 +53,18 @@ export type RoomState = {
   missed?: Word[] | undefined;
   /** A practice room deals the creator's trap words. */
   practice?: boolean | undefined;
+  /** Phase 1: Recall card indices (0-based) within Cards 4-9; [] in Daily/solo rooms. */
+  recallIndices?: number[] | undefined;
+  /** Phase 1: false = casual host-advance fallback; true = 15s auto-advance of the Reveal. */
+  timedReveal?: boolean | undefined;
+  /** Phase 1: when the Reveal phase began. */
+  revealStartedAt?: number | null | undefined;
+  /** Phase 1: revealStartedAt + 15000 when timedReveal is enabled. */
+  revealDeadline?: number | null | undefined;
+  /** Phase 1: each player's Lock-On target (playerId -> targetId), sticky across rounds. */
+  stickyLockOn?: Record<string, string | null> | undefined;
+  /** Phase 1: each player's Team-Up ally (playerId -> allyId), sticky across rounds. */
+  stickyTeamUp?: Record<string, string | null> | undefined;
   /** Trap words this player mastered during this practice game (off their list now). */
   mastered?: string[] | undefined;
   /** From this card on, other players' scores are hidden until the final results. */
@@ -284,6 +298,10 @@ export function useRoom(code: string, me: Player) {
     choose: (i: number) => void send("answer", { choice: i, lang: view }),
     sendChat: (text: string) => void send("chat", { text }),
     takeHint: (kind: HintKind) => void send("hint", { kind }),
+    // Phase 1: toggle the 15s Timed Reveal (host), set sticky Beat 2 lock-on / team-up, use a perk.
+    revealMode: (timed: boolean) => void send("reveal-mode", { timedReveal: timed }),
+    revealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void send("reveal-action", patch),
+    usePerk: () => void send("perk/use"),
     // Ink washes off when the card changes.
     ink: state.phase === "question" ? ink : null,
     throwBomb: (targetId: string) => void send("bomb", { targetId }),
@@ -292,4 +310,32 @@ export function useRoom(code: string, me: Player) {
     reactions,
     react: (emoji: string) => void send("react", { emoji }),
   };
+}
+
+// --- Phase 1: Timed Reveal, Recall & Slot Perk Constants ---
+export const REVEAL_TIMED_SECONDS = 15;
+export const REVEAL_BEAT1_SECONDS = 5; // 0-5s clean word reveal + trap flash
+export const REVEAL_BEAT2_SECONDS = 10; // 5-15s action bar (Lock-On, Team Up, Votes)
+
+export const RECALL_COUNT = 3;
+export const RECALL_MIN_CARD = 4; // 1-indexed Card 4
+export const RECALL_MAX_CARD = 9; // 1-indexed Card 9
+
+export const INK_MS = 4000; // 4s visual ink with pointer-events-none click-through (no button lockout)
+
+export const SLOT_PERK = {
+  DISARM: 'DISARM',
+  MIND_PEEK: 'MIND_PEEK',
+  BODY_DOUBLE: 'BODY_DOUBLE',
+  LUCKY_BREAK: 'LUCKY_BREAK',
+} as const;
+
+export type SlotPerkType = (typeof SLOT_PERK)[keyof typeof SLOT_PERK];
+
+export interface RevealState {
+  timedMode: boolean; // false = casual host-advance fallback; true = 15s auto-advance
+  revealStartedAt: number | null;
+  revealDeadline: number | null;
+  stickyLockOn: Record<string, string | null>; // attackerId -> targetId
+  stickyTeamUp: Record<string, string | null>; // playerId -> allyId
 }

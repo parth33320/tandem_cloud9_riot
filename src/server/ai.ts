@@ -1,15 +1,78 @@
 // Cloud Gemini for the AI hint, the memory trick and word Auto-Fill. Inside Reddit the game page can't call
 // Google directly, so the page asks this server, which calls the Gemini API with the app's secret key.
 // Set the key once with:  npx devvit settings set geminiApiKey
+// Gameplay hints no longer call Gemini: they resolve from the deterministic DB hint cache
+// (src/server/db/hints-dao.js) with a clean local fallback when DATABASE_URL is unset or a word is unseeded.
 import { Hono } from 'hono';
 import { context, redis, settings } from '@devvit/web/server';
 import { HttpError } from './data';
+import { getHintByWordKey, warmupHintCache } from './db/hints-dao.js';
+
+// Warm up in-memory hint Map once at module load (non-blocking, safe if DATABASE_URL is unset)
+warmupHintCache('zh-ja').catch((err) => {
+  console.warn('[hints-dao] Warmup skipped (will use fallback on unseeded words):', err);
+});
+
+export interface DeterministicHintResponse {
+  hint: string;
+  isFalseFriend: boolean;
+  trapNote: string | null;
+  source: 'db-cache' | 'fallback';
+}
+
+export function buildDeterministicFallbackHint(
+  wordKey: string,
+  meaning?: string,
+): DeterministicHintResponse {
+  const label = meaning?.trim() || wordKey || 'this character';
+  return {
+    hint: `Focus on the Japanese usage for "${label}".`,
+    isFalseFriend: false,
+    trapNote: null,
+    source: 'fallback',
+  };
+}
+
+export async function getDeterministicHintForWord(
+  wordKey: string,
+  meaning?: string,
+): Promise<DeterministicHintResponse> {
+  const cleanKey = wordKey.trim();
+  if (!cleanKey) {
+    return buildDeterministicFallbackHint(wordKey, meaning);
+  }
+
+  try {
+    const cached = await getHintByWordKey(cleanKey);
+    if (cached) {
+      return {
+        hint: cached.short_hint,
+        isFalseFriend: cached.is_false_friend,
+        trapNote: cached.trap_note,
+        source: 'db-cache',
+      };
+    }
+  } catch (err) {
+    console.warn('[hints-dao] Lookup failed, falling back to local hint:', err);
+  }
+
+  return buildDeterministicFallbackHint(cleanKey, meaning);
+}
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_PROMPT = 4000;
 const PER_MINUTE = 30;
 
 export const ai = new Hono();
+
+/** Deterministic gameplay hint: DB cache (Neon) with fallback; never calls Gemini. */
+ai.post('/hint', async (c) => {
+  const b = ((await c.req.json().catch(() => ({}))) ?? {}) as { wordKey?: unknown; meaning?: unknown };
+  const wordKey = String(b.wordKey ?? '').trim();
+  const meaning = typeof b.meaning === 'string' ? b.meaning : undefined;
+  if (!wordKey && !meaning) throw new HttpError(400, 'Missing wordKey or meaning.');
+  return c.json(await getDeterministicHintForWord(wordKey, meaning));
+});
 
 ai.post('/generate', async (c) => {
   const b = ((await c.req.json().catch(() => ({}))) ?? {}) as { prompt?: unknown; json?: unknown };

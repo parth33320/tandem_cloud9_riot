@@ -11,6 +11,8 @@ import * as logic from './room-logic.js';
 import { WORDS, dealRound, dealWord } from '../client/lib/content';
 import type { Word } from '../client/lib/words';
 import { getJSON, mutateJSON, Conflict } from './store';
+import { getHintsBatch, type WordHint } from './db/hints-dao.js';
+import { getDeterministicHintForWord } from './ai.js';
 import {
   HttpError, approvedWords, currentAccount, recordMiss, recordPracticeRight, saveScore, trapWords, accountsById, DIRS, type Direction,
 } from './data';
@@ -25,6 +27,15 @@ type L = {
   chatChannel: (p: Seat) => 'players' | 'spectators'; canAdvance: (r: Room, id: string) => boolean; nextCreator: (r: Room) => string | null;
   allRead: (r: Room) => boolean; everyoneAnswered: (r: Room) => boolean; featuredRounds: (count: number, total: number) => number[];
   practiceDeck: (traps: Word[], pool: Word[], total: number) => Word[]; rightFor: (r: Room, p: Seat) => number | undefined;
+  // Phase 1 rules from room-logic.js (declared here because the JS module is untyped).
+  generateRecallIndices: (rng?: () => number) => number[];
+  isRecallCard: (cardIndex: number, recallIndices?: number[]) => boolean;
+  createRevealState: (opts?: { timedMode?: boolean; now?: number; prevStickyLockOn?: Record<string, string | null>; prevStickyTeamUp?: Record<string, string | null> }) => { timedMode: boolean; revealStartedAt: number; revealDeadline: number | null; stickyLockOn: Record<string, string | null>; stickyTeamUp: Record<string, string | null> };
+  resolveDisarm: (targetPlayer: object | null, currentCardIndex: number) => { applied: boolean; reason?: string; disarmedItem?: string; cooldownUntilCard?: number; playerPatch?: { shieldCooldownUntilCard?: number; inkBombCooldownUntilCard?: number } } & Record<string, unknown>;
+  resolveMindPeek: (targetPlayer: object | null, now?: number) => { applied: boolean; reason?: string; targetId?: string; peekedChoice?: number; expiresAt?: number } & Record<string, unknown>;
+  resolveBodyDoubleHit: (args: { targetId: string; activeDecoys?: object[]; rng?: () => number }) => { hitLanded: boolean; decoyFizzled?: boolean; consumedDecoyId?: string | null } & Record<string, unknown>;
+  resolveLuckyBreak: (args: { hasLuckyBreak?: boolean; isCorrect?: boolean; cardIndex?: number; recallIndices?: number[]; pickedChoice?: number }) => { triggered: boolean; consumeLuckyBreak?: boolean; disabledChoice?: number } & Record<string, unknown>;
+  PERKS: { DISARM: 'DISARM'; MIND_PEEK: 'MIND_PEEK'; BODY_DOUBLE: 'BODY_DOUBLE'; LUCKY_BREAK: 'LUCKY_BREAK' };
 };
 const R = logic as unknown as L;
 
@@ -41,6 +52,12 @@ type Seat = {
   score: number; choice: number | null; hints: string[]; hintsTotal: number;
   streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; correct?: number; played?: number;
   shield?: boolean; bombRound?: number; itemsUsed?: number; lastReact?: number;
+  /** Phase 1 slot perks: consumed when used; LUCKY_BREAK is consumed on its first wrong tap. */
+  activePerk?: string | null;
+  shieldCooldownUntilCard?: number | undefined;
+  inkBombCooldownUntilCard?: number | undefined;
+  mindPeekFlash?: { targetId: string; peekedChoice: number; expiresAt: number } | null;
+  disabledChoices?: number[];
   /** Daily challenge: 🟩 / 🟥 per card, for the shared result. */
   marks?: string;
   /** Reddit user id of a logged-in player (saves scores and trap words). */
@@ -64,6 +81,18 @@ type Stored = {
   total?: number;
   /** A past daily challenge replayed from the archive (doesn't count toward streaks, boards or stats). */
   archive?: boolean;
+  /** Phase 1: 3 non-adjacent card indices (0-based) within Cards 4-9; [] in Daily/solo rooms. */
+  recallIndices?: number[];
+  /** Phase 1: false = casual host-advance fallback; true = 15s auto-advance of the Reveal. */
+  timedReveal?: boolean;
+  /** Phase 1: when the Reveal phase began (drives the 5s Beat 1 / 5-15s Beat 2 split). */
+  revealStartedAt?: number | null;
+  /** Phase 1: revealStartedAt + 15000 when timedReveal is enabled; null otherwise. */
+  revealDeadline?: number | null;
+  /** Phase 1: each player's Lock-On target (attackerId -> targetId), sticky across rounds. */
+  stickyLockOn?: Record<string, string | null>;
+  /** Phase 1: each player's Team-Up ally (playerId -> allyId), sticky across rounds. */
+  stickyTeamUp?: Record<string, string | null>;
 };
 /** The room as room-logic.js expects it (players in a Map, `done` as a Set). */
 type Room = Omit<Stored, 'players' | 'done'> & { players: Map<string, Seat>; done: Set<string> };
@@ -88,6 +117,7 @@ function newRoom(code: string): Stored {
     code, phase: 'waiting', round: 0, players: [], creatorId: null, ownerId: null, seed: Math.floor(Math.random() * 1e9) + 1,
     deadline: 0, readUntil: 0, reading: false, correct: -1, content: null, done: [], seenIds: [], queue: {}, practiceFor: null,
     heldChat: [], games: 1, v: 1,
+    recallIndices: [], timedReveal: false, revealStartedAt: null, revealDeadline: null, stickyLockOn: {}, stickyTeamUp: {},
   };
 }
 const hydrate = (s: Stored): Room => ({ ...s, players: new Map(s.players.map((p) => [p.id, { ...p, socketId: p.online ? 'live' : null }])), done: new Set(s.done) });
@@ -106,16 +136,37 @@ function seatId(body: { playerId?: unknown }): string {
 /** Things to do after a change is saved (never inside the retried write). */
 type Effect = () => Promise<unknown>;
 
+// Serve the current card, applying the Recall prompt swap for Recall cards.
+function buildServedCard(r: Room) {
+  const c = r.content!;
+  const base = { word: c.word, options: c.options, drop: c.drop, zh: { options: c.zh.options, drop: c.zh.drop } };
+  const cardIndex = (r.round ?? 1) - 1;
+  const recallIndices = r.recallIndices ?? [];
+  if (recallIndices.includes(cardIndex)) {
+    const cardLike: Record<string, any> = { ...base, prompt: undefined, meaning: undefined };
+    const applied = applyRecallPromptIfNeeded(cardLike, cardIndex, recallIndices);
+    return { ...base, prompt: applied.prompt, isRecall: applied.isRecall };
+  }
+  return base;
+}
+
 function publicState(r: Room, viewerId: string | null = null) {
   const hidden = hiddenNow(r);
   return {
     v: r.v, code: r.code, phase: r.phase === 'dealing' ? 'waiting' : r.phase, round: r.round, deadline: r.deadline, reading: !!r.reading,
     readUntil: r.readUntil, creatorId: r.creatorId ?? undefined, practice: !!r.practiceFor, total: tot(r), daily: r.daily,
+    // Phase 1: Recall cards, timed Reveal, sticky lock-on / team-up.
+    recallIndices: r.recallIndices ?? undefined,
+    timedReveal: r.timedReveal ?? undefined,
+    revealStartedAt: r.revealStartedAt ?? undefined,
+    revealDeadline: r.revealDeadline ?? undefined,
+    stickyLockOn: r.stickyLockOn ?? undefined,
+    stickyTeamUp: r.stickyTeamUp ?? undefined,
     // The daily result screen lists every card of the game, even if this browser joined partway through.
     deck: r.daily && r.phase === 'final' ? r.seenIds.map((id) => WORDS.find((w) => w.id === id) ?? Object.values(r.queue).find((w) => w.id === id)).filter(Boolean) : undefined,
     archive: r.daily ? !counts(r) : undefined,
     // Same card for everyone; the right answers stay hidden until the reveal.
-    content: r.content ? { word: r.content.word, options: r.content.options, drop: r.content.drop, zh: { options: r.content.zh.options, drop: r.content.zh.drop } } : undefined,
+    content: r.content ? buildServedCard(r) : undefined,
     correct: r.phase === 'question' ? -1 : r.correct,
     correctZh: r.phase === 'question' || !r.content ? -1 : r.content.zh.correct,
     hiddenFrom: r.daily ? undefined : tot(r) - R.HIDE_LAST + 1,
@@ -137,6 +188,8 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   Object.assign(r, { round, phase: 'question', content, correct: content.correct, deadline: 0, reading: true, readUntil: Date.now() + lead + READ_CAP_MS, done: new Set() });
   for (const p of r.players.values()) {
     p.choice = null; p.hints = []; p.lang = null; p.gain = 0; p.lostStreak = 0;
+    p.disabledChoices = []; p.mindPeekFlash = null;
+    p.shieldCooldownUntilCard = undefined; p.inkBombCooldownUntilCard = undefined;
     if (p.role === 'spectator') p.role = 'player';
     // "Know neither" players get a random language on each card. They can't switch, because comparing
     // the Japanese and Chinese answer lists would give the answer away.
@@ -150,6 +203,18 @@ function beginClock(r: Room) {
 function endRound(r: Room, fx: Effect[]) {
   if (r.phase !== 'question') return;
   r.phase = 'reveal'; r.reading = false; r.deadline = 0; r.readUntil = 0;
+  // Phase 1: create the Reveal state (timed 15s mode when enabled, host-advance fallback otherwise).
+  // Sticky lock-on / team-up maps carry over from the previous reveal.
+  const revealState = R.createRevealState({
+    timedMode: Boolean(r.timedReveal) && !r.daily && !r.practiceFor,
+    now: Date.now(),
+    prevStickyLockOn: r.stickyLockOn ?? {},
+    prevStickyTeamUp: r.stickyTeamUp ?? {},
+  });
+  r.revealStartedAt = revealState.revealStartedAt;
+  r.revealDeadline = revealState.revealDeadline;
+  r.stickyLockOn = revealState.stickyLockOn;
+  r.stickyTeamUp = revealState.stickyTeamUp;
   // Watchers' messages sent while the card was open reach the players only now, so nobody can leak the answer.
   const held = r.heldChat; r.heldChat = [];
   for (const m of held) fx.push(() => push(tableChannel(r.code), { t: 'chat', m }));
@@ -239,6 +304,16 @@ function catchUp(r: Room, fx: Effect[]) {
   }
   if (r.phase === 'question' && r.reading && now >= r.readUntil) beginClock(r);
   if (r.phase === 'question' && !r.reading && r.deadline && now >= r.deadline) endRound(r, fx);
+  // Phase 1: a timed Reveal auto-advances (15s) once its deadline passes; casual rooms rely on the host "Next card".
+  if (r.phase === 'reveal' && r.timedReveal && r.revealDeadline && now >= r.revealDeadline) {
+    if (r.round >= tot(r)) finish(r, fx);
+    else startRound(r, r.round + 1, LEAD_MS, [...WORDS]);
+  }
+}
+
+/** True when a timed Reveal's 15s deadline has passed (deadline-driven; no server timers). */
+export function checkAutoAdvanceReveal(r: Room, now = Date.now()) {
+  return r.phase === 'reveal' && Boolean(r.timedReveal) && !!r.revealDeadline && now >= r.revealDeadline;
 }
 
 /**
@@ -305,6 +380,7 @@ rooms.post('/', async (c) => {
   }
   const room = newRoom(code);
   if (b['practice'] && account) room.practiceFor = account.id;
+  if (!room.practiceFor) room.recallIndices = R.generateRecallIndices(); // Recall cards only for normal games
   await redis.set(roomKey(code), JSON.stringify(room), { expiration: new Date(Date.now() + ROOM_TTL * 1000) });
   return c.json({ code, practice: !!room.practiceFor }, 201);
 });
@@ -431,6 +507,25 @@ rooms.post('/:code/answer', async (c) => {
     if (!p || r.phase !== 'question' || p.role !== 'player' || p.choice !== null) return false;
     p.choice = Math.max(0, Math.min(3, Number(b['choice']) | 0));
     if (p.dir === 'en' && !p.lang) p.lang = b['lang'] === 'zh' ? 'zh' : 'ja';
+    // Phase 1 LUCKY_BREAK: on a wrong tap of a non-Recall card, the wrong choice is disabled and the player must repick.
+    if (p.choice !== null && p.activePerk === R.PERKS.LUCKY_BREAK && !R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? [])) {
+      const right = R.rightFor(r, p);
+      if (p.choice !== right) {
+        const luckyRes = R.resolveLuckyBreak({
+          hasLuckyBreak: true,
+          isCorrect: false,
+          cardIndex: (r.round ?? 1) - 1,
+          recallIndices: r.recallIndices ?? [],
+          pickedChoice: p.choice,
+        });
+        if (luckyRes.triggered) {
+          p.activePerk = null;
+          const disabled = luckyRes.disabledChoice ?? p.choice;
+          if (disabled !== undefined) p.disabledChoices = [...(p.disabledChoices ?? []), disabled];
+          p.choice = null;
+        }
+      }
+    }
     if (R.everyoneAnswered(r)) endRound(r, fx);
   })).state });
 });
@@ -450,7 +545,7 @@ rooms.post('/:code/rematch', async (c) => {
   const code = cleanCode(c.req.param('code')), id = seatId(await body(c));
   return c.json({ state: (await withRoom(code, id, (r) => {
     if (r.phase !== 'final' || r.creatorId !== id || r.daily) return false;
-    Object.assign(r, { phase: 'waiting', round: 0, content: null, correct: -1, deadline: 0, readUntil: 0, reading: false, heldChat: [], seenIds: [], queue: {}, games: (r.games ?? 1) + 1 });
+    Object.assign(r, { phase: 'waiting', round: 0, content: null, correct: -1, deadline: 0, readUntil: 0, reading: false, heldChat: [], seenIds: [], queue: {}, games: (r.games ?? 1) + 1, recallIndices: R.generateRecallIndices(), timedReveal: false, revealStartedAt: null, revealDeadline: null, stickyLockOn: {}, stickyTeamUp: {} });
     for (const p of r.players.values()) {
       Object.assign(p, { score: 0, choice: null, hints: [], hintsTotal: 0, streak: 0, bestStreak: 0, gain: 0, lostStreak: 0, correct: 0, played: 0, shield: false, bombRound: 0, itemsUsed: 0, lang: null });
       if (p.role === 'spectator') p.role = 'player';
@@ -479,6 +574,18 @@ rooms.post('/:code/bomb', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
   return c.json({ state: (await withRoom(code, id, (r, fx) => {
     const p = r.players.get(id), t = r.players.get(String(b['targetId']));
+    // Phase 1 BODY_DOUBLE: an attack fizzles against a decoy (1/N hit chance) instead of hurting anyone.
+    if (t && t.role === 'player') {
+      const activeDecoys = [...r.players.values()].filter((pp) => pp.id !== t.id && pp.activePerk === R.PERKS.BODY_DOUBLE);
+      const bdRes = R.resolveBodyDoubleHit({ targetId: t.id, activeDecoys });
+      if (!bdRes.hitLanded) {
+        if (bdRes.consumedDecoyId) {
+          const decoy = r.players.get(bdRes.consumedDecoyId);
+          if (decoy) decoy.activePerk = null;
+        }
+        return false;
+      }
+    }
     if (!p || !t || !R.canBomb(r, p, t)) return false;
     p.score -= R.ITEM_COST.bomb; p.bombRound = r.round; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
     const blocked = !!t.shield, hit = R.bombHits(p, t);
@@ -523,4 +630,164 @@ rooms.post('/:code/chat', async (c) => {
   return c.json({ ok: true });
 });
 
+// Phase 1: host toggles the 15s Timed Reveal (casual rooms keep the host-advance fallback).
+rooms.post('/:code/reveal-mode', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  return c.json({ state: (await withRoom(code, id, (r) => {
+    if (r.creatorId !== id) return false;
+    if (r.daily || r.practiceFor) throw new HttpError(400, 'Timed Reveal is only for normal games.');
+    r.timedReveal = Boolean(b['timedReveal']);
+    return true;
+  })).state });
+});
+
+// Phase 1: Reveal Beat 2 (5-15s in timed mode) sticky Lock-On / Team-Up, keyed by playerId.
+rooms.post('/:code/reveal-action', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  return c.json({ state: (await withRoom(code, id, (r) => {
+    const p = r.players.get(id);
+    if (!p) return false;
+    if (b['lockOnTargetId'] !== undefined) {
+      const prev = r.stickyLockOn ?? {};
+      r.stickyLockOn = { ...prev, [id]: (b['lockOnTargetId'] as string | null) ?? null };
+    }
+    if (b['teamUpId'] !== undefined) {
+      const prev = r.stickyTeamUp ?? {};
+      r.stickyTeamUp = { ...prev, [id]: (b['teamUpId'] as string | null) ?? null };
+    }
+    return true;
+  })).state });
+});
+
+// Phase 1: use an active DISARM / MIND_PEEK perk (one tap; passive perks do nothing here).
+rooms.post('/:code/perk/use', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  return c.json({ state: (await withRoom(code, id, (r) => {
+    const p = r.players.get(id);
+    if (!p || !p.activePerk || r.daily || r.practiceFor) return false;
+    const perk = p.activePerk;
+    if (perk !== R.PERKS.DISARM && perk !== R.PERKS.MIND_PEEK) return false;
+    let targetId = String(b['targetId'] ?? '');
+    if (!targetId) targetId = r.stickyLockOn?.[id] ?? '';
+    const target = targetId ? r.players.get(targetId) : null;
+    if (!target) return false;
+    if (perk === R.PERKS.DISARM) {
+      const res = R.resolveDisarm(target, (r.round ?? 1) - 1);
+      if (!res.applied) return false;
+      Object.assign(target, res.playerPatch ?? {});
+      if (res.disarmedItem === 'SHIELD') target.shield = false;
+      else if (target.bombRound === undefined || target.bombRound !== r.round) target.bombRound = r.round;
+      p.activePerk = null;
+      return true;
+    }
+    const res = R.resolveMindPeek(target, Date.now());
+    if (!res.applied) return false;
+    p.activePerk = null;
+    target.mindPeekFlash = { targetId: res.targetId!, peekedChoice: res.peekedChoice!, expiresAt: res.expiresAt! };
+    return true;
+  })).state });
+});
+
 export { Conflict };
+
+// ---- Phase 1 / deterministic DB hint & Recall card helpers -------------------------------
+
+export interface HydratedCardHintFields {
+  shortHint: string;
+  fillBlankPrompt: string;
+  answerToken: string;
+  trapNote: string | null;
+  isFalseFriend: boolean;
+}
+
+export function buildFallbackCardHintFields(card: {
+  wordKey?: string;
+  word?: string;
+  prompt?: string;
+  meaning?: string;
+  isFalseFriend?: boolean;
+}): HydratedCardHintFields {
+  const key = card.wordKey || card.word || card.prompt || '';
+  const meaning = card.meaning?.trim() || 'the target meaning';
+  return {
+    shortHint: `Focus on the Japanese context for "${meaning}".`,
+    fillBlankPrompt: `Select the CJK term that means "${meaning}": ___`,
+    answerToken: key,
+    trapNote: null,
+    isFalseFriend: Boolean(card.isFalseFriend),
+  };
+}
+
+export async function hydrateDeckHints<T extends Record<string, any>>(
+  deck: T[],
+): Promise<Array<T & HydratedCardHintFields>> {
+  const keys = deck
+    .map((c) => c.wordKey || c.word || c.prompt)
+    .filter((k): k is string => typeof k === 'string' && k.length > 0);
+
+  let hintsMap: Record<string, WordHint> = {};
+  try {
+    hintsMap = await getHintsBatch(keys);
+  } catch (err) {
+    console.warn('[hints-dao] Batch deck hydration failed, using fallbacks:', err);
+  }
+
+  return deck.map((card) => {
+    const key = card.wordKey || card.word || card.prompt || '';
+    const dbHint = key ? hintsMap[key] : undefined;
+    if (dbHint) {
+      return {
+        ...card,
+        shortHint: dbHint.short_hint,
+        fillBlankPrompt: dbHint.fill_blank_prompt,
+        answerToken: dbHint.answer_token,
+        trapNote: dbHint.trap_note,
+        isFalseFriend: dbHint.is_false_friend || Boolean(card.isFalseFriend),
+      };
+    }
+    return {
+      ...card,
+      ...buildFallbackCardHintFields(card),
+    };
+  });
+}
+
+export function applyRecallPromptIfNeeded<T extends Record<string, any>>(
+  card: T,
+  cardIndex: number,
+  recallIndices: number[] = [],
+): T & { isRecall: boolean } {
+  const onRecall = recallIndices.includes(cardIndex);
+  if (!onRecall) {
+    return { ...card, isRecall: false };
+  }
+  const fallbackPrompt =
+    card.fillBlankPrompt ||
+    `Select the CJK term that means "${card.meaning || 'the target word'}": ___`;
+  return {
+    ...card,
+    isRecall: true,
+    prompt: fallbackPrompt,
+  };
+}
+
+export async function resolveRoomHintLifeline(card: {
+  wordKey?: string;
+  word?: string;
+  prompt?: string;
+  meaning?: string;
+  shortHint?: string;
+  isFalseFriend?: boolean;
+  trapNote?: string | null;
+}) {
+  if (card.shortHint) {
+    return {
+      hint: card.shortHint,
+      isFalseFriend: Boolean(card.isFalseFriend),
+      trapNote: card.trapNote ?? null,
+      source: 'db-cache' as const,
+    };
+  }
+  const key = card.wordKey || card.word || card.prompt || '';
+  return getDeterministicHintForWord(key, card.meaning);
+}
