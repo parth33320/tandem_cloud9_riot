@@ -44,6 +44,7 @@ export type RoomState = {
   options: string[];
   correct: number;
   deadline: number;
+  personalDeadlines?: Record<string, number>;
   /** True while the hosts are still reading the question; the clock hasn't started. */
   reading?: boolean;
   players: Player[];
@@ -242,7 +243,11 @@ export function useRoom(code: string, me: Player) {
       channel: table,
       onMessage: (raw) => {
         const msg = raw as unknown as TableMessage;
-        if (msg.t === "state") apply(msg.s);
+        if (msg.t === "state") {
+          const incoming = msg.s;
+          const myPersonal = incoming.personalDeadlines?.[me.id];
+          apply(myPersonal ? { ...incoming, deadline: myPersonal } : incoming);
+        }
         else if (msg.t === "sync") void refresh(); // scores are hidden: fetch this seat's own copy
         else if (msg.t === "chat") addChat(msg.m);
         else if (msg.t === "item") onItem(msg.e);

@@ -142,6 +142,8 @@ type Stored = {
   gamblersLinks?: Array<Record<string, any>>;
   /** Pass 4: the last round's economy ledger. */
   lastRoundLedger?: Array<Record<string, any>>;
+  /** Snapshot of player scores when Card 10 starts (decides last-place 8% comeback roll). */
+  card10StartScores?: Record<string, number>;
   isDaily?: boolean;
   isSolo?: boolean;
 };
@@ -169,7 +171,7 @@ function newRoom(code: string): Stored {
     deadline: 0, readUntil: 0, reading: false, correct: -1, content: null, done: [], seenIds: [], queue: {}, practiceFor: null,
     heldChat: [], games: 1, v: 1,
     recallIndices: [], timedReveal: false, revealStartedAt: null, revealDeadline: null, stickyLockOn: {}, stickyTeamUp: {},
-    overtimeMs: 0, bombState: { active: [], queue: [] }, paddlePositions: {}, shortBets: [], gamblersLinks: [], lastRoundLedger: [],
+    overtimeMs: 0, bombState: { active: [], queue: [] }, paddlePositions: {}, shortBets: [], gamblersLinks: [], lastRoundLedger: [], card10StartScores: {},
   };
 }
 const hydrate = (s: Stored): Room => ({ ...s, players: new Map(s.players.map((p) => [p.id, { ...p, socketId: p.online ? 'live' : null }])), done: new Set(s.done) });
@@ -209,8 +211,13 @@ function publicState(r: Room, viewerId: string | null = null) {
     ? (r.baseDeadline ?? r.deadline) + (r.overtimeMs ?? 0)
     : 0;
   const viewerDeadline = viewer?.personalDeadline ?? sharedDeadline;
+  const personalDeadlines: Record<string, number> = {};
+  for (const p of r.players.values()) {
+    if (p.personalDeadline) personalDeadlines[p.id] = p.personalDeadline;
+  }
   return {
     v: r.v, code: r.code, phase: r.phase === 'dealing' ? 'waiting' : r.phase, round: r.round, deadline: viewerDeadline, reading: !!r.reading,
+    personalDeadlines: Object.keys(personalDeadlines).length ? personalDeadlines : undefined,
     readUntil: r.readUntil, creatorId: r.creatorId ?? undefined, practice: !!r.practiceFor, total: tot(r), daily: r.daily,
     // Pass 3/4/5: live Bell-Curve, falling bombs, paddle positions and the round economy ledger.
     bellCurve: getRoomBellCurve(r) ?? null,
@@ -251,6 +258,13 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   r.seenIds.push(content.word.id);
   // The clock waits for the hosts to finish reading (at most READ_CAP_MS, long enough to read four long answers aloud).
   Object.assign(r, { round, phase: 'question', content, correct: content.correct, deadline: 0, reading: true, readUntil: Date.now() + lead + READ_CAP_MS, done: new Set() });
+  if (round === tot(r)) {
+    const snap: Record<string, number> = {};
+    for (const p of r.players.values()) {
+      if (p.role === 'player') snap[p.id] = Number(p.score ?? 0);
+    }
+    r.card10StartScores = snap;
+  }
   for (const p of r.players.values()) {
     p.choice = null; p.hints = []; p.lang = null; p.gain = 0; p.lostStreak = 0;
     p.freeHints = [];
@@ -550,13 +564,19 @@ export function calculateAnswerPoints({
 
   if (isCard10) {
     const activePlayers = seatListOf(room).filter((s) => s.role === 'player');
-    const scores = activePlayers.map((s) => Number(s.score ?? 0));
+    const startSnap: Record<string, number> = room.card10StartScores ?? {};
+    const hasSnap = Object.keys(startSnap).length > 0;
+    const scoreFor = (s: Record<string, any>) =>
+      hasSnap && s.id in startSnap ? Number(startSnap[s.id]) : Number(s.score ?? 0);
+
+    const scores = activePlayers.map(scoreFor);
     const minScore = scores.length ? Math.min(...scores) : 0;
     const maxScore = scores.length ? Math.max(...scores) : 0;
     const isStrictLastPlace =
       activePlayers.length >= 2 &&
       maxScore > minScore &&
-      Number(player.score ?? 0) === minScore;
+      (!hasSnap || player.id in startSnap) &&
+      scoreFor(player) === minScore;
     const lastPlaceBonusMult = isStrictLastPlace && rng() < 0.08 ? 5 : 1;
     return Math.round((baseAndCluePoints + streakBonus) * 2 * lastPlaceBonusMult);
   }
@@ -963,7 +983,7 @@ rooms.post('/:code/rematch', async (c) => {
   const code = cleanCode(c.req.param('code')), id = seatId(await body(c));
   return c.json({ state: (await withRoom(code, id, (r) => {
     if (r.phase !== 'final' || r.creatorId !== id || r.daily) return false;
-    Object.assign(r, { phase: 'waiting', round: 0, content: null, correct: -1, deadline: 0, readUntil: 0, reading: false, heldChat: [], seenIds: [], queue: {}, games: (r.games ?? 1) + 1, recallIndices: R.generateRecallIndices(), timedReveal: false, revealStartedAt: null, revealDeadline: null, stickyLockOn: {}, stickyTeamUp: {} });
+    Object.assign(r, { phase: 'waiting', round: 0, content: null, correct: -1, deadline: 0, readUntil: 0, reading: false, heldChat: [], seenIds: [], queue: {}, games: (r.games ?? 1) + 1, recallIndices: R.generateRecallIndices(), timedReveal: false, revealStartedAt: null, revealDeadline: null, stickyLockOn: {}, stickyTeamUp: {}, card10StartScores: {} });
     for (const p of r.players.values()) {
       Object.assign(p, { score: 0, choice: null, hints: [], hintsTotal: 0, streak: 0, bestStreak: 0, gain: 0, lostStreak: 0, correct: 0, played: 0, shield: false, bombRound: 0, itemsUsed: 0, lang: null });
       if (p.role === 'spectator') p.role = 'player';
