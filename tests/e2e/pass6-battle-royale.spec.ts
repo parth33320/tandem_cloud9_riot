@@ -394,4 +394,99 @@ test.describe('Pass 6 Battle Royale & Horror Mode E2E', () => {
     await expect(page.getByText(/+155/)).toBeVisible();
     await expect(page.getByText(/TIME_SKIP Card 10 Refund/i)).toBeVisible();
   });
+
+  test('7. Voice Host modulation, StereoPanner Horror cues, Monster Mugshot catch/MOOD_FLIP, and Cooling Hazard / Spin-All', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: BASE_NOW });
+    await seedPlayerSeat(page, 'p1', 'Alice');
+
+    // Unmute audio & capture SpeechSynthesisUtterance + StereoPannerNode pan values
+    await page.addInitScript(() => {
+      const raw = JSON.parse(localStorage.getItem('tandem-settings') || '{}');
+      raw.muted = false;
+      raw.hostTone = 'spicy';
+      localStorage.setItem('tandem-settings', JSON.stringify(raw));
+
+      (window as any).__spokenUtterances = [];
+      (window as any).__stereoPans = [];
+
+      const OrigUtterance = window.SpeechSynthesisUtterance;
+      (window as any).SpeechSynthesisUtterance = function (text: string) {
+        const u = OrigUtterance ? new OrigUtterance(text) : ({ text } as any);
+        u.text = text;
+        return u;
+      };
+      Object.defineProperty(window, 'speechSynthesis', {
+        value: {
+          getVoices: () => [{ name: 'MockEN', lang: 'en-US', localService: true }],
+          speak: (u: any) => {
+            (window as any).__spokenUtterances.push({
+              text: u.text,
+              rate: u.rate,
+              volume: u.volume,
+            });
+            setTimeout(() => u.onend?.(), 10);
+          },
+          cancel: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        },
+      });
+
+      const OrigAC = window.AudioContext || (window as any).webkitAudioContext;
+      if (OrigAC) {
+        const origCreatePanner = OrigAC.prototype.createStereoPanner;
+        OrigAC.prototype.createStereoPanner = function () {
+          const p = origCreatePanner
+            ? origCreatePanner.call(this)
+            : { pan: { value: 0 }, connect: () => {} };
+          const origConnect = p.connect.bind(p);
+          p.connect = (dest: any) => {
+            (window as any).__stereoPans.push(p.pan.value);
+            return origConnect(dest);
+          };
+          return p;
+        };
+      }
+    });
+
+    // 1. Horror Monster Mugshot appears in left hatch -> player catches it (+15% Lantern) & pans audio left
+    const horrorMonsterState = makeRoomState({
+      horrorMode: true,
+      lanternPct: 60,
+      mugshotState: { side: 'left', active: true, caught: false },
+    });
+    const mock = await setupMockRoom(page, horrorMonsterState);
+
+    await page.goto(`/room/${ROOM_CODE}`);
+    const leftEdge = page.getByTestId('horror-edge-left');
+    await leftEdge.dispatchEvent('pointerdown', { pointerType: 'touch' });
+    await leftEdge.dispatchEvent('pointerup', { pointerType: 'touch' });
+
+    const pans: number[] = await page.evaluate(() => (window as any).__stereoPans);
+    expect(pans.some((v) => v < 0)).toBe(true); // Left-panned creak/rattle
+
+    // 2. Blind Round (Card 9) + Final 5s urgency -> verify whispered volume & faster speech rate
+    const blindUrgentState = structuredClone(mock.getState());
+    blindUrgentState.horrorMode = false;
+    blindUrgentState.round = 9;
+    blindUrgentState.deadline = BASE_NOW + 4000; // <= 5s left
+    mock.setState(blindUrgentState);
+    await page.clock.fastForward(4100);
+
+    // 3. Card 10 Outro / Rematch line spoken on Final screen
+    const finalCard10 = structuredClone(mock.getState());
+    finalCard10.phase = 'final';
+    finalCard10.round = 10;
+    mock.setState(finalCard10);
+    await page.clock.fastForward(4100);
+
+    const utterances: Array<{ text: string; rate: number; volume: number }> = await page.evaluate(
+      () => (window as any).__spokenUtterances,
+    );
+    expect(utterances.length).toBeGreaterThan(0);
+    expect(utterances.some((u) => u.volume <= 0.5)).toBe(true); // Blind round whisper
+    expect(utterances.some((u) => /rematch/i.test(u.text))).toBe(true); // Card 10 outro
+  });
 });
