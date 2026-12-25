@@ -14,7 +14,7 @@
 //   streaks:best       zset  userId, score = longest streak (the streak leaderboard)
 //   daily:posted       last day number a daily post was made for
 import { Hono } from 'hono';
-import { context, reddit, redis } from '@devvit/web/server';
+import { context, reddit, redis } from './devvit-shim';
 import { WORDS } from '../client/lib/content';
 import { hash, type Word } from '../client/lib/words';
 import { HttpError, currentAccount, requireAccount, accountsById, approvedWords, netVotes, type Account } from './data';

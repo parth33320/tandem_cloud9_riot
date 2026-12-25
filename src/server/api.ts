@@ -1,7 +1,7 @@
 // REST API: community words, the logged-in player's data and the leaderboard. Same routes and
 // response shapes as the original Express server, backed by Devvit Redis instead of Postgres.
 import { Hono } from 'hono';
-import { context, redis } from '@devvit/web/server';
+import { context, redis } from './devvit-shim';
 import { validateWord, WORD_ROWS, type WordRow } from '../client/lib/words';
 import {
   APPROVE_AT, DIRS, HttpError, accountsById, assertNewForm, communityWords, currentAccount, findWordRow, isTakenForm, leaderboard,

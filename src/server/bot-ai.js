@@ -127,6 +127,84 @@ export function tickBotsQuestion(room, now = Date.now(), rightForFn, rng = Math.
 }
 
 /**
+ * v2 Bot AI Vow & Horror edge-check simulation:
+ * - Vow 2 (Recall Double-Down): >65% accuracy ~40% opt-in, lower accuracy ~10%.
+ * - Vow 3 (All-In Overclock): ~30% opt-in when trailing (z < 0).
+ * - Horror edge checks: 1.2–2.8s delay on active peek, ~10% empty tap.
+ */
+export function tickBotsVowsAndHorror(room, now = Date.now(), isRecallCard = false, bellCurve = null, rng = Math.random) {
+  if (room.phase !== 'question' || room.reading || room.daily || room.practiceFor) return;
+
+  for (const p of room.players.values()) {
+    if (!p.isBot || p.role !== 'player' || p.choice !== null) continue;
+
+    // Vow 2 opt-in on Recall cards (decided once per card)
+    if (isRecallCard && p.botVow2DecidedRound !== room.round) {
+      p.botVow2DecidedRound = room.round;
+      const prob = (p.botAccuracy ?? 0.6) > 0.65 ? 0.4 : 0.1;
+      if (rng() < prob) p.hasVow2Active = true;
+    }
+
+    // Vow 3 opt-in when in Overclock and trailing (z < 0)
+    const z = bellCurve?.byId?.[p.id]?.zScore ?? 0;
+    if (!p.hasVow3AllIn && (p.overclockHeat ?? 40) > 40 && z < 0 && p.botVow3DecidedRound !== room.round) {
+      p.botVow3DecidedRound = room.round;
+      if (rng() < 0.3) p.hasVow3AllIn = true;
+    }
+
+    // Horror Mode edge-check simulation
+    if (room.horrorMode && p.hasHorrorVow) {
+      if (p.activePeekSide && p.activePeekSide !== 'none') {
+        if (!p.botPeekDueAt) {
+          p.botPeekDueAt = now + 1200 + Math.floor(rng() * 1600);
+        } else if (now >= p.botPeekDueAt) {
+          p.activePeekSide = 'none';
+          p.lanternPct = Math.min(100, (p.lanternPct ?? 100) + 15);
+          p.silenceUntil = now + 1500;
+          p.botPeekDueAt = 0;
+        }
+      } else if (rng() < 0.005) {
+        // Rare empty edge tap (~10% over a full round at tick cadence)
+        p.lanternPct = Math.max(0, (p.lanternPct ?? 100) - 5);
+      }
+    }
+  }
+}
+
+/**
+ * Periodically has an active bot lob a falling bomb into the global bomb lane
+ * during the question clock so solo/bot matches actually have bombs raining down.
+ */
+export function tickBotsBombs(room, now = Date.now(), enqueueFn, rng = Math.random) {
+  if (room.phase !== 'question' || room.reading || !room.baseDeadline || room.daily || room.practiceFor) return false;
+  if (typeof enqueueFn !== 'function') return false;
+  if (!room.nextBotBombAt) {
+    // First bot bomb lands quickly (~2.5s after clock starts) so players see action right away.
+    room.nextBotBombAt = now + 2200 + Math.floor(rng() * 1400);
+    return false;
+  }
+  if (now < room.nextBotBombAt) return false;
+
+  const bots = [...room.players.values()].filter((p) => p.isBot && p.role === 'player');
+  if (bots.length === 0) return false;
+
+  const thrower = bots[Math.floor(rng() * bots.length)];
+  const lanePct = 10 + Math.floor(rng() * 81);
+  const fallSec = Number((2.2 + rng() * 1.1).toFixed(2));
+  enqueueFn({
+    id: `bot_bomb_${now}_${Math.floor(rng() * 1e5)}`,
+    throwerId: thrower.id,
+    lanePct,
+    bounceCount: 0,
+    fallSec,
+  });
+  thrower.itemsUsed = (thrower.itemsUsed ?? 0) + 1;
+  // Next bomb in 3.2s – 5.2s.
+  room.nextBotBombAt = now + 3200 + Math.floor(rng() * 2000);
+  return true;
+}
+
+/**
  * AI Game Director:
  * - Steers upcoming cards toward 'false' / Recall when top accuracy > 70%
  * - Steers upcoming cards toward 'true' friends when chaos points > 70%

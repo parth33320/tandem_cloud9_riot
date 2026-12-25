@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import type { TriggerResponse } from '@devvit/web/shared';
+import type { TriggerResponse } from '../devvit-shared';
 import { createPost } from '../post';
 
 export const triggers = new Hono();

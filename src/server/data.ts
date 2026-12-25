@@ -11,7 +11,7 @@
 //   missed:<userId>    hash  wordId -> TrapEntry (that player's trap list)
 //   scores:<userId>    zset  game JSON, score = finish time (recent games)
 //   lb:<direction>     hash  userId -> LeaderEntry (each player's best game per direction)
-import { context, reddit, redis } from '@devvit/web/server';
+import { context, reddit, redis } from './devvit-shim';
 import { WORD_ROWS, fromRow, type Word, type WordRow, type Relation } from '../client/lib/words';
 
 /** Net votes a community word needs before it is dealt in real games. The author's own upvote counts. */
@@ -51,7 +51,7 @@ export async function currentAccount(): Promise<Account | null> {
 }
 export async function requireAccount(): Promise<Account> {
   const a = await currentAccount();
-  if (!a) throw new HttpError(401, 'Log in to Reddit to do that.');
+  if (!a) throw new HttpError(401, 'Log in with GitHub or Reddit to do that.');
   return a;
 }
 export async function accountsById(ids: string[]): Promise<Map<string, Account>> {

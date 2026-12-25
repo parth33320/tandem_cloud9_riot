@@ -1,5 +1,5 @@
 // Tandem Daily: today's challenge, your result and streak, and today's top players.
-import { context } from "@devvit/web/client";
+import { context } from "./devvit-shim";
 import { api } from "./api";
 import type { Direction } from "./content";
 

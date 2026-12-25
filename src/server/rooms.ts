@@ -5,7 +5,7 @@
 //    (each seat sends a heartbeat every few seconds and a nudge when a deadline passes);
 //  - "connected" means "sent a heartbeat recently".
 import { Hono } from 'hono';
-import { context, realtime, redis } from '@devvit/web/server';
+import { context, realtime, redis } from './devvit-shim';
 // Plain JS module shared with the original server.
 import * as logic from './room-logic.js';
 import { WORDS, dealRound, dealWord } from '../client/lib/content';
@@ -129,6 +129,26 @@ type Seat = {
   assembledWord?: string | null;
   /** Prompt 5: consecutive whiffing slot spins (resets each round). */
   consecutiveSlotWhiffs?: number | undefined;
+  /** v2 Anti-Sandbagging & Balance */
+  hexCooldownCard?: number | undefined;
+  cleanKnowledgeTotal?: number | undefined;
+  /** v2 Selective Nen Vows */
+  hasHorrorVow?: boolean | undefined;
+  hasVow2Active?: boolean | undefined;
+  hasVow3AllIn?: boolean | undefined;
+  nextCardOverclockBoost?: number | undefined;
+  /** v2 Horror Mode per-player state */
+  lanternPct?: number | undefined;
+  activePeekSide?: 'none' | 'left' | 'right' | undefined;
+  silenceUntil?: number | undefined;
+  horrorBlackoutUntil?: number | undefined;
+  horrorBonusCanceled?: boolean | undefined;
+  mugshotStateCode?: number | undefined;
+  /** v2 Random-Spin Fate & Overclock bookkeeping */
+  spinCountRound?: number | undefined;
+  fatePendingOwner?: boolean | undefined;
+  lastHesitationTickAt?: number | undefined;
+  isBot?: boolean | undefined;
 };
 type Msg = { id: string; name: string; text: string; channel: 'players' | 'spectators' };
 type Stored = {
@@ -174,6 +194,11 @@ type Stored = {
   lanternPct?: number;
   activePeekSide?: 'left' | 'right' | null;
   mugshotState?: { side: 'left' | 'right' | null; active: boolean; caught: boolean } | null;
+  nextMonsterAt?: number | undefined;
+  monsterSpawnedAt?: number | undefined;
+  wrongPeekCharged?: boolean | undefined;
+  nextBotBombAt?: number | undefined;
+  parallelFuturePreview?: { word: string; isGuaranteedRecall?: boolean; cue?: string | undefined; expiresAt: number } | null | undefined;
   /** Prompt 6: Reveal chaos vote per seat (0-5). */
   revealVotes?: Record<string, number>;
   /** Prompt 1: active predatory / margin loans. */
@@ -182,6 +207,9 @@ type Stored = {
   raidBoss?: { active: boolean; targetId: string; targetName: string; hp: number; maxHp: number; spawnRound: number; attackers: string[] } | null;
   /** Prompt 1/6: turn-by-turn financial ledger. */
   matchLedger?: Array<{ round: number; playerId: string; playerName?: string; label: string; delta: number }>;
+  /** v2 Random-Spin Fate: secret perk forced on rivals' spin #1..#4 next card. */
+  activeFate?: { ownerId: string; ownerName?: string; perk: string; targets: Record<string, number>; round: number } | null;
+  fateBroadcastMsg?: string | null;
   isDaily?: boolean;
   isSolo?: boolean;
 };
@@ -274,6 +302,18 @@ function publicState(r: Room, viewerId: string | null = null) {
     revealDeadline: r.revealDeadline ?? undefined,
     stickyLockOn: r.stickyLockOn ?? undefined,
     stickyTeamUp: r.stickyTeamUp ?? undefined,
+    // Pass 6: Horror Mode, reveal votes, and turn-by-turn financial ledger.
+    horrorMode: Boolean(r.horrorMode),
+    lanternPct: r.horrorMode ? (viewer?.lanternPct ?? r.lanternPct ?? 100) : undefined,
+    activePeekSide: r.horrorMode ? (r.activePeekSide ?? null) : undefined,
+    mugshotState: r.horrorMode ? (r.mugshotState ?? null) : undefined,
+    mugshotStateCode: r.horrorMode ? (viewer?.mugshotStateCode ?? 0) : undefined,
+    silenceUntil: r.horrorMode ? (viewer?.silenceUntil ?? 0) : undefined,
+    horrorBlackoutUntil: r.horrorMode ? (viewer?.horrorBlackoutUntil ?? 0) : undefined,
+    fateBroadcastMsg: r.fateBroadcastMsg ?? null,
+    revealVotes: r.revealVotes ?? undefined,
+    matchLedger: r.matchLedger?.length ? r.matchLedger : undefined,
+    parallelFuturePreview: r.parallelFuturePreview && r.parallelFuturePreview.expiresAt > Date.now() ? r.parallelFuturePreview : null,
     // The daily result screen lists every card of the game, even if this browser joined partway through.
     deck: r.daily && r.phase === 'final' ? r.seenIds.map((id) => WORDS.find((w) => w.id === id) ?? Object.values(r.queue).find((w) => w.id === id)).filter(Boolean) : undefined,
     archive: r.daily ? !counts(r) : undefined,
@@ -283,11 +323,15 @@ function publicState(r: Room, viewerId: string | null = null) {
     correctZh: r.phase === 'question' || !r.content ? -1 : r.content.zh.correct,
     raidBoss: r.raidBoss ?? undefined,
     hiddenFrom: r.daily ? undefined : tot(r) - R.HIDE_LAST + 1,
-    players: [...r.players.values()].map(({ socketId: _s, accountId, seen: _seen, online, lastReact: _l, ...p }) =>
-      Object.assign(R.playerView({ ...p, signedIn: !!accountId, online }, viewerId, hidden), {
+    players: [...r.players.values()].map(({ socketId: _s, accountId, seen: _seen, online, lastReact: _l, ...p }) => {
+      const viewed = R.playerView({ ...p, signedIn: !!accountId, online }, viewerId, hidden) as Record<string, any>;
+      // v2 Section 13.4: never leak opponent cleanKnowledgeTotal on dark-score cards (Cards 8-10).
+      if (hidden && p.id !== viewerId) delete viewed['cleanKnowledgeTotal'];
+      return Object.assign(viewed, {
         freeHintAvailable: Boolean(p.freeHintAvailable),
         freeEliminateAvailable: Boolean(p.freeEliminateAvailable),
-      })),
+      });
+    }),
   };
 }
 
@@ -310,6 +354,11 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
     }
     r.card10StartScores = snap;
   }
+  // Promote any activeFate set during the previous Reveal to apply to this round.
+  if (r.activeFate && r.activeFate.round !== round) {
+    r.activeFate = null;
+    r.fateBroadcastMsg = null;
+  }
   for (const p of r.players.values()) {
     p.choice = null; p.hints = []; p.lang = null; p.gain = 0; p.lostStreak = 0;
     p.freeHints = [];
@@ -317,9 +366,23 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
     p.personalDeadline = undefined;
     p.disabledChoices = []; p.mindPeekFlash = null;
     p.shieldCooldownUntilCard = undefined; p.inkBombCooldownUntilCard = undefined;
-    p.slotLockedCard = false; p.overclockHeat = 40; p.cursorHex = null; p.assembledWord = null; p.consecutiveSlotWhiffs = 0;
+    p.slotLockedCard = false; p.overclockHeat = 40; p.cursorHex = null; p.assembledWord = null; p.consecutiveSlotWhiffs = 0; p.hasVow2Active = false; p.hasVow3AllIn = false; p.horrorBonusCanceled = false; p.spinCountRound = 0; p.lastHesitationTickAt = undefined;
     if (p.role === 'spectator') p.role = 'player';
-    if (r.horrorMode) r.activePeekSide = null;
+    if (r.horrorMode) {
+      // Humans opt in automatically on Horror rooms; ~20% of bots join Horror pacing.
+      if (p.hasHorrorVow === undefined) {
+        p.hasHorrorVow = p.isBot ? Math.random() < 0.2 : true;
+      }
+      if (p.lanternPct === undefined) p.lanternPct = 100;
+      p.activePeekSide = 'none';
+      p.mugshotStateCode = 0;
+      r.activePeekSide = null;
+      r.mugshotState = null;
+      r.nextMonsterAt = undefined;
+      r.monsterSpawnedAt = undefined;
+      r.wrongPeekCharged = false;
+    }
+    r.nextBotBombAt = undefined;
     // "Know neither" players get a random language on each card. They can't switch, because comparing
     // the Japanese and Chinese answer lists would give the answer away.
     if (p.dir === 'en') p.lang = (r.daily ? hash(`${n}-lang`) % 2 === 0 : Math.random() < 0.5) ? 'ja' : 'zh';
@@ -350,8 +413,10 @@ function endRound(r: Room, fx: Effect[]) {
   };
   const streakBonusOf = (streak: number) => Math.min(60, Math.max(0, (streak - 1) * 20));
 
-  // Pass 4: settle the round economy (gambler links, short bets, margin debt) before the Reveal.
+  // Pass 4 + v2: settle the round economy (gambler links, short bets, margin debt) before the Reveal.
+  const isRecallNow = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
   const roundEarningsById: Record<string, number> = {};
+  const cleanBonusById: Record<string, number> = {};
   const correctById: Record<string, boolean> = {};
   for (const p of r.players.values()) {
     const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
@@ -362,7 +427,7 @@ function endRound(r: Room, fx: Effect[]) {
     correctById[p.id] = isCorrect;
     let streak = p.streak ?? 0;
     if (isCorrect) streak = streak + 1;
-    roundEarningsById[p.id] = isCorrect
+    const stealablePts = isCorrect
       ? calculateAnswerPoints({
           room: r,
           player: p,
@@ -371,14 +436,26 @@ function endRound(r: Room, fx: Effect[]) {
           answeredAt: p.answeredAt ?? Date.now(),
         })
       : 0;
+    // v2 unstealable Clean-Knowledge Bonus on Recall cards (+40 base, +80 with Vow 2).
+    const cleanBonus = isCorrect && isRecallNow && !r.daily && !r.practiceFor
+      ? (p.hasVow2Active ? (logic as any).RECALL_CLEAN_BONUS_VOW2 : (logic as any).RECALL_CLEAN_BONUS_BASE)
+      : 0;
+    cleanBonusById[p.id] = cleanBonus;
+    roundEarningsById[p.id] = stealablePts;
   }
   finalizeLiveRoundEconomy(r, roundEarningsById, correctById);
   r.phase = 'reveal'; r.reading = false; r.deadline = 0; r.baseDeadline = 0; r.readUntil = 0;
+  r.bombState = { active: [], queue: [] };
+  r.nextBotBombAt = undefined;
   for (const p of r.players.values()) {
     p.personalDeadline = undefined; p.cursorHex = null;
+    // v2 Section 8.4: freeze Horror drain & clear active edge peeks during Reveal.
+    if (r.horrorMode) {
+      p.activePeekSide = 'none';
+      if (p.mugshotStateCode !== 4) p.mugshotStateCode = 0;
+    }
   }
   // Phase 1: create the Reveal state (timed 15s mode when enabled, host-advance fallback otherwise).
-  // Sticky lock-on / team-up maps carry over from the previous reveal.
   const revealState = R.createRevealState({
     timedMode: Boolean(r.timedReveal) && !r.daily && !r.practiceFor,
     now: Date.now(),
@@ -401,42 +478,62 @@ function endRound(r: Room, fx: Effect[]) {
     const isCorrect = isRecallCard
       ? (p.assembledWord ?? '') === (r.content?.word?.form ?? '')
       : p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
+    const isRight = p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
     if (live && word && r.content) {
-      // Today's "how many got it right / fell for the trap" numbers.
       const zh = p.dir === 'ja2zh' || (p.dir === 'en' && p.lang === 'zh');
       const options = zh ? r.content.zh.options : r.content.options;
       const trapText = word.relation === 'true' ? null : zh ? word.ja : word.zh;
+      const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
+      const isCorrect = isRecallCard
+        ? (p.assembledWord ?? '') === (r.content?.word?.form ?? '')
+        : p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
+      const isRight = p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
       const trap = !isCorrect && p.choice !== null && !!trapText && options[p.choice] === trapText;
       const n = r.daily!, round = r.round;
       fx.push(() => countCard(n, round, isCorrect, trap));
     }
-    if (isCorrect) {
+    if (isCorrect || isRight) {
       p.streak = (p.streak ?? 0) + 1; p.bestStreak = Math.max(p.bestStreak ?? 0, p.streak);
-      p.gain = roundEarningsById[p.id] ?? 0;
+      const cleanBonus = cleanBonusById[p.id] ?? 0;
+      p.gain = (roundEarningsById[p.id] ?? 0) + cleanBonus;
       p.score += p.gain; p.correct = (p.correct ?? 0) + 1;
+      if (cleanBonus > 0) {
+        p.cleanKnowledgeTotal = (p.cleanKnowledgeTotal ?? 0) + cleanBonus;
+        r.matchLedger = r.matchLedger ?? [];
+        r.matchLedger.push({ round: r.round, playerId: p.id, playerName: p.name, label: p.hasVow2Active ? 'Clean Knowledge (Vow 2)' : 'Clean Knowledge', delta: cleanBonus });
+      }
       if (r.daily) p.marks = (p.marks ?? '') + '🟩';
       if (r.practiceFor && p.accountId && word) fx.push(() => practiceRight(r.code, p, word));
-      continue;
+    } else {
+      p.lostStreak = p.streak ?? 0; p.streak = 0; p.gain = 0;
+      if (r.daily) p.marks = (p.marks ?? '') + '🟥';
+      if (p.accountId && word) { const uid = p.accountId; fx.push(() => recordMiss(uid, word.id)); }
     }
-    p.lostStreak = p.streak ?? 0; p.streak = 0; p.gain = 0;
-    if (r.daily) p.marks = (p.marks ?? '') + '🟥';
-    // A wrong answer (or no answer) automatically goes on a logged-in player's trap list.
-    if (p.accountId && word) { const uid = p.accountId; fx.push(() => recordMiss(uid, word.id)); }
 
-    // Prompt 1: resolve Auto-Vow and record to matchLedger
+    // v2 Vow 3 carry-over: surviving All-In Overclock without Stage 2 Breakdown grants +0.5x next card.
+    if (p.hasVow3AllIn) {
+      p.nextCardOverclockBoost = (logic as any).VOW3_NEXT_CARD_BOOST;
+      p.hasVow3AllIn = false;
+      r.matchLedger = r.matchLedger ?? [];
+      r.matchLedger.push({ round: r.round, playerId: p.id, playerName: p.name, label: 'Vow 3 Survived (+0.5x next)', delta: 0 });
+    } else {
+      p.nextCardOverclockBoost = 0;
+    }
+
+    // Prompt 1: resolve Auto-Vow for BOTH right and wrong answers and record to matchLedger
     const vowRes = logic.resolveAutoVow(p, r.round);
-    if (vowRes.awarded > 0 || vowRes.honored) {
+    if (vowRes.awarded > 0 || vowRes.category) {
       r.matchLedger = r.matchLedger ?? [];
       r.matchLedger.push({ round: r.round, playerId: p.id, playerName: p.name, label: `${vowRes.category} ${vowRes.honored ? 'honored' : 'broken'}`, delta: vowRes.awarded });
     }
 
-    // Prompt 1: bookmark countdown
+    // Prompt 1: bookmark countdown (runs for ALL players)
     if ((p.bookmarkRoundsLeft ?? 0) > 0) {
       p.bookmarkRoundsLeft = (p.bookmarkRoundsLeft ?? 0) - 1;
       if (p.bookmarkRoundsLeft <= 0) p.bookmarkedPerk = null;
     }
 
-    // Prompt 5: breakdown countdown
+    // Prompt 5: breakdown countdown (runs for ALL players)
     if ((p.breakdownRoundsLeft ?? 0) > 0) {
       p.breakdownRoundsLeft = (p.breakdownRoundsLeft ?? 0) - 1;
     }
@@ -460,7 +557,7 @@ function finish(r: Room, fx: Effect[]) {
       mode,
       player_count: activeSeats.length,
       winner_id: sortedLeaderboard[0]?.id ?? null,
-      rules_version: 'v1.0-flat',
+      rules_version: 'v2.0-bell-curve',
       summary_json: {
         perCardScores: [],
         players: activeSeats.map((p) => {
@@ -554,21 +651,102 @@ function catchUp(r: Room, fx: Effect[]) {
     if (r.round >= tot(r)) finish(r, fx);
     else startRound(r, r.round + 1, LEAD_MS, [...WORDS]);
   }
-  // Prompt 6: simulate bot answers during active question phase
-  if (r.phase === 'question') botAi.tickBotsQuestion(r, now, R.rightFor);
-  // Prompt 3: Horror Mode lantern drain during peek
-  if (r.horrorMode && r.phase === 'question' && !r.reading && r.activePeekSide) {
-    (logic as any).updateHorrorLantern(r, { action: 'TICK', deltaMs: 1000 });
+  // Prompt 6: simulate bot answers, falling bombs, Vow 2/3 & Horror edge checks
+  if (r.phase === 'question') {
+    botAi.tickBotsQuestion(r, now, R.rightFor);
+    botAi.tickBotsBombs(r, now, (bomb: Record<string, unknown>) => {
+      r.bombState = enqueueFallingBombLoose(r.bombState ?? { active: [], queue: [] }, bomb, now);
+    });
+    const isRecallNow = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
+    (botAi as any).tickBotsVowsAndHorror(r, now, isRecallNow, getRoomBellCurve(r));
+  }
+  // Prompt 3 + v2: Horror Mode monster spawning (escalated), hesitation drain past 10s, silenceUntil, 0% blackout reset
+  if (r.horrorMode && r.phase === 'question' && !r.reading) {
+    const esc = (logic as any).getHorrorEscalation(r.round ?? 1);
+    const roundStart = r.baseDeadline ? r.baseDeadline - ROUND_MS : now;
+    const elapsedMs = Math.max(0, now - roundStart);
+
+    // Per-player v2 hesitation drain past 10s & blackout check
+    for (const p of r.players.values()) {
+      if (!p.hasHorrorVow || p.role !== 'player' || p.choice !== null) continue;
+      if (elapsedMs >= (logic as any).HORROR_HESITATION_START_MS) {
+        const lastTick = p.lastHesitationTickAt ?? (roundStart + (logic as any).HORROR_HESITATION_START_MS);
+        const dt = Math.max(0, now - lastTick);
+        if (dt >= 500) {
+          p.lastHesitationTickAt = now;
+          const res = (logic as any).applyHorrorEvent(p, { phase: 'question', event: 'HESITATION_TICK', deltaMs: dt, now });
+          if (typeof p.lanternPct === 'number') {
+            if (res.blackoutTriggered || !p.isBot) {
+              r.lanternPct = p.lanternPct;
+            }
+          }
+        }
+      }
+    }
+
+    const humanSilenced = [...r.players.values()].some((p) => !p.isBot && (p.silenceUntil ?? 0) > now);
+    if (!humanSilenced) {
+      if (!r.mugshotState?.active) {
+        if (!r.nextMonsterAt) {
+          r.nextMonsterAt = now + esc.minSpawnMs + Math.floor(Math.random() * Math.max(200, esc.maxSpawnMs - esc.minSpawnMs));
+        } else if (now >= r.nextMonsterAt) {
+          const side: 'left' | 'right' = esc.activeEdges === 1
+            ? ((r.round ?? 1) % 2 === 1 ? 'left' : 'right')
+            : (Math.random() < 0.5 ? 'left' : 'right');
+          r.mugshotState = { side, active: true, caught: false };
+          r.monsterSpawnedAt = now;
+          r.nextMonsterAt = undefined;
+          for (const p of r.players.values()) {
+            if (p.hasHorrorVow) {
+              p.activePeekSide = side;
+              p.mugshotStateCode = (logic as any).computeMugshotStateCode({
+                activePeekSide: side,
+                lanternPct: p.lanternPct ?? r.lanternPct ?? 100,
+                overclockHeat: p.overclockHeat ?? 40,
+              });
+            }
+          }
+        }
+      } else if (r.monsterSpawnedAt && now - r.monsterSpawnedAt >= esc.lingerMs) {
+        // Uncaught monster lunges — drains lantern and respawns per escalation schedule.
+        r.lanternPct = Math.max(0, (r.lanternPct ?? 100) - 8);
+        for (const p of r.players.values()) {
+          if (p.hasHorrorVow && !p.isBot) {
+            p.lanternPct = r.lanternPct;
+            p.activePeekSide = 'none';
+            if ((p.lanternPct ?? 100) <= 0) {
+              p.horrorBonusCanceled = true;
+              p.horrorBlackoutUntil = now + 1200;
+              p.mugshotStateCode = 4;
+              const resetPct: number = Number((logic as any).LANTERN_BLACKOUT_RESET ?? 30);
+              p.lanternPct = resetPct;
+              r.lanternPct = resetPct;
+            }
+          }
+        }
+        r.mugshotState = { side: r.mugshotState.side, active: false, caught: false };
+        r.monsterSpawnedAt = undefined;
+        r.nextMonsterAt = now + esc.minSpawnMs + Math.floor(Math.random() * Math.max(200, esc.maxSpawnMs - esc.minSpawnMs));
+      }
+    }
+    if (r.activePeekSide) {
+      (logic as any).updateHorrorLantern(r, { action: 'TICK', deltaMs: 1000 });
+    }
   }
   if (r.horrorMode && r.phase === 'reveal') {
     (logic as any).updateHorrorLantern(r, { action: 'PEEK_END' });
+    r.mugshotState = null;
+    r.monsterSpawnedAt = undefined;
+    r.nextMonsterAt = undefined;
   }
   // Clear expired cursorHexes
   for (const p of r.players.values()) {
     if (p.cursorHex && now >= p.cursorHex.until) p.cursorHex = null;
   }
-  // Pass 5: resolve falling bombs whose landing time has passed.
-  resolveFallingBombs(r, fx, now);
+  // Pass 5: resolve falling bombs only during active question phase.
+  if (r.phase === 'question') {
+    resolveFallingBombs(r, fx, now);
+  }
 }
 
 /** True when a timed Reveal's 15s deadline has passed (deadline-driven; no server timers). */
@@ -722,10 +900,18 @@ export function calculateAnswerPoints({
     isCard10,
     liveTierMultiplier,
     speedMult,
+    hasHorrorVow: Boolean(player.hasHorrorVow),
+    horrorBonusCanceled: Boolean(player.horrorBonusCanceled),
+    nextCardOverclockBoost: Number(player.nextCardOverclockBoost ?? 0),
   });
 }
 
-export function executeSlotSpin(room: Record<string, any>, playerId: string, now = Date.now()) {
+export function executeSlotSpin(
+  room: Record<string, any>,
+  playerId: string,
+  now = Date.now(),
+  { bypassCooldown = false }: { bypassCooldown?: boolean } = {},
+) {
   if (room.isDaily || room.isSolo) throw new Error('SLOT_DISABLED_IN_MODE');
   if (room.phase !== 'question') throw new Error('NOT_IN_QUESTION_PHASE');
   if (isCard10Room(room)) throw new Error('SLOT_LOCKED_ON_CARD_10');
@@ -733,12 +919,22 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
   const player = seatByIdOf(room, playerId);
   if (!player) throw new Error('PLAYER_NOT_FOUND');
   if (player.choice !== null && player.choice !== undefined) throw new Error('ALREADY_ANSWERED');
+  if (player.slotLockedCard) throw new Error('SLOT_OVERHEATED');
+  if ((player.breakdownRoundsLeft ?? 0) > 0) throw new Error('SLOT_BROKEN_DOWN');
 
   const baseDeadline = player.personalDeadline ?? room.baseDeadline;
   if (baseDeadline && now >= baseDeadline) throw new Error('LOCKED_IN_OVERTIME');
-  if (player.lastSpinAt && now - player.lastSpinAt < SLOT_COOLDOWN_MS) throw new Error('SLOT_COOLDOWN');
+  if (!bypassCooldown && player.lastSpinAt && now - player.lastSpinAt < SLOT_COOLDOWN_MS) throw new Error('SLOT_COOLDOWN');
 
   player.lastSpinAt = now;
+  player.spinCountRound = (player.spinCountRound ?? 0) + 1;
+
+  // v2 Horror Mode slot spin drain (-10..-15%)
+  if (room.horrorMode && player.hasHorrorVow) {
+    const hRes = (logic as any).applyHorrorEvent(player, { phase: room.phase, event: 'SLOT_SPIN', now });
+    if (!player.isBot) room.lanternPct = hRes.lanternPct;
+  }
+
   const curve = getRoomBellCurve(room);
   if (!curve) throw new Error('BELL_CURVE_MISSING');
   const tierInfo = curve.byId[playerId];
@@ -756,8 +952,16 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
     EXTENDED_PERKS.MIND_PEEK,
     EXTENDED_PERKS.BODY_DOUBLE,
     EXTENDED_PERKS.LUCKY_BREAK,
+    'HEAVY_CURSOR',
+    'INVERTED_CONTROLS',
+    'MOOD_FLIP',
+    'PARALLEL_FUTURE',
+    'BOOKMARK',
+    'SWAP',
+    'TIME_SKIP',
+    'SPIN_ALL',
+    'RANDOM_SPIN_FATE',
   ];
-
   // Prompt 5: 3-miss pity guarantee for last place in slot spins.
   const isStrictLastPlace = () => {
     const scores = players.map((p) => p.score ?? 0);
@@ -774,7 +978,15 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
   const alreadyWhiffed = (player.consecutiveSlotWhiffs ?? 0) >= 3;
   const pityGuarantee = willWhiff && isStrictLastPlace() && alreadyWhiffed;
 
-  let rolled = pool[Math.floor(Math.random() * pool.length)] ?? '';
+  // v2 Random-Spin Fate override: if this rival hits their secret target spin #1..#4, guarantee that perk.
+  const fatedTargetSpin = room.activeFate?.targets?.[playerId];
+  let rolled = (fatedTargetSpin && player.spinCountRound === fatedTargetSpin)
+    ? String(room.activeFate.perk)
+    : (pool[Math.floor(Math.random() * pool.length)] ?? '');
+  if (fatedTargetSpin && player.spinCountRound === fatedTargetSpin && room.activeFate?.targets) {
+    delete room.activeFate.targets[playerId];
+  }
+
   if (pityGuarantee) {
     // Force a non-whiff: any real perk is fine here; keep the roll.
     player.consecutiveSlotWhiffs = 0;
@@ -846,22 +1058,75 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
     return { perk: rolled, ...res };
   }
 
-  // Prompt 6: Cursor Hex (HEAVY_CURSOR / INVERTED_CONTROLS)
+  // Prompt 6: Cursor Hex (HEAVY_CURSOR / INVERTED_CONTROLS) with v2 1-card cooldown
   if (rolled === 'HEAVY_CURSOR' || rolled === 'INVERTED_CONTROLS') {
+    const curCardIdx = cardIndexOf(room);
     const res = (logic as any).resolveCursorHex({
       players,
       actorId: playerId,
       hexType: rolled,
       stickyTargetId,
+      cardIndex: curCardIdx,
       now,
     });
     if (res.applied && res.targetId && res.cursorHex) {
       const target = seatByIdOf(room, res.targetId);
       if (target && target.choice === null) {
         target.cursorHex = res.cursorHex;
+        if (res.hexCooldownCard >= 0) target.hexCooldownCard = res.hexCooldownCard;
       }
     }
     return { perk: rolled, ...res };
+  }
+
+  // v2 SPIN_ALL (Table Roulette): instant cooldown-free spin for every unanswered rival
+  if (rolled === 'SPIN_ALL') {
+    const targets = (logic as any).getSpinAllTargets(players, playerId);
+    const triggered: string[] = [];
+    for (const t of targets) {
+      try {
+        executeSlotSpin(room, t.id, now, { bypassCooldown: true });
+        triggered.push(t.id);
+      } catch {
+        // skip ineligible targets
+      }
+    }
+    return { perk: rolled, spunCount: triggered.length };
+  }
+
+  // v2 RANDOM_SPIN_FATE: flag owner to assign a hidden guaranteed perk during Reveal
+  if (rolled === 'RANDOM_SPIN_FATE') {
+    player.fatePendingOwner = true;
+    return { perk: rolled, assignInReveal: true };
+  }
+
+  // Prompt 1: MOOD_FLIP, PARALLEL_FUTURE, BOOKMARK, TIME_SKIP
+  if (rolled === 'MOOD_FLIP') {
+    player.moodFlipActive = true;
+    return { perk: rolled, active: true };
+  }
+  if (rolled === 'TIME_SKIP') {
+    // Fixed: was calling non-existent resolveTimeSkipPerk
+    const res = (logic as any).resolveTimeSkip(player, { isCard10: isCard10Room(room) });
+    return { perk: rolled, ...res };
+  }
+  if (rolled === 'BOOKMARK') {
+    const pin = player.activePerk || EXTENDED_PERKS.LUCKY_BREAK;
+    player.bookmarkedPerk = pin;
+    player.bookmarkRoundsLeft = 2;
+    return { perk: rolled, bookmarkedPerk: pin, roundsLeft: 2 };
+  }
+  if (rolled === 'PARALLEL_FUTURE') {
+    const nextRound = (room.round ?? 1) + 1;
+    const isNextRecall = R.isRecallCard(nextRound - 1, room.recallIndices ?? []);
+    const preview = {
+      word: isNextRecall ? 'Recall Card Next' : `Round ${nextRound} Ready`,
+      isGuaranteedRecall: isNextRecall,
+      cue: room.horrorMode && room.mugshotState?.active ? `Hatch: ${room.mugshotState.side}` : undefined,
+      expiresAt: now + 3000,
+    };
+    room.parallelFuturePreview = preview;
+    return { perk: rolled, preview };
   }
 
   player.activePerk = rolled;
@@ -920,14 +1185,24 @@ function resolveFallingBombs(r: Room, fx: Effect[], now: number) {
   for (const bomb of due) {
     const res = resolveBombWaveLoose({ bomb, players, bellCurve: curve, paddlePositions, isCard10: isCard10Room(r), now });
     if (res.outcome === 'HIT_CARDS') {
+      const isHazard = String(bomb.id ?? '').startsWith('hazard_');
       for (const id of res.inkedIds) {
         const p = r.players.get(id);
-        if (p) p.inkUntil = now + logic.INK_DURATION_MS;
+        if (p) {
+          p.inkUntil = now + logic.INK_DURATION_MS;
+          if (r.horrorMode && p.hasHorrorVow) {
+            const hRes = (logic as any).applyHorrorEvent(p, { phase: r.phase, event: 'BOMB_HIT', now });
+            if (!p.isBot) r.lanternPct = hRes.lanternPct;
+          }
+          if (isHazard) {
+            (logic as any).triggerStage2Breakdown(p, now);
+          }
+        }
         const victim = r.players.get(id);
         const thrower = r.players.get(bomb.throwerId);
         fx.push(() => push(tableChannel(r.code), {
           t: 'item',
-          e: { kind: 'bomb', from: thrower?.name ?? bomb.throwerId, fromId: bomb.throwerId, to: victim?.name ?? id, toId: id, blocked: false, hitId: id, ms: logic.INK_DURATION_MS },
+          e: { kind: 'bomb', from: isHazard ? 'Overclock Hazard' : (thrower?.name ?? bomb.throwerId), fromId: bomb.throwerId, to: victim?.name ?? id, toId: id, blocked: false, hitId: id, ms: logic.INK_DURATION_MS },
         }));
       }
       for (const id of res.brokenShieldIds) {
@@ -940,6 +1215,15 @@ function resolveFallingBombs(r: Room, fx: Effect[], now: number) {
         if (p) p.hasShield = false;
       }
     } else if (res.outcome === 'PADDLE_PARRY') {
+      if (r.horrorMode && Array.isArray(res.parrierIds)) {
+        for (const pid of res.parrierIds) {
+          const pp = r.players.get(pid);
+          if (pp && pp.hasHorrorVow) {
+            const hRes = (logic as any).applyHorrorEvent(pp, { phase: r.phase, event: 'PADDLE_PARRY', now });
+            if (!pp.isBot) r.lanternPct = hRes.lanternPct;
+          }
+        }
+      }
       if (res.reboundBomb) {
         const rb = res.reboundBomb;
         state = enqueueFallingBombLoose(state, { id: rb.id, throwerId: rb.throwerId, lanePct: rb.lanePct ?? 50, bounceCount: rb.bounceCount ?? 0, fallSec: rb.fallSec ?? 2.4 }, now);
@@ -1132,6 +1416,24 @@ rooms.post('/:code/answer', async (c) => {
         }
       }
     }
+    // v2 Horror Mode right/wrong/fast answer Lantern recovery & recoil
+    if (p.choice !== null && r.horrorMode && p.hasHorrorVow) {
+      const nowMs = Date.now();
+      const roundStart = r.baseDeadline ? r.baseDeadline - ROUND_MS : nowMs;
+      const answerMs = Math.max(0, (p.answeredAt ?? nowMs) - roundStart);
+      const isRight = p.choice === R.rightFor(r, p);
+      const hRes = (logic as any).applyHorrorEvent(p, {
+        phase: r.phase,
+        event: isRight ? 'RIGHT_ANSWER' : 'WRONG_ANSWER',
+        answerMs,
+        now: nowMs,
+      });
+      if (!p.isBot) r.lanternPct = hRes.lanternPct;
+      if (hRes.recoiled) {
+        r.mugshotState = { side: r.mugshotState?.side ?? null, active: false, caught: false };
+        r.monsterSpawnedAt = undefined;
+      }
+    }
     if (R.everyoneAnswered(r)) endRound(r, fx);
   })).state });
 });
@@ -1321,10 +1623,12 @@ rooms.post('/:code/perk/use', async (c) => {
 // Pass 4: Spin Slot — roll a random slot perk for this seat (POST /:code/spin).
 rooms.post('/:code/spin', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  let spinResult: Record<string, unknown> | null = null;
   try {
-    return c.json({ state: (await withRoom(code, id, (r) => {
-      executeSlotSpin(r, id, Date.now());
-    })).state });
+    const { state } = await withRoom(code, id, (r) => {
+      spinResult = executeSlotSpin(r, id, Date.now());
+    });
+    return c.json({ state, spinResult });
   } catch (e) {
     if (e instanceof HttpError || e instanceof Conflict) throw e;
     throw new HttpError(400, e instanceof Error ? e.message : String(e));
@@ -1371,39 +1675,145 @@ rooms.post('/:code/bomb/fire', async (c) => {
 });
 
 // Pass 5: move your paddle to a lane position (POST /:code/paddle).
+// Lightweight fast path: skips catchUp(), version bump, and full-room SSE broadcasts so
+// mouse steering never triggers optimistic-lock conflicts or full-table re-renders.
 rooms.post('/:code/paddle', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  const lanePct = Number(b['lanePct']);
-  return c.json({ state: (await withRoom(code, id, (r) => {
-    if (!r.players.get(id)) return false;
-    r.paddlePositions = r.paddlePositions ?? {};
-    r.paddlePositions[id] = Number.isFinite(lanePct) ? Math.max(0, Math.min(100, lanePct)) : 50;
-  })).state });
+  const rawLane = Number(b['lanePct']);
+  const lanePct = Number.isFinite(rawLane) ? Math.max(0, Math.min(100, Math.round(rawLane))) : 50;
+  let updated = false;
+  try {
+    await mutateJSON<Stored>(roomKey(code), (stored) => {
+      if (!stored) return undefined;
+      const seat = stored.players.find((p) => p.id === id);
+      if (!seat) return undefined;
+      seat.seen = Date.now();
+      stored.paddlePositions = stored.paddlePositions ?? {};
+      if (stored.paddlePositions[id] === lanePct) return undefined;
+      stored.paddlePositions[id] = lanePct;
+      updated = true;
+      return stored;
+    }, ROOM_TTL);
+  } catch (e) {
+    if (e instanceof Conflict) return c.json({ ok: false, busy: true }, 200);
+    throw e;
+  }
+  return c.json({ ok: true, updated, lanePct });
 });
 
-// Prompt 3: Horror Mode Amnesia Peek (POST /:code/horror-peek).
+// Prompt 3 + v2: Horror Mode Amnesia Peek & 1-Tap Edge Check (POST /:code/horror-peek).
 rooms.post('/:code/horror-peek', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  const side = b['side'] ?? null;
+  const side = (b['side'] === 'left' || b['side'] === 'right') ? b['side'] : null;
   const event = String(b['event'] ?? '');
   return c.json({ state: (await withRoom(code, id, (r) => {
     const p = r.players.get(id);
     if (!p || !r.horrorMode) return false;
-    const action = event || (side === null ? 'PEEK_END' : 'PEEK_START');
+    const now = Date.now();
+    if (r.phase === 'reveal') {
+      r.activePeekSide = null;
+      p.activePeekSide = 'none';
+      return false;
+    }
+    let action = event || (side === null ? 'PEEK_END' : 'PEEK_START');
+    if (side && r.phase === 'question' && !r.reading) {
+      if (r.mugshotState?.active && r.mugshotState.side === side) {
+        // Caught the monster peeking! +15% Lantern + 1.5s silenceUntil (or harmless Mood Flip puff).
+        p.moodFlipActive = false;
+        const hRes = (logic as any).applyHorrorEvent(p, { phase: r.phase, event: 'VALID_EDGE_TAP', now });
+        (logic as any).updateHorrorLantern(r, { action: 'CATCH', side });
+        if (!p.isBot) r.lanternPct = hRes.lanternPct;
+        r.monsterSpawnedAt = undefined;
+        r.nextMonsterAt = now + 3800 + Math.floor(Math.random() * 2600);
+        r.wrongPeekCharged = false;
+        r.activePeekSide = side;
+        return true;
+      }
+      if (!r.wrongPeekCharged) {
+        const hRes = (logic as any).applyHorrorEvent(p, { phase: r.phase, event: 'EMPTY_EDGE_TAP', now });
+        (logic as any).updateHorrorLantern(r, { action: 'WRONG_PEEK', side });
+        if (!p.isBot) r.lanternPct = hRes.lanternPct;
+        r.wrongPeekCharged = true;
+      }
+      action = 'PEEK_START';
+    }
+    if (side === null) r.wrongPeekCharged = false;
     const res = (logic as any).updateHorrorLantern(r, { action, side, deltaMs: 1000 });
     return res !== null;
   })).state });
 });
 
-// Prompt 5: Overclock rapid spin (POST /:code/overclock).
+// Prompt 5 + v2: Overclock rapid spin (0.3s cooldown, rolls a perk & adds heat / hazard bomb) (POST /:code/overclock).
 rooms.post('/:code/overclock', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  let spinResult: Record<string, unknown> | null = null;
+  let heatResult: Record<string, unknown> | null = null;
+  const { state } = await withRoom(code, id, (r) => {
+    const p = r.players.get(id);
+    if (!p || r.phase !== 'question' || p.choice !== null || p.role !== 'player') return false;
+    if (p.slotLockedCard || (p.breakdownRoundsLeft ?? 0) > 0) return false;
+    const now = Date.now();
+    if (p.lastSpinAt && now - p.lastSpinAt < (logic as any).OVERCLOCK_COOLDOWN_MS) return false;
+    const ocRes = logic.stepOverclockHeat(p);
+    heatResult = ocRes;
+    try {
+      spinResult = executeSlotSpin(r, id, now, { bypassCooldown: true });
+    } catch {
+      spinResult = null;
+    }
+    // Overheating drops a hazard bomb into the lane (if player holds Vow 3, Stage 2 Breakdown risks resetting mult to 1.0x).
+    if (ocRes.overheated && !r.daily && !r.practiceFor) {
+      const lanePct = 15 + Math.floor(Math.random() * 70);
+      r.bombState = enqueueFallingBombLoose(r.bombState ?? { active: [], queue: [] }, {
+        id: `hazard_${now}_${Math.floor(Math.random() * 1e4)}`,
+        throwerId: id,
+        lanePct,
+        bounceCount: 1, // hits everyone including owner
+        fallSec: 2.2,
+      }, now);
+    }
+    p.lastSpinAt = now;
+    return true;
+  });
+  return c.json({ state, spinResult, heatResult });
+});
+
+// v2 Vow 2: Recall Double-Down toggle on Recall cards (POST /:code/vow2).
+rooms.post('/:code/vow2', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
   return c.json({ state: (await withRoom(code, id, (r) => {
     const p = r.players.get(id);
     if (!p || r.phase !== 'question' || p.choice !== null || p.role !== 'player') return false;
-    const res = logic.stepOverclockHeat(p);
-    p.lastSpinAt = Date.now();
-    return res !== null;
+    if (!R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? [])) return false;
+    p.hasVow2Active = Boolean(b['active'] ?? !p.hasVow2Active);
+    return true;
+  })).state });
+});
+
+// v2 Vow 3: All-In Overclock toggle during active Overclock (POST /:code/vow3).
+rooms.post('/:code/vow3', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  return c.json({ state: (await withRoom(code, id, (r) => {
+    const p = r.players.get(id);
+    if (!p || r.phase !== 'question' || p.choice !== null || p.role !== 'player') return false;
+    p.hasVow3AllIn = Boolean(b['active'] ?? !p.hasVow3AllIn);
+    return true;
+  })).state });
+});
+
+// v2 Random-Spin Fate: assign a hidden guaranteed perk during Reveal for next card (POST /:code/fate).
+rooms.post('/:code/fate', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  const perk = String(b['perk'] ?? '');
+  return c.json({ state: (await withRoom(code, id, (r) => {
+    const p = r.players.get(id);
+    if (!p || r.phase !== 'reveal' || !p.fatePendingOwner || !perk) return false;
+    const rivals = [...r.players.values()].filter((pp) => pp.id !== id && pp.role === 'player');
+    const fate = (logic as any).buildRandomSpinFate(id, perk, rivals);
+    r.activeFate = { ownerId: id, ownerName: p.name, perk, targets: fate.targets, round: (r.round ?? 1) + 1 };
+    r.fateBroadcastMsg = `👁️ ${p.name} has sealed everyone's fate for the next card…`;
+    p.fatePendingOwner = false;
+    return true;
   })).state });
 });
 

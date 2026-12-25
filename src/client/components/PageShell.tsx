@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { Menu, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useAuth } from "@/lib/auth";
 import { SettingsSheet } from "./SettingsSheet";
@@ -6,55 +7,132 @@ import table from "@/assets/table-felt.jpg";
 
 const LINKS = [
   { to: "/", label: "Play" },
-  { to: "/how-to-play", label: "How to play" },
-  { to: "/words", label: "Word pool" },
-  { to: "/leaderboard", label: "Leaderboard" },
+  { to: "/words", label: "Words" },
+  { to: "/leaderboard", label: "Ranks" },
+  { to: "/how-to-play", label: "Rules" },
 ] as const;
 
-/** Top navigation shared by every page except a live room. */
+/** Minimal three-zone top navigation bar shared by every page except an active room. */
 export function SiteNav() {
-  const { me, ready, signIn } = useAuth();
+  const { me, ready } = useAuth();
   const [open, setOpen] = useState(false);
-  const linkCls = "rounded-full px-3 py-1.5 text-sm transition hover:bg-secondary/70";
+
   return (
-    <header className="relative z-20 px-4 py-4 sm:px-6">
-      <nav aria-label="Main" className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
-        <Link to="/" className="font-display text-2xl font-bold gold-text">Tandem</Link>
-        <button className="glass rounded-full px-3 py-1.5 text-sm md:hidden" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "✕ Close" : "☰ Menu"}</button>
-        <div className={`${open ? "flex" : "hidden"} w-full flex-col gap-1 md:flex md:w-auto md:flex-row md:items-center md:gap-2`}>
+    <header className="relative z-20 px-5 py-5 sm:px-8">
+      <nav aria-label="Main" className="mx-auto flex max-w-5xl items-center justify-between gap-8">
+        <Link
+          to="/"
+          className="font-display text-2xl font-bold tracking-tight gold-text whitespace-nowrap shrink-0"
+        >
+          Tandem
+        </Link>
+
+        <div className="hidden items-center gap-7 md:flex">
           {LINKS.map((l) => (
-            <Link key={l.to} to={l.to} onClick={() => setOpen(false)} className={linkCls}
-              activeOptions={{ exact: l.to === "/" }} activeProps={{ className: "bg-primary/15 text-primary" }}>{l.label}</Link>
+            <Link
+              key={l.to}
+              to={l.to}
+              activeOptions={{ exact: l.to === "/" }}
+              className="whitespace-nowrap shrink-0 text-sm text-muted-foreground underline-offset-8 transition-colors hover:text-foreground hover:underline"
+              activeProps={{ className: "text-foreground underline decoration-primary/70" }}
+            >
+              {l.label}
+            </Link>
           ))}
-          <div className="flex items-center gap-2 pt-2 md:pt-0">
-            {!ready ? null : me ? (
-              <Link to="/me" onClick={() => setOpen(false)} className="glass flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-sm" activeProps={{ className: "ring-2 ring-primary" }}>
-                {me.avatar_url ? <img src={me.avatar_url} alt="" className="h-7 w-7 rounded-full" /> : <span className="h-7 w-7 rounded-full bg-primary" />}
-                {me.username}
-              </Link>
-            ) : (
-              <button onClick={() => signIn()} className="rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-primary-foreground">Log in</button>
-            )}
+        </div>
+
+        <div className="hidden items-center gap-4 shrink-0 md:flex">
+          {ready && me && (
+            <Link
+              to="/me"
+              className="whitespace-nowrap text-sm text-muted-foreground transition-colors hover:text-foreground"
+              activeProps={{ className: "text-primary" }}
+            >
+              {me.username}
+            </Link>
+          )}
+          <SettingsSheet />
+        </div>
+
+        <button
+          type="button"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-secondary/60 md:hidden"
+          aria-expanded={open}
+          aria-label={open ? "Close menu" : "Open menu"}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        </button>
+      </nav>
+
+      {open && (
+        <div className="mx-auto mt-3 flex max-w-5xl flex-col gap-1 border-t border-border/50 pt-3 md:hidden">
+          {LINKS.map((l) => (
+            <Link
+              key={l.to}
+              to={l.to}
+              onClick={() => setOpen(false)}
+              activeOptions={{ exact: l.to === "/" }}
+              className="rounded-lg px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+              activeProps={{ className: "text-foreground bg-secondary/40" }}
+            >
+              {l.label}
+            </Link>
+          ))}
+          {ready && me && (
+            <Link
+              to="/me"
+              onClick={() => setOpen(false)}
+              className="rounded-lg px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+            >
+              {me.username}
+            </Link>
+          )}
+          <div className="px-3 py-2">
             <SettingsSheet />
           </div>
         </div>
-      </nav>
+      )}
     </header>
   );
 }
 
-/** Background, nav, a centered page column and the footer. */
-export function PageShell({ title, subtitle, children, wide = false }: { title?: string; subtitle?: ReactNode; children: ReactNode; wide?: boolean }) {
+/** Background, nav, a centered page column and a quiet footer. */
+export function PageShell({
+  title,
+  subtitle,
+  children,
+  wide = false,
+}: {
+  title?: string;
+  subtitle?: ReactNode;
+  children: ReactNode;
+  wide?: boolean;
+}) {
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">
-      <img src={table} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25" />
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/60 via-background/85 to-background" />
+      <img
+        src={table}
+        alt=""
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20"
+      />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/55 via-background/85 to-background" />
       <SiteNav />
-      <main className={`relative z-10 mx-auto w-full flex-1 px-4 pb-16 sm:px-6 ${wide ? "max-w-6xl" : "max-w-3xl"}`}>
+      <main
+        className={`relative z-10 mx-auto w-full flex-1 px-5 pb-16 sm:px-8 ${
+          wide ? "max-w-5xl" : "max-w-3xl"
+        }`}
+      >
         {title && (
-          <div className="mb-8 mt-4 text-center">
-            <h1 className="gold-text font-display text-5xl font-bold sm:text-6xl">{title}</h1>
-            {subtitle && <p className="mx-auto mt-3 max-w-xl text-muted-foreground">{subtitle}</p>}
+          <div className="mb-10 mt-6 text-center">
+            <h1 className="gold-text font-display text-5xl font-bold [text-wrap:balance] sm:text-6xl">
+              {title}
+            </h1>
+            {subtitle && (
+              <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground sm:text-base">
+                {subtitle}
+              </p>
+            )}
           </div>
         )}
         {children}
@@ -66,8 +144,10 @@ export function PageShell({ title, subtitle, children, wide = false }: { title?:
 
 export function Footer() {
   return (
-    <footer className="relative z-10 border-t border-border/50 px-4 py-5 text-center text-xs text-muted-foreground">
-      Tandem · a Chinese × Japanese word game · <Link to="/how-to-play" className="underline">How to play</Link>
+    <footer className="relative z-10 border-t border-border/40 px-5 py-6 text-center text-xs text-muted-foreground">
+      <span>Tandem</span>
+      <span className="mx-2 opacity-50" aria-hidden="true">·</span>
+      <span>Chinese × Japanese false friends</span>
     </footer>
   );
 }

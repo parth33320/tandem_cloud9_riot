@@ -42,6 +42,44 @@ export interface FairnessMetrics {
   quits_after_ink_bomb: number;
 }
 
+/** Layer 1: Hard numeric fairness targets & strict parameter clamps (offline tuning only). */
+export const DIRECTOR_GUARDRAILS = Object.freeze({
+  MIN_MATCHES_FOR_PATTERN: 200,
+  targets: {
+    comeback_rate_min: 0.08,
+    comeback_rate_max: 0.30,
+    bomb_buyer_win_min: 0.15,
+    bomb_buyer_win_max: 0.45,
+    mid_game_quit_max: 0.12,
+  },
+  rollbackDeltas: {
+    max_quit_rate_increase: 0.04,
+    max_bomb_win_skew_increase: 0.10,
+    max_comeback_rate_drop: 0.08,
+  },
+  clamps: {
+    bomb_cost: { min: 20, max: 80 },
+    shield_cost: { min: 10, max: 50 },
+    outlier_strong_whiff_rate: { min: 0.30, max: 0.80 },
+    max_global_tier_multiplier: { min: 2.0, max: 4.5 },
+  } as Record<string, { min: number; max: number }>,
+});
+
+export interface RollbackComparisonReport {
+  old_version: string;
+  new_version: string;
+  old_metrics: FairnessMetrics;
+  new_metrics: FairnessMetrics;
+  deltas: {
+    comeback_rate: number;
+    bomb_buyer_win_rate: number;
+    mid_game_quit_rate: number;
+  };
+  sample_sufficient: boolean;
+  should_rollback: boolean;
+  reasons: string[];
+}
+
 export interface DirectorExperiment {
   id: number;
   param_name: string;
@@ -216,22 +254,37 @@ export function computeFairnessMetrics(
   };
 }
 
-export async function getFairnessReport(windowMatches = 200): Promise<FairnessMetrics> {
+export async function getFairnessReport(
+  windowMatches = 200,
+  rulesVersion?: string,
+): Promise<FairnessMetrics> {
   const limit = Math.max(1, Math.min(2000, Math.floor(windowMatches)));
   const exec = getExecutor();
 
   if (!exec) {
-    return computeFairnessMetrics(memoryMatchLogs.slice(0, limit));
+    const filtered = rulesVersion
+      ? memoryMatchLogs.filter((m) => m.rules_version === rulesVersion)
+      : memoryMatchLogs;
+    return computeFairnessMetrics(filtered.slice(0, limit));
   }
 
-  const rows = await exec(
-    `SELECT winner_id, summary_json
-     FROM match_logs
-     WHERE mode = 'live'
-     ORDER BY created_at DESC
-     LIMIT $1`,
-    [limit],
-  );
+  const rows = rulesVersion
+    ? await exec(
+        `SELECT winner_id, summary_json
+         FROM match_logs
+         WHERE mode = 'live' AND rules_version = $2
+         ORDER BY created_at DESC
+         LIMIT $1`,
+        [limit, rulesVersion],
+      )
+    : await exec(
+        `SELECT winner_id, summary_json
+         FROM match_logs
+         WHERE mode = 'live'
+         ORDER BY created_at DESC
+         LIMIT $1`,
+        [limit],
+      );
 
   const parsed = rows.map((r) => ({
     winner_id: r.winner_id != null ? String(r.winner_id) : null,
@@ -242,6 +295,52 @@ export async function getFairnessReport(windowMatches = 200): Promise<FairnessMe
   }));
 
   return computeFairnessMetrics(parsed);
+}
+
+/** Layer 11: Post-release rollback check comparing new rules_version against old rules_version. */
+export async function compareRulesVersions(
+  oldVersion: string,
+  newVersion: string,
+  windowMatches = 200,
+  minSamples = DIRECTOR_GUARDRAILS.MIN_MATCHES_FOR_PATTERN,
+): Promise<RollbackComparisonReport> {
+  const [oldMetrics, newMetrics] = await Promise.all([
+    getFairnessReport(windowMatches, oldVersion),
+    getFairnessReport(windowMatches, newVersion),
+  ]);
+
+  const round4 = (n: number) => Number(n.toFixed(4));
+  const deltas = {
+    comeback_rate: round4(newMetrics.comeback_rate_500_behind_card10 - oldMetrics.comeback_rate_500_behind_card10),
+    bomb_buyer_win_rate: round4(newMetrics.bomb_buyer_win_rate - oldMetrics.bomb_buyer_win_rate),
+    mid_game_quit_rate: round4(newMetrics.mid_game_quit_rate - oldMetrics.mid_game_quit_rate),
+  };
+
+  const sample_sufficient = oldMetrics.total_matches >= minSamples && newMetrics.total_matches >= minSamples;
+  const reasons: string[] = [];
+
+  if (sample_sufficient) {
+    if (deltas.mid_game_quit_rate > DIRECTOR_GUARDRAILS.rollbackDeltas.max_quit_rate_increase) {
+      reasons.push(`Quit rate worsened by +${(deltas.mid_game_quit_rate * 100).toFixed(1)}pp`);
+    }
+    if (deltas.bomb_buyer_win_rate > DIRECTOR_GUARDRAILS.rollbackDeltas.max_bomb_win_skew_increase) {
+      reasons.push(`Bomb-buyer win skew jumped +${(deltas.bomb_buyer_win_rate * 100).toFixed(1)}pp`);
+    }
+    if (deltas.comeback_rate < -DIRECTOR_GUARDRAILS.rollbackDeltas.max_comeback_rate_drop) {
+      reasons.push(`Comeback rate dropped ${(deltas.comeback_rate * 100).toFixed(1)}pp`);
+    }
+  }
+
+  return {
+    old_version: oldVersion,
+    new_version: newVersion,
+    old_metrics: oldMetrics,
+    new_metrics: newMetrics,
+    deltas,
+    sample_sufficient,
+    should_rollback: sample_sufficient && reasons.length > 0,
+    reasons,
+  };
 }
 
 function validateClamp(
@@ -387,4 +486,48 @@ export async function markExperimentStatus(
   );
 
   return mapExperimentRow(updatedRows[0]!);
+}
+
+/** Layer 10: Attach offline replay simulation output (sim_result_json) before human approval. */
+export async function updateExperimentSimResult(
+  id: number,
+  simResultJson: Record<string, unknown>,
+): Promise<DirectorExperiment> {
+  const exec = getExecutor();
+  if (!exec) {
+    const exp = memoryExperiments.find((e) => e.id === id);
+    if (!exp) throw new Error(`EXPERIMENT_NOT_FOUND (${id})`);
+    exp.sim_result_json = simResultJson;
+    return exp;
+  }
+
+  const rows = await exec(
+    `UPDATE director_experiments
+     SET sim_result_json = $2::jsonb
+     WHERE id = $1
+     RETURNING *`,
+    [id, JSON.stringify(simResultJson)],
+  );
+  if (!rows.length) throw new Error(`EXPERIMENT_NOT_FOUND (${id})`);
+  return mapExperimentRow(rows[0]!);
+}
+
+/** Layer 14: Read decided experiments as a learned-rules log so future cycles remember outcomes. */
+export async function listLearnedRules(limit = 50): Promise<DirectorExperiment[]> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+  const exec = getExecutor();
+  if (!exec) {
+    return memoryExperiments
+      .filter((e) => e.status !== 'pending')
+      .slice(0, safeLimit);
+  }
+
+  const rows = await exec(
+    `SELECT * FROM director_experiments
+     WHERE status <> 'pending'
+     ORDER BY decided_at DESC NULLS LAST, created_at DESC
+     LIMIT $1`,
+    [safeLimit],
+  );
+  return rows.map(mapExperimentRow);
 }

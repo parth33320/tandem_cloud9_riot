@@ -4,7 +4,7 @@
 // Gameplay hints no longer call Gemini: they resolve from the deterministic DB hint cache
 // (src/server/db/hints-dao.js) with a clean local fallback when DATABASE_URL is unset or a word is unseeded.
 import { Hono } from 'hono';
-import { context, redis, settings } from '@devvit/web/server';
+import { context, redis, settings } from './devvit-shim';
 import { HttpError } from './data';
 import { getHintByWordKey, warmupHintCache } from './db/hints-dao.js';
 

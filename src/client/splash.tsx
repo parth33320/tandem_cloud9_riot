@@ -6,7 +6,7 @@ import './styles.css';
 
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { context, requestExpandedMode } from '@devvit/web/client';
+import { context, requestExpandedMode } from './lib/devvit-shim';
 import { getDaily, OPEN_DAILY_KEY, type DailyInfo } from './lib/daily';
 import { Countdown, Flame, Marks } from './components/DailyBits';
 import table from './assets/table-felt.jpg';

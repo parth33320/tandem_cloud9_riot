@@ -21,7 +21,7 @@ type Data = { missed: MissedWord[]; words: CommunityWord[]; scores: ScoreRow[] }
 
 /** Container: loads everything about the signed-in player. */
 function MyPage() {
-  const { me, refresh } = useAuth();
+  const { me, refresh, signOut } = useAuth();
   const nav = useNavigate();
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
@@ -48,6 +48,10 @@ function MyPage() {
       toast.success(`${w.form} is off your trap list. Nice work!`);
     } catch (e) { toast.error((e as Error).message); }
   };
+  const handleSignOut = async () => {
+    await signOut();
+    void nav({ to: "/" });
+  };
 
   return (
     <PageShell wide>
@@ -55,7 +59,19 @@ function MyPage() {
         {me?.avatar_url && <img src={me.avatar_url} alt="" className="h-20 w-20 rounded-full ring-2 ring-primary" />}
         <div className="min-w-0 flex-1 text-center sm:text-left">
           <h1 className="font-display text-4xl font-bold">{me?.username ?? "…"}</h1>
-          <p className="text-sm text-muted-foreground">Reddit account{me && ` · playing since ${new Date(me.created_at).toLocaleDateString()}`}</p>
+          <p className="text-sm text-muted-foreground">
+            {me?.id.startsWith("gh:") ? "GitHub account" : "Reddit account"}
+            {me && ` · playing since ${new Date(me.created_at).toLocaleDateString()}`}
+          </p>
+          {me?.id.startsWith("gh:") && (
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="mt-2 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              Sign out
+            </button>
+          )}
         </div>
         {me && (
           <dl className="grid grid-cols-4 gap-4 text-center">
