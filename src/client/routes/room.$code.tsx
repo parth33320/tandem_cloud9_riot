@@ -71,7 +71,7 @@ function RoomPage() {
   const seat = useSeat(code, s.name);
   const name = seat.name || "Guest";
   const me = useMemo(() => ({ id: seat.id, name, dir: s.dir, role: "player" as const, score: 0, choice: null }), [name, seat.id, s.dir]);
-  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk, spinSlot, movePaddle } = useRoom(code, me);
+  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk, spinSlot, fireBomb, movePaddle } = useRoom(code, me);
   const meP = state.players.find((p) => p.id === me.id);
   const now = useNow();
   const isSpectator = meP?.role === "spectator";
@@ -120,7 +120,7 @@ function RoomPage() {
         {(state.phase === "question" || state.phase === "reveal") &&
           (isSpectator
             ? <SpectatorView state={state} meName={name} onChat={sendChat} />
-            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} onSpin={spinSlot} onMovePaddle={movePaddle} />)}
+            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} onSpin={spinSlot} onFireBomb={fireBomb} onMovePaddle={movePaddle} />)}
         {state.phase === "reveal" && state.daily && !state.archive && <DailyCardStat day={state.daily} round={state.round} relation={state.word?.relation} />}
         {state.phase === "reveal" && <NextBar state={state} meId={me.id} onNext={next} />}
         {showChat && <PlayerChat chat={state.chat} onSend={sendChat} open={chatOpen} setOpen={setChatOpen} />}
@@ -502,7 +502,7 @@ function Stage({ state, meId, meName, children, side, aiRound = 0 }: { state: Ro
   );
 }
 
-function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield, onSpin, onMovePaddle }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void; onSpin: () => void; onMovePaddle: (lanePct: number) => void }) {
+function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield, onSpin, onFireBomb, onMovePaddle }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void; onSpin: () => void; onFireBomb: (lanePct: number) => void; onMovePaddle: (lanePct: number) => void }) {
   const meP = state.players.find((p) => p.id === meId);
   const mine = meP?.choice ?? null;
   const myDisabled = meP?.disabledChoices ?? [];
@@ -517,10 +517,57 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
   // Phones show the answers in a 2×2 grid: keep the tilt and lift small so cards never overlap or get mis-tapped.
   const mobile = useIsMobile(), short = useShortScreen(); // both hooks always run
   const narrow = mobile || short;
+  const [myLanePct, setMyLanePct] = useState(50);
+  const myTierInfo = state.bellCurve?.byId?.[meId ?? ''];
+  const myBombCost = myTierInfo ? Math.max(1, Math.round(ITEM_COST.bomb * (myTierInfo.shopPriceFactor ?? 1))) : ITEM_COST.bomb;
+  const canDropFallingBomb =
+    !state.daily &&
+    !state.practice &&
+    state.phase === 'question' &&
+    !state.reading &&
+    meP?.role === "player" &&
+    meP?.choice === null &&
+    ((meP?.inkBombCount ?? 0) > 0 || ((meP?.score ?? 0) >= myBombCost && (meP?.bombRound ?? 0) !== state.round));
   return (
     <Stage state={state} meId={meId} meName={meName} aiRound={aiRound}>
       {state.bellCurve && <BombLane state={state} onMovePaddle={onMovePaddle} />}
       {state.bellCurve && <SpinSlotButton state={state} meId={meId} onSpin={onSpin} />}
+      {/* Falling Bomb & Paddle Controls (normal live rooms during QUESTION phase) */}
+      {!state.daily && !state.practice && state.phase === "question" && !state.reading && meP?.role === "player" && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-700/60 bg-slate-900/80 px-3 py-2 text-xs">
+          <label className="flex items-center gap-2 text-slate-200">
+            <span>Paddle / Aim ({myLanePct}%)</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={myLanePct}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                setMyLanePct(next);
+                void onMovePaddle(next);
+              }}
+              className="w-28 accent-amber-400"
+            />
+          </label>
+
+          <div className="flex items-center gap-2">
+            {(state.bombState?.queue?.length ?? 0) > 0 && (
+              <span className="rounded bg-amber-500/20 px-2 py-0.5 font-mono text-amber-300">
+                💣 +{state.bombState!.queue.length} Queued
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={!canDropFallingBomb}
+              onClick={() => void onFireBomb(myLanePct)}
+              className="rounded bg-rose-600 px-3 py-1 font-semibold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              💣 Drop Bomb ({(meP?.inkBombCount ?? 0) > 0 ? 'Free' : `${myBombCost} pts`})
+            </button>
+          </div>
+        </div>
+      )}
       <div className="relative mx-auto mt-8 grid w-full max-w-sm grid-cols-2 justify-items-center gap-3 pb-8 [perspective:1200px] md:flex md:max-w-none md:justify-center md:gap-4 short:mt-4 short:grid! short:max-w-md! short:gap-3! short:pb-4">
         <AnimatePresence>{ink && !reveal && <InkSplat key={ink.key} ink={ink} />}</AnimatePresence>
         {state.options.map((opt, i) => {

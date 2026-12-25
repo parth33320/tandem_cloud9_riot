@@ -22,6 +22,13 @@ export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | 
   marginDebt?: number | undefined;
   /** Pass 4: last slot spin time (1s cooldown after a spin). */
   lastSpinAt?: number | undefined;
+  /** Pass 5: stacked slot ink bombs (fired for free before the shop cost). */
+  inkBombCount?: number | undefined;
+  /** Bug #5: free hint/eliminate flags from slot perks. */
+  freeHintAvailable?: boolean | undefined;
+  freeEliminateAvailable?: boolean | undefined;
+  /** Bug #5: hints consumed for free (not deducted from base points). */
+  freeHints?: string[] | undefined;
   };
 type ItemEvent =
   | { kind: "bomb"; from: string; fromId: string; to: string; toId: string; blocked: boolean; hitId: string | null; ms: number }

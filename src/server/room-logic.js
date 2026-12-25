@@ -22,12 +22,12 @@ export const REACTIONS = ['😂', '😱', '🔥', '👏', '😭', '🤯'];
 export const ITEM_COST = { bomb: 40, shield: 20 };
 export const INK_MS = 4000;
 /** An ink bomb can be thrown once per card, after the clock starts, at another player still choosing. */
-export function canBomb(r, from, to) {
+export function canBomb(r, from, to, cost = ITEM_COST.bomb) {
   return !!from && !!to && r.phase === 'question' && !r.reading && from.role === 'player' && to.role === 'player' && from.id !== to.id
-    && !!to.socketId && to.choice === null && from.bombRound !== r.round && from.score >= ITEM_COST.bomb;
+    && !!to.socketId && to.choice === null && from.bombRound !== r.round && from.score >= cost;
 }
 /** A shield can be bought during a card if you don't already hold one. */
-export function canShield(r, p) { return !!p && r.phase === 'question' && p.role === 'player' && !p.shield && p.score >= ITEM_COST.shield; }
+export function canShield(r, p, cost = ITEM_COST.shield) { return !!p && r.phase === 'question' && p.role === 'player' && !p.shield && p.score >= cost; }
 /** Who the bomb actually hits: the target, or (if their shield blocks it) the thrower when they are still choosing. */
 export function bombHits(from, to) { return to.shield ? (from.choice === null ? from : null) : to; }
 /** Points for one right answer: clue-reduced base plus streak bonus, doubled on the final card. */

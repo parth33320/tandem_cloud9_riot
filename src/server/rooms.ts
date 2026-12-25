@@ -8,13 +8,6 @@ import { Hono } from 'hono';
 import { context, realtime, redis } from '@devvit/web/server';
 // Plain JS module shared with the original server.
 import * as logic from './room-logic.js';
-import {
-  EXTENDED_PERKS, ROUND_MS, SLOT_COOLDOWN_MS, MAX_ACTIVE_BOMBS,
-  computeLobbyBellCurve, getScaledShopPrice, computeSpeedMultiplier, computeBellCurveCardPoints,
-  resolveCumulativeMultiplier, resolveMicroScoreSteal, resolveTimeSteal,
-  resolveShortBet, resolveGamblersLink, resolveMarginLeverage, settleRoundEconomy,
-  enqueueFallingBomb, promoteQueuedBombs, resolveBombWave,
-} from './room-logic.js';
 import { WORDS, dealRound, dealWord } from '../client/lib/content';
 import type { Word } from '../client/lib/words';
 import { getJSON, mutateJSON, Conflict } from './store';
@@ -48,7 +41,7 @@ const promoteQueuedBombsLoose = promoteQueuedBombs;
 
 type L = {
   ITEM_COST: { bomb: number; shield: number }; INK_MS: number; HIDE_LAST: number; REACTIONS: string[]; HINT_COST: Record<string, number>; MASTER_AFTER: number;
-  canBomb: (r: Room, a?: Seat, b?: Seat) => boolean; canShield: (r: Room, p?: Seat) => boolean; bombHits: (a: Seat, b: Seat) => Seat | null;
+  canBomb: (r: Room, a?: Seat, b?: Seat, cost?: number) => boolean; canShield: (r: Room, p?: Seat, cost?: number) => boolean; bombHits: (a: Seat, b: Seat) => Seat | null;
   scoresHidden: (r: Room, total: number) => boolean; playerView: (p: object, viewerId: string | null, hidden: boolean) => object;
   roundPoints: (used: string[], streak: number, final: boolean) => number; canStart: (r: Room, id: string) => boolean;
   chatChannel: (p: Seat) => 'players' | 'spectators'; canAdvance: (r: Room, id: string) => boolean; nextCreator: (r: Room) => string | null;
@@ -98,22 +91,25 @@ type Seat = {
   roundMultiplier?: number;
   marginDebt?: number;
   /** Pass 4: slot spin bookkeeping (lastSpinAt, cooldown and next-card time penalties). */
-  lastSpinAt?: number;
-  nextCardTimePenaltyMs?: number;
-  personalDeadline?: number;
+  lastSpinAt?: number | undefined;
+  nextCardTimePenaltyMs?: number | undefined;
+  personalDeadline?: number | undefined;
+  answeredAt?: number | undefined;
   /** Pass 5: falling bomb shield / immunity flags. */
   hasShield?: boolean;
   level2ImmunityActive?: boolean;
   /** Pass 5: ink (4s click-through) until when this seat was hit by a falling bomb. */
   inkUntil?: number;
+  inkBombCount?: number;
   freeHintAvailable?: boolean;
   freeEliminateAvailable?: boolean;
+  freeHints?: string[];
 };
 type Msg = { id: string; name: string; text: string; channel: 'players' | 'spectators' };
 type Stored = {
   code: string; phase: 'waiting' | 'dealing' | 'question' | 'reveal' | 'final'; round: number;
   players: Seat[]; creatorId: string | null; ownerId: string | null; seed: number;
-  deadline: number; readUntil: number; reading: boolean; correct: number; content: Content | null;
+  deadline: number; baseDeadline?: number; readUntil: number; reading: boolean; correct: number; content: Content | null;
   done: string[]; seenIds: number[]; queue: Record<string, Word>; practiceFor: string | null;
   heldChat: Msg[]; games: number; v: number;
   /** Daily challenge number (one player, the day's fixed cards). */
@@ -208,8 +204,13 @@ function buildServedCard(r: Room) {
 
 function publicState(r: Room, viewerId: string | null = null) {
   const hidden = hiddenNow(r);
+  const viewer = viewerId ? r.players.get(viewerId) : null;
+  const sharedDeadline = r.deadline
+    ? (r.baseDeadline ?? r.deadline) + (r.overtimeMs ?? 0)
+    : 0;
+  const viewerDeadline = viewer?.personalDeadline ?? sharedDeadline;
   return {
-    v: r.v, code: r.code, phase: r.phase === 'dealing' ? 'waiting' : r.phase, round: r.round, deadline: r.deadline, reading: !!r.reading,
+    v: r.v, code: r.code, phase: r.phase === 'dealing' ? 'waiting' : r.phase, round: r.round, deadline: viewerDeadline, reading: !!r.reading,
     readUntil: r.readUntil, creatorId: r.creatorId ?? undefined, practice: !!r.practiceFor, total: tot(r), daily: r.daily,
     // Pass 3/4/5: live Bell-Curve, falling bombs, paddle positions and the round economy ledger.
     bellCurve: getRoomBellCurve(r) ?? null,
@@ -223,11 +224,6 @@ function publicState(r: Room, viewerId: string | null = null) {
     revealDeadline: r.revealDeadline ?? undefined,
     stickyLockOn: r.stickyLockOn ?? undefined,
     stickyTeamUp: r.stickyTeamUp ?? undefined,
-    // Pass 3/4/5: live Bell-Curve, falling bombs, paddle positions and the round economy ledger.
-    bellCurve: getRoomBellCurve(r) ?? null,
-    bombState: r.bombState ?? { active: [], queue: [] },
-    paddlePositions: r.paddlePositions ?? {},
-    lastRoundLedger: r.lastRoundLedger ?? [],
     // The daily result screen lists every card of the game, even if this browser joined partway through.
     deck: r.daily && r.phase === 'final' ? r.seenIds.map((id) => WORDS.find((w) => w.id === id) ?? Object.values(r.queue).find((w) => w.id === id)).filter(Boolean) : undefined,
     archive: r.daily ? !counts(r) : undefined,
@@ -237,7 +233,10 @@ function publicState(r: Room, viewerId: string | null = null) {
     correctZh: r.phase === 'question' || !r.content ? -1 : r.content.zh.correct,
     hiddenFrom: r.daily ? undefined : tot(r) - R.HIDE_LAST + 1,
     players: [...r.players.values()].map(({ socketId: _s, accountId, seen: _seen, online, lastReact: _l, ...p }) =>
-      R.playerView({ ...p, signedIn: !!accountId, online }, viewerId, hidden)),
+      Object.assign(R.playerView({ ...p, signedIn: !!accountId, online }, viewerId, hidden), {
+        freeHintAvailable: Boolean(p.freeHintAvailable),
+        freeEliminateAvailable: Boolean(p.freeEliminateAvailable),
+      })),
   };
 }
 
@@ -254,6 +253,9 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   Object.assign(r, { round, phase: 'question', content, correct: content.correct, deadline: 0, reading: true, readUntil: Date.now() + lead + READ_CAP_MS, done: new Set() });
   for (const p of r.players.values()) {
     p.choice = null; p.hints = []; p.lang = null; p.gain = 0; p.lostStreak = 0;
+    p.freeHints = [];
+    p.answeredAt = undefined;
+    p.personalDeadline = undefined;
     p.disabledChoices = []; p.mindPeekFlash = null;
     p.shieldCooldownUntilCard = undefined; p.inkBombCooldownUntilCard = undefined;
     if (p.role === 'spectator') p.role = 'player';
@@ -264,10 +266,29 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
 }
 function beginClock(r: Room) {
   if (r.phase !== 'question' || !r.reading) return;
-  r.reading = false; r.readUntil = 0; r.deadline = Date.now() + ROUND_MS;
+  const now = Date.now();
+  r.reading = false; r.readUntil = 0;
+  const base = now + ROUND_MS;
+  r.baseDeadline = base;
+  r.deadline = base;
+  for (const p of r.players.values()) {
+    const penalty = p.nextCardTimePenaltyMs ?? 0;
+    if (penalty > 0) {
+      p.personalDeadline = Math.max(now + 1000, base - penalty);
+      p.nextCardTimePenaltyMs = 0;
+    } else {
+      p.personalDeadline = undefined;
+    }
+  }
 }
 function endRound(r: Room, fx: Effect[]) {
   if (r.phase !== 'question') return;
+  const clueCostOf = (hints: string[], freeHints: string[] = []) => {
+    const freeSet = new Set(freeHints);
+    return hints.reduce((sum, h) => sum + (freeSet.has(h) ? 0 : (R.HINT_COST[h] ?? 0)), 0);
+  };
+  const streakBonusOf = (streak: number) => Math.min(60, Math.max(0, (streak - 1) * 20));
+
   // Pass 4: settle the round economy (gambler links, short bets, margin debt) before the Reveal.
   const roundEarningsById: Record<string, number> = {};
   const correctById: Record<string, boolean> = {};
@@ -277,10 +298,21 @@ function endRound(r: Room, fx: Effect[]) {
     correctById[p.id] = isCorrect;
     let streak = p.streak ?? 0;
     if (isCorrect) streak = streak + 1;
-    roundEarningsById[p.id] = isCorrect ? R.roundPoints(p.hints, streak, r.round >= tot(r)) : 0;
+    roundEarningsById[p.id] = isCorrect
+      ? calculateAnswerPoints({
+          room: r,
+          player: p,
+          baseAndCluePoints: Math.max(0, 100 - clueCostOf(p.hints, p.freeHints)),
+          streakBonus: streakBonusOf(streak),
+          answeredAt: p.answeredAt ?? Date.now(),
+        })
+      : 0;
   }
   finalizeLiveRoundEconomy(r, roundEarningsById, correctById);
-  r.phase = 'reveal'; r.reading = false; r.deadline = 0; r.readUntil = 0;
+  r.phase = 'reveal'; r.reading = false; r.deadline = 0; r.baseDeadline = 0; r.readUntil = 0;
+  for (const p of r.players.values()) {
+    p.personalDeadline = undefined;
+  }
   // Phase 1: create the Reveal state (timed 15s mode when enabled, host-advance fallback otherwise).
   // Sticky lock-on / team-up maps carry over from the previous reveal.
   const revealState = R.createRevealState({
@@ -313,7 +345,7 @@ function endRound(r: Room, fx: Effect[]) {
     }
     if (p.choice === R.rightFor(r, p)) {
       p.streak = (p.streak ?? 0) + 1; p.bestStreak = Math.max(p.bestStreak ?? 0, p.streak);
-      p.gain = R.roundPoints(p.hints, p.streak, r.round >= tot(r));
+      p.gain = roundEarningsById[p.id] ?? 0;
       p.score += p.gain; p.correct = (p.correct ?? 0) + 1;
       if (r.daily) p.marks = (p.marks ?? '') + '🟩';
       if (r.practiceFor && p.accountId && word) fx.push(() => practiceRight(r.code, p, word));
@@ -381,7 +413,17 @@ function catchUp(r: Room, fx: Effect[]) {
     }
   }
   if (r.phase === 'question' && r.reading && now >= r.readUntil) beginClock(r);
-  if (r.phase === 'question' && !r.reading && r.deadline && now >= r.deadline) endRound(r, fx);
+  if (r.phase === 'question' && !r.reading && r.deadline) {
+    for (const p of r.players.values()) {
+      if (p.role === 'player' && p.choice === null && p.personalDeadline && now >= p.personalDeadline) {
+        p.choice = -1;
+      }
+    }
+    const effectiveDeadline = (r.baseDeadline ?? r.deadline) + (r.overtimeMs ?? 0);
+    if (now >= effectiveDeadline || R.everyoneAnswered(r)) {
+      endRound(r, fx);
+    }
+  }
   // Phase 1: a timed Reveal auto-advances (15s) once its deadline passes; casual rooms rely on the host "Next card".
   if (r.phase === 'reveal' && r.timedReveal && r.revealDeadline && now >= r.revealDeadline) {
     if (r.round >= tot(r)) finish(r, fx);
@@ -489,12 +531,14 @@ export function calculateAnswerPoints({
   baseAndCluePoints = 100,
   streakBonus = 0,
   answeredAt = Date.now(),
+  rng = Math.random,
 }: {
   room: Record<string, any>;
   player: Record<string, any>;
   baseAndCluePoints?: number;
   streakBonus?: number;
   answeredAt?: number;
+  rng?: () => number;
 }) {
   const isCard10 = isCard10Room(room);
   const curve = getRoomBellCurve(room);
@@ -502,6 +546,19 @@ export function calculateAnswerPoints({
   if (!curve) {
     const mult = isCard10 ? 2 : 1;
     return Math.round((baseAndCluePoints + streakBonus) * mult);
+  }
+
+  if (isCard10) {
+    const activePlayers = seatListOf(room).filter((s) => s.role === 'player');
+    const scores = activePlayers.map((s) => Number(s.score ?? 0));
+    const minScore = scores.length ? Math.min(...scores) : 0;
+    const maxScore = scores.length ? Math.max(...scores) : 0;
+    const isStrictLastPlace =
+      activePlayers.length >= 2 &&
+      maxScore > minScore &&
+      Number(player.score ?? 0) === minScore;
+    const lastPlaceBonusMult = isStrictLastPlace && rng() < 0.08 ? 5 : 1;
+    return Math.round((baseAndCluePoints + streakBonus) * 2 * lastPlaceBonusMult);
   }
 
   const tierInfo = curve.byId[player.id];
@@ -854,7 +911,9 @@ rooms.post('/:code/answer', async (c) => {
   return c.json({ state: (await withRoom(code, id, (r, fx) => {
     const p = r.players.get(id);
     if (!p || r.phase !== 'question' || p.role !== 'player' || p.choice !== null) return false;
+    if (p.personalDeadline && Date.now() >= p.personalDeadline) return false;
     p.choice = Math.max(0, Math.min(3, Number(b['choice']) | 0));
+    p.answeredAt = Date.now();
     if (p.dir === 'en' && !p.lang) p.lang = b['lang'] === 'zh' ? 'zh' : 'ja';
     // Phase 1 LUCKY_BREAK: on a wrong tap of a non-Recall card, the wrong choice is disabled and the player must repick.
     if (p.choice !== null && p.activePerk === R.PERKS.LUCKY_BREAK && !R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? [])) {
@@ -872,6 +931,7 @@ rooms.post('/:code/answer', async (c) => {
           const disabled = luckyRes.disabledChoice ?? p.choice;
           if (disabled !== undefined) p.disabledChoices = [...(p.disabledChoices ?? []), disabled];
           p.choice = null;
+          p.answeredAt = undefined;
         }
       }
     }
@@ -885,6 +945,15 @@ rooms.post('/:code/hint', async (c) => {
   return c.json({ state: (await withRoom(code, id, (r) => {
     const p = r.players.get(id);
     if (!p || r.phase !== 'question' || p.role !== 'player' || p.choice !== null || !Object.hasOwn(R.HINT_COST, kind) || p.hints.includes(kind)) return false;
+    const isAiHint = kind === 'ai' || kind === 'hint';
+    const isEliminate = kind === 'elim' || kind === 'eliminate';
+    if (isAiHint && p.freeHintAvailable) {
+      p.freeHintAvailable = false;
+      p.freeHints = [...(p.freeHints ?? []), kind];
+    } else if (isEliminate && p.freeEliminateAvailable) {
+      p.freeEliminateAvailable = false;
+      p.freeHints = [...(p.freeHints ?? []), kind];
+    }
     p.hints.push(kind); p.hintsTotal = (p.hintsTotal ?? 0) + 1;
   })).state });
 });
@@ -935,8 +1004,10 @@ rooms.post('/:code/bomb', async (c) => {
         return false;
       }
     }
-    if (!p || !t || !R.canBomb(r, p, t)) return false;
-    p.score -= R.ITEM_COST.bomb; p.bombRound = r.round; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
+    if (!p || !t) return false;
+    const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.bomb);
+    if (!R.canBomb(r, p, t, cost)) return false;
+    p.score -= cost; p.bombRound = r.round; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
     const blocked = !!t.shield, hit = R.bombHits(p, t);
     if (blocked) { t.shield = false; t.hasShield = false; }
     const e = { kind: 'bomb', from: p.name, fromId: p.id, to: t.name, toId: t.id, blocked, hitId: hit?.id ?? null, ms: R.INK_MS };
@@ -948,8 +1019,10 @@ rooms.post('/:code/shield', async (c) => {
   const code = cleanCode(c.req.param('code')), id = seatId(await body(c));
   return c.json({ state: (await withRoom(code, id, (r, fx) => {
     const p = r.players.get(id);
-    if (!p || !R.canShield(r, p)) return false;
-    p.score -= R.ITEM_COST.shield; p.shield = true; p.hasShield = true; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
+    if (!p) return false;
+    const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.shield);
+    if (!R.canShield(r, p, cost)) return false;
+    p.score -= cost; p.shield = true; p.hasShield = true; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
     const e = { kind: 'shield', from: p.name, fromId: p.id };
     fx.push(() => push(tableChannel(code), { t: 'item', e }));
   })).state });
@@ -1058,12 +1131,27 @@ rooms.post('/:code/bomb/fire', async (c) => {
   try {
     return c.json({ state: (await withRoom(code, id, (r) => {
       if (r.isDaily || r.isSolo) throw new HttpError(400, 'BOMB_DISABLED_IN_MODE');
-      if (r.phase !== 'question') throw new HttpError(400, 'NOT_IN_QUESTION_PHASE');
-      if (!r.players.get(id)) throw new HttpError(400, 'PLAYER_NOT_FOUND');
+      if (r.phase !== 'question' || r.reading) throw new HttpError(400, 'NOT_IN_QUESTION_PHASE');
+      const p = r.players.get(id);
+      if (!p || p.role !== 'player' || p.choice !== null) throw new HttpError(400, 'CANNOT_FIRE_NOW');
       const curve = getRoomBellCurve(r);
       if (!curve) throw new HttpError(400, 'BELL_CURVE_MISSING');
       const tierInfo = curve.byId[id];
       if (!tierInfo) throw new HttpError(400, 'PLAYER_NOT_IN_CURVE');
+
+      // Use a stacked slot Ink Bomb if held, otherwise pay the tier-scaled shop bomb cost (1/round)
+      if ((p.inkBombCount ?? 0) > 0) {
+        p.inkBombCount = (p.inkBombCount ?? 0) - 1;
+      } else {
+        const cost = getPlayerItemCost(r, id, R.ITEM_COST.bomb);
+        if (p.score < cost || (p.bombRound ?? 0) === r.round) {
+          throw new HttpError(400, 'INSUFFICIENT_SCORE_OR_COOLDOWN');
+        }
+        p.score -= cost;
+        p.bombRound = r.round;
+        p.itemsUsed = (p.itemsUsed ?? 0) + 1;
+      }
+
       const bombState = r.bombState ?? { active: [], queue: [] };
       const res = enqueueFallingBombLoose(bombState, { throwerId: id, lanePct: Math.max(0, Math.min(100, lanePct)), fallSec: tierInfo.bombFallSec ?? 2.4 }, Date.now());
       r.bombState = res;
