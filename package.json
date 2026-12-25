@@ -6,9 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "dev": "devvit playtest",
-    "deploy": "npm run build && devvit upload",
-    "login": "devvit login",
+    "dev": "tsx src/server/index.ts",
+    "start": "NODE_ENV=production tsx src/server/index.ts",
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.server.json",
     "test": "node --test",
     "test:e2e": "playwright test"
@@ -93,6 +92,7 @@
     "globals": "17.14.0",
     "prettier": "3.9.10",
     "tailwindcss": "4.3.5",
+    "tsx": "^4.23.16",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.2",
     "vite": "8.3.7"

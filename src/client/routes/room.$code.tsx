@@ -5,7 +5,7 @@ import { HowToPlay } from "@/components/HowToPlay";
 import { SettingsSheet } from "@/components/SettingsSheet";
 import { Spinner } from "@/components/Spinner";
 import { useAuth } from "@/lib/auth";
-import { context, showShareSheet } from "@devvit/web/client";
+import { context, showShareSheet } from "@/lib/devvit-shim";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -49,75 +49,283 @@ function Left({ p }: { p: { online?: boolean } }) {
   return p.online === false ? <span className="ml-1 text-xs italic opacity-80">(left)</span> : null;
 }
 
-/** Minimalist Horror Mode overlay: zero extra HUD buttons; two 36px screen-edge press-and-hold
- *  strips open the floor hatches (Amnesia Peek). Everything else is pointer-events-none so the
- *  4 answer buttons stay 100% clickable even at 0% Lantern blackout/jumpscare. */
+/** Horror monster SVG shown inside opened floor hatches and during 0% Lantern blackout. */
+function MonsterFace() {
+  return (
+    <svg viewBox="0 0 100 100" className="h-24 w-24 drop-shadow-[0_0_16px_rgba(239,68,68,0.85)]" aria-hidden="true">
+      <defs>
+        <radialGradient id="mh-glow" cx="50%" cy="45%" r="50%">
+          <stop offset="0%" stopColor="#3f0d12" />
+          <stop offset="70%" stopColor="#120407" />
+          <stop offset="100%" stopColor="#050102" />
+        </radialGradient>
+      </defs>
+      <path d="M22 36 L10 10 L34 26 Z" fill="#2a0a0f" stroke="#7f1d1d" strokeWidth="2" />
+      <path d="M78 36 L90 10 L66 26 Z" fill="#2a0a0f" stroke="#7f1d1d" strokeWidth="2" />
+      <ellipse cx="50" cy="54" rx="34" ry="38" fill="url(#mh-glow)" stroke="#991b1b" strokeWidth="2" />
+      <ellipse cx="36" cy="46" rx="8" ry="5" fill="#ef4444" />
+      <circle cx="36" cy="46" r="2.2" fill="#fff7ed" />
+      <ellipse cx="64" cy="46" rx="8" ry="5" fill="#ef4444" />
+      <circle cx="64" cy="46" r="2.2" fill="#fff7ed" />
+      <path d="M28 66 Q50 84 72 66 Q50 74 28 66 Z" fill="#450a0a" stroke="#f87171" strokeWidth="1.5" />
+      <path d="M34 68 L37 74 L41 69 L45 75 L50 70 L55 75 L59 69 L63 74 L66 68" fill="none" stroke="#fef2f2" strokeWidth="2" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Compact Doom-style SVG mugshot portrait reacting to live Horror state codes (0..4):
+ *  0 = calm idle, 1 = glance left, 2 = glance right, 3 = stressed/low lantern, 4 = hit/blackout. */
+function MugshotFace({ code, lowLantern }: { code: number; lowLantern: boolean }) {
+  const pupilShiftX = code === 1 ? -2.8 : code === 2 ? 2.8 : 0;
+  const hit = code === 4;
+  const stressed = code === 3 || lowLantern;
+  const frameStroke = hit ? "#ef4444" : stressed ? "#10b981" : code === 1 || code === 2 ? "#f59e0b" : "#a16207";
+  const eyeColor = hit ? "#fca5a5" : stressed ? "#d1fae5" : "#fef3c7";
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      className={`h-11 w-11 shrink-0 rounded-lg bg-zinc-950/95 shadow-inner ${hit ? "animate-pulse" : ""}`}
+      aria-hidden="true"
+      data-testid="horror-mugshot-eyes"
+      data-state={code}
+      style={{ border: `2px solid ${frameStroke}` }}
+    >
+      {/* Subtle portrait background glow */}
+      <rect x="0" y="0" width="48" height="48" rx="6" fill={hit ? "#3b0a0a" : stressed ? "#052e16" : "#18181b"} />
+      {/* Hair / hood silhouette */}
+      <path d="M11 22 C11 10, 37 10, 37 22 L37 18 C34 13, 14 13, 11 18 Z" fill="#27272a" />
+      {/* Head / face */}
+      <ellipse cx="24" cy="25" rx="11.5" ry="13" fill={hit ? "#fca5a5" : stressed ? "#d6c7b2" : "#e7c9a9"} stroke="#52525b" strokeWidth="1" />
+      {/* Brows */}
+      {stressed || hit ? (
+        <>
+          <line x1="15" y1="18" x2="21.5" y2="20.5" stroke="#27272a" strokeWidth="2" strokeLinecap="round" />
+          <line x1="33" y1="18" x2="26.5" y2="20.5" stroke="#27272a" strokeWidth="2" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <line x1="15.5" y1="19.5" x2="21" y2="19.5" stroke="#3f3f46" strokeWidth="1.6" strokeLinecap="round" />
+          <line x1="27" y1="19.5" x2="32.5" y2="19.5" stroke="#3f3f46" strokeWidth="1.6" strokeLinecap="round" />
+        </>
+      )}
+      {/* Eyes */}
+      {hit ? (
+        <>
+          <path d="M16.5 21.5 L20.5 25.5 M20.5 21.5 L16.5 25.5" stroke="#991b1b" strokeWidth="2" strokeLinecap="round" />
+          <path d="M27.5 21.5 L31.5 25.5 M31.5 21.5 L27.5 25.5" stroke="#991b1b" strokeWidth="2" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <ellipse cx="18.5" cy="23.5" rx={stressed ? 3.2 : 2.8} ry={stressed ? 2.8 : 2.1} fill={eyeColor} stroke="#18181b" strokeWidth="0.8" />
+          <circle cx={18.5 + pupilShiftX * 0.55} cy="23.5" r={stressed ? 1.15 : 1.35} fill="#09090b" />
+          <ellipse cx="29.5" cy="23.5" rx={stressed ? 3.2 : 2.8} ry={stressed ? 2.8 : 2.1} fill={eyeColor} stroke="#18181b" strokeWidth="0.8" />
+          <circle cx={29.5 + pupilShiftX * 0.55} cy="23.5" r={stressed ? 1.15 : 1.35} fill="#09090b" />
+        </>
+      )}
+      {/* Nose */}
+      <path d="M24 25 L23 28.5 L25 28.5" fill="none" stroke="#92400e" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" />
+      {/* Mouth */}
+      {hit ? (
+        <ellipse cx="24" cy="33" rx="4.2" ry="2.8" fill="#450a0a" stroke="#991b1b" strokeWidth="1" />
+      ) : stressed ? (
+        <path d="M19 33 Q24 30.5 29 33 Q24 35.5 19 33 Z" fill="#3f3f46" />
+      ) : code === 1 || code === 2 ? (
+        <line x1="20.5" y1="32.5" x2="27.5" y2="32.5" stroke="#52525b" strokeWidth="1.5" strokeLinecap="round" />
+      ) : (
+        <path d="M20 32.5 Q24 34 28 32.5" fill="none" stroke="#52525b" strokeWidth="1.4" strokeLinecap="round" />
+      )}
+    </svg>
+  );
+}
+
 function HorrorModeLayer({ state, onPeek }: { state: RoomState; onPeek: (side: "left" | "right" | null) => void }) {
+  const isPeekingRef = useRef<"left" | "right" | null>(null);
   if (!state.horrorMode) return null;
-  const lantern = state.lanternPct ?? 100;
+  const rawLantern = state.lanternPct ?? 100;
+  const lantern = Math.max(0, Math.min(100, rawLantern));
+  const lanternDisplay = Math.round(lantern);
   const isReveal = state.phase === "reveal";
   const peekSide = isReveal ? null : (state.activePeekSide ?? null);
   const lowLantern = !isReveal && lantern > 0 && lantern < 25;
   const blackout = !isReveal && lantern === 0;
+  const monsterSide = !isReveal && state.mugshotState?.active ? state.mugshotState.side : null;
+  const caught = !isReveal && Boolean(state.mugshotState?.caught);
+  const mugCode = state.mugshotStateCode ?? (monsterSide === "left" ? 1 : monsterSide === "right" ? 2 : lantern < 25 ? 3 : 0);
+
+  // Continuous progressive outer-edge darkness from 100% -> 0% while keeping the center
+  // CJK word card and answer cards readable (per v2 GDD Section 9).
+  const darkness = Math.max(0, Math.min(1, (100 - lantern) / 100));
+  const vignetteScale = isReveal ? 0.65 : 1;
+  const edgeAlpha = Math.min(0.92, darkness * 1.15 * vignetteScale);
+  const midAlpha = Math.min(0.68, Math.pow(darkness, 1.15) * 0.85 * vignetteScale);
+  const centerAlpha = Math.min(0.28, Math.pow(darkness, 2) * 0.35 * vignetteScale);
+  const hue = lantern < 35 ? "2, 22, 14" : "4, 8, 6";
 
   const startPeek = (side: "left" | "right") => {
     if (isReveal) return;
+    isPeekingRef.current = side;
     playHorrorHatchCue(side, "creak");
     onPeek(side);
   };
   const endPeek = () => {
-    if (peekSide) playHorrorHatchCue(peekSide, "rattle");
+    if (!isPeekingRef.current) return;
+    const prev = isPeekingRef.current;
+    isPeekingRef.current = null;
+    playHorrorHatchCue(prev, "rattle");
     onPeek(null);
   };
 
   return (
     <>
+      {/* Continuous progressive Lantern darkness vignette — visibly darker below 50%, readable center */}
+      {lantern < 96 && (
+        <div
+          aria-hidden
+          data-testid="horror-lantern-vignette"
+          className="pointer-events-none fixed inset-0 z-20 transition-all duration-300"
+          style={{
+            background: `radial-gradient(ellipse at 50% 42%, rgba(${hue}, ${centerAlpha.toFixed(3)}) 0%, rgba(${hue}, ${centerAlpha.toFixed(3)}) 28%, rgba(${hue}, ${midAlpha.toFixed(3)}) 62%, rgba(${hue}, ${edgeAlpha.toFixed(3)}) 100%)`,
+          }}
+        />
+      )}
+
+      {/* Centered top Lantern readout + Doom-style SVG mugshot portrait */}
+      <div
+        aria-live="polite"
+        className={`pointer-events-none fixed left-1/2 top-14 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-xl px-3 py-1.5 shadow-lg backdrop-blur-md sm:top-2.5 ${
+          lowLantern || blackout
+            ? "bg-emerald-950/90 text-emerald-200 ring-1 ring-emerald-400/50"
+            : lantern < 50
+              ? "bg-zinc-950/90 text-amber-200 ring-1 ring-amber-500/45"
+              : "bg-black/65 text-amber-100 ring-1 ring-amber-400/30"
+        }`}
+      >
+        <MugshotFace code={mugCode} lowLantern={lantern < 35} />
+        <div className="flex min-w-[110px] flex-col gap-1">
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold tabular-nums leading-none">
+            <span>Lantern</span>
+            <span className={lantern < 35 ? "text-emerald-300" : lantern < 60 ? "text-amber-300" : "text-amber-100"}>
+              {lanternDisplay}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+            <div
+              className={`h-full transition-all duration-300 ${
+                lantern < 25 ? "bg-emerald-400" : lantern < 50 ? "bg-amber-500" : "bg-amber-300"
+              }`}
+              style={{ width: `${lantern}%` }}
+            />
+          </div>
+          {caught && <span className="text-[10px] font-bold text-emerald-300">+15% Monster caught!</span>}
+        </div>
+      </div>
+
+      {/* Left/Right edge threat glow so player knows which edge to press-and-hold */}
+      {monsterSide === "left" && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-y-0 left-0 z-20 w-20 animate-pulse bg-gradient-to-r from-red-600/55 to-transparent"
+        />
+      )}
+      {monsterSide === "right" && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-y-0 right-0 z-20 w-20 animate-pulse bg-gradient-to-l from-red-600/55 to-transparent"
+        />
+      )}
+
+      {/* Left & Right edge peek strips + subtle visible Hatch tabs during question phase */}
+      {!isReveal && (
+        <>
+          <div
+            aria-label="Hold left hatch to peek for monster"
+            data-testid="horror-edge-left"
+            title="Hold left hatch to peek for monster"
+            onPointerDown={() => startPeek("left")}
+            onPointerUp={endPeek}
+            onPointerLeave={endPeek}
+            onPointerCancel={endPeek}
+            className="fixed inset-y-0 left-0 z-40 flex w-12 cursor-pointer touch-none select-none items-center justify-start"
+          >
+            <span
+              className={`pointer-events-none ml-0.5 flex flex-col items-center gap-0.5 rounded-r-lg border border-l-0 px-1 py-3 text-[10px] font-bold uppercase tracking-widest shadow-md backdrop-blur-sm transition ${
+                monsterSide === "left"
+                  ? "animate-pulse border-red-400 bg-red-950/90 text-red-200"
+                  : peekSide === "left"
+                    ? "border-amber-400 bg-amber-950/90 text-amber-200"
+                    : "border-white/20 bg-black/55 text-white/75"
+              }`}
+              style={{ writingMode: "vertical-rl" }}
+            >
+              {monsterSide === "left" ? "⚠ Peek" : "‹ Hatch"}
+            </span>
+          </div>
+          <div
+            aria-label="Hold right hatch to peek for monster"
+            data-testid="horror-edge-right"
+            title="Hold right hatch to peek for monster"
+            onPointerDown={() => startPeek("right")}
+            onPointerUp={endPeek}
+            onPointerLeave={endPeek}
+            onPointerCancel={endPeek}
+            className="fixed inset-y-0 right-0 z-40 flex w-12 cursor-pointer touch-none select-none items-center justify-end"
+          >
+            <span
+              className={`pointer-events-none mr-0.5 flex flex-col items-center gap-0.5 rounded-l-lg border border-r-0 px-1 py-3 text-[10px] font-bold uppercase tracking-widest shadow-md backdrop-blur-sm transition ${
+                monsterSide === "right"
+                  ? "animate-pulse border-red-400 bg-red-950/90 text-red-200"
+                  : peekSide === "right"
+                    ? "border-amber-400 bg-amber-950/90 text-amber-200"
+                    : "border-white/20 bg-black/55 text-white/75"
+              }`}
+              style={{ writingMode: "vertical-rl" }}
+            >
+              {monsterSide === "right" ? "⚠ Peek" : "Hatch ›"}
+            </span>
+          </div>
+        </>
+      )}
+
+      {/* Left Floor Hatch */}
       <div
         aria-hidden
-        data-testid="horror-edge-left"
-        onPointerDown={() => startPeek("left")}
-        onPointerUp={endPeek}
-        onPointerLeave={endPeek}
-        onPointerCancel={endPeek}
-        className="fixed inset-y-0 left-0 z-40 w-9 touch-none select-none"
-      />
-      <div
-        aria-hidden
-        data-testid="horror-edge-right"
-        onPointerDown={() => startPeek("right")}
-        onPointerUp={endPeek}
-        onPointerLeave={endPeek}
-        onPointerCancel={endPeek}
-        className="fixed inset-y-0 right-0 z-40 w-9 touch-none select-none"
-      />
-      <div
-        aria-hidden
-        className={`pointer-events-none fixed bottom-0 left-0 z-30 h-44 w-28 rounded-tr-2xl border-r-2 border-t-2 border-primary/40 bg-background/95 transition-transform duration-200 ${
+        className={`pointer-events-none fixed bottom-0 left-0 z-30 flex h-48 w-36 flex-col items-center justify-center rounded-tr-3xl border-r-2 border-t-2 border-red-900/70 bg-gradient-to-t from-black via-zinc-950 to-zinc-900/95 shadow-2xl transition-transform duration-200 ${
           peekSide === "left" ? "translate-x-0 translate-y-0" : "-translate-x-full translate-y-full"
         }`}>
-        {state.mugshotState?.side === "left" && state.mugshotState.active && <div className="flex h-full items-center justify-center text-4xl">👁️</div>}
+        {monsterSide === "left" ? (
+          <MonsterFace />
+        ) : (
+          <span className="text-xs text-muted-foreground">Empty hatch</span>
+        )}
       </div>
+
+      {/* Right Floor Hatch */}
       <div
         aria-hidden
-        className={`pointer-events-none fixed bottom-0 right-0 z-30 h-44 w-28 rounded-tl-2xl border-l-2 border-t-2 border-primary/40 bg-background/95 transition-transform duration-200 ${
+        className={`pointer-events-none fixed bottom-0 right-0 z-30 flex h-48 w-36 flex-col items-center justify-center rounded-tl-3xl border-l-2 border-t-2 border-red-900/70 bg-gradient-to-t from-black via-zinc-950 to-zinc-900/95 shadow-2xl transition-transform duration-200 ${
           peekSide === "right" ? "translate-x-0 translate-y-0" : "translate-x-full translate-y-full"
         }`}>
-        {state.mugshotState?.side === "right" && state.mugshotState.active && <div className="flex h-full items-center justify-center text-4xl">👁️</div>}
+        {monsterSide === "right" ? (
+          <MonsterFace />
+        ) : (
+          <span className="text-xs text-muted-foreground">Empty hatch</span>
+        )}
       </div>
+
       {lowLantern && (
         <div
           aria-hidden
           data-testid="horror-low-lantern-tint"
-          className="pointer-events-none fixed inset-0 z-30 bg-emerald-950/35 ring-inset ring-8 ring-emerald-500/20 transition-opacity duration-300"
+          className="pointer-events-none fixed inset-0 z-30 bg-emerald-950/30 ring-inset ring-8 ring-emerald-500/25 transition-opacity duration-300"
         />
       )}
       {blackout && (
         <div
           aria-hidden
           data-testid="horror-blackout-overlay"
-          className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center bg-black/85 animate-pulse"
+          className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/85 animate-pulse"
         >
-          <span className="select-none text-7xl opacity-70">👹</span>
+          <MonsterFace />
         </div>
       )}
     </>
@@ -146,9 +354,8 @@ function RoomPage() {
   const seat = useSeat(code, s.name);
   const name = seat.name || "Guest";
   const me = useMemo(() => ({ id: seat.id, name, dir: s.dir, role: "player" as const, score: 0, choice: null }), [name, seat.id, s.dir]);
-  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk, spinSlot, fireBomb, movePaddle, horrorPeek } = useRoom(code, me);
+  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk, spinSlot, fireBomb, movePaddle, horrorPeek, overclockSpin, castRevealVote, toggleVow2, toggleVow3, assignFate, respondLetItHit } = useRoom(code, me);
   const meP = state.players.find((p) => p.id === me.id);
-  const now = useNow();
   const isSpectator = meP?.role === "spectator";
   const [chatOpen, setChatOpen] = useChatOpen();
   // A daily challenge is played alone: no table chat.
@@ -169,19 +376,29 @@ function RoomPage() {
 
       {/* The game is over: show the site menu again. During a game it stays hidden so nobody leaves by accident. */}
       {state.phase === "final" ? <SiteNav /> : (
-      <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-6">
-        <Link to="/" className="font-display text-2xl font-bold gold-text">Tandem</Link>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs sm:gap-3 sm:text-sm">
-          {state.daily ? (
-            <span className="glass rounded-full px-3 py-1.5 font-semibold text-primary sm:px-4">📅 Tandem Daily #{state.daily}{state.archive ? " · replay" : ""}</span>
-          ) : (<>
-            <span className="rounded-full bg-success px-3 py-1.5 text-background">● Live room</span>
-            <span className="glass rounded-full px-3 py-1.5 tracking-widest sm:px-4">ROOM {code}</span>
-          </>)}
-          {state.practice && <span className="rounded-full bg-primary/20 px-3 py-1.5 text-primary">🎴 Practice: your trap words</span>}
-          {isSpectator && <span className="rounded-full bg-accent px-3 py-1.5 text-accent-foreground">Watching</span>}
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
+        <div className="flex items-baseline gap-3">
+          <Link to="/" className="font-display text-2xl font-bold gold-text whitespace-nowrap shrink-0">Tandem</Link>
+          <span className="text-xs text-muted-foreground whitespace-nowrap">
+            {state.daily ? (
+              <>Daily #{state.daily}{state.archive ? " · Replay" : ""}</>
+            ) : (
+              <>Room <b className="tracking-wider text-foreground">{code}</b></>
+            )}
+            {state.practice ? " · Practice" : ""}
+            {isSpectator ? " · Watching" : ""}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 text-sm">
           <RulesButton />
-          <button onClick={() => set({ muted: !s.muted })} className="glass rounded-full px-3 py-1.5" aria-label={s.muted ? "Turn sound on" : "Turn sound off"}>{s.muted ? "🔇" : "🔊"}</button>
+          <button
+            type="button"
+            onClick={() => set({ muted: !s.muted })}
+            className="whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+            aria-label={s.muted ? "Turn sound on" : "Turn sound off"}
+          >
+            {s.muted ? "Muted" : "Sound"}
+          </button>
           <SettingsSheet />
         </div>
       </header>
@@ -190,18 +407,16 @@ function RoomPage() {
       {/* Bottom padding below lg so the chat tab and reaction button never sit over the last answers.
           On wide screens the table moves right while the chat is open, so the chat never covers an answer.
           On very wide screens there is room on both sides, so the table stays centred. */}
-      <div className={`relative z-10 pb-24 lg:pb-0 ${chatOpen && showChat && (state.phase === "question" || state.phase === "reveal") ? "xl:pl-[22rem] 2xl:pr-[22rem]" : ""}`}>
-        {state.phase === "connecting" && <Notice title="Waking up the game server…" body="Free servers can take up to a minute to wake up." spinner />}
-        <Phase1Bits state={state} meId={me.id} now={now} onRevealAction={revealAction} onUsePerk={usePerk} />
-        {state.bellCurve && <BellCurveBits state={state} meId={me.id} />}
+      <div className={`relative z-10 pb-24 lg:pb-0 ${state.horrorMode ? "pt-12 sm:pt-4" : ""} ${chatOpen && showChat && (state.phase === "question" || state.phase === "reveal") ? "xl:pl-[22rem] 2xl:pr-[22rem]" : ""}`}>
+        {state.phase === "connecting" && <Notice title="Connecting…" body="Setting up the table." spinner />}
         {state.phase === "missing" && <Notice title="Room not found" body="Check the code with your friend, or create a new room." link />}
         {state.phase === "waiting" && <Waiting state={state} onStart={start} isCreator={state.creatorId === me.id} />}
         {(state.phase === "question" || state.phase === "reveal") &&
           (isSpectator
             ? <SpectatorView state={state} meName={name} onChat={sendChat} />
-            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} onSpin={spinSlot} onFireBomb={fireBomb} onMovePaddle={movePaddle} hex={activeHex} />)}
+            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} onSpin={spinSlot} onFireBomb={fireBomb} onMovePaddle={movePaddle} onOverclockSpin={overclockSpin} onToggleVow3={toggleVow3} onVote={castRevealVote} onNext={next} onRevealAction={revealAction} onUsePerk={usePerk} onToggleVow2={toggleVow2} onAssignFate={assignFate} onRespondLetItHit={respondLetItHit} hex={activeHex} />)}
         {state.phase === "reveal" && state.daily && !state.archive && <DailyCardStat day={state.daily} round={state.round} relation={state.word?.relation} />}
-        {state.phase === "reveal" && <NextBar state={state} meId={me.id} onNext={next} />}
+        {state.phase === "reveal" && isSpectator && <NextBar state={state} meId={me.id} onNext={next} />}
         {showChat && <PlayerChat chat={state.chat} onSend={sendChat} open={chatOpen} setOpen={setChatOpen} />}
         {state.phase === "final" && (state.daily ? <DailyFinal state={state} meId={me.id} /> : <Final state={state} meId={me.id} onRematch={rematch} />)}
       </div>
@@ -390,22 +605,22 @@ function PlayerChat({ chat, onSend, open, setOpen }: { chat: RoomState["chat"]; 
 function Waiting({ state, onStart, isCreator }: { state: RoomState; onStart: () => void; isCreator: boolean }) {
   const [sent, setSent] = useState(false); // one click deals; the button stays off until the cards arrive
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mx-auto mt-10 max-w-xl px-4 text-center sm:mt-16">
-      <h2 className="text-4xl font-bold sm:text-5xl">The table is set</h2>
-      <p className="mt-3 text-muted-foreground">Share code <b className="tracking-widest text-primary">{state.code}</b> so friends can join.</p>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mx-auto mt-10 max-w-lg px-4 text-center sm:mt-16">
+      <h2 className="text-4xl font-bold sm:text-5xl">Ready to play</h2>
+      <p className="mt-3 text-sm text-muted-foreground">Share code <b className="tracking-widest text-primary">{state.code}</b> with friends.</p>
       <CopyLink code={state.code} />
-      <div className="glass mx-auto mt-8 grid grid-cols-2 gap-3 rounded-2xl p-4 sm:p-6">
+      <div className="glass mx-auto mt-8 grid grid-cols-2 gap-3 rounded-2xl p-4 sm:p-5">
         {state.players.map((p, i) => (
-          <motion.div key={p.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.15 }}
-            className={`min-w-0 truncate rounded-xl bg-secondary/60 px-3 py-3 text-left sm:px-4 ${p.online === false ? "opacity-50" : ""}`}>🎴 {p.name}<Left p={p} /></motion.div>
+          <motion.div key={p.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.08 }}
+            className={`min-w-0 truncate rounded-xl bg-secondary/50 px-3 py-2.5 text-left text-sm sm:px-4 ${p.online === false ? "opacity-50" : ""}`}>{p.name}<Left p={p} /></motion.div>
         ))}
       </div>
       {isCreator ? (
-        <button onClick={() => { setSent(true); onStart(); }} disabled={sent} className="mt-8 rounded-xl bg-primary px-10 py-4 text-lg font-bold text-primary-foreground hover:brightness-110 disabled:opacity-60">
-          {sent ? <Spinner label="Shuffling the deck…" /> : "Deal the cards for everyone"}
+        <button onClick={() => { setSent(true); onStart(); }} disabled={sent} className="mt-8 rounded-xl bg-primary px-10 py-3.5 text-base font-bold text-primary-foreground transition hover:brightness-110 disabled:opacity-60">
+          {sent ? <Spinner label="Dealing…" /> : "Start game"}
         </button>
       ) : (
-        <p className="mt-8 animate-pulse text-lg text-muted-foreground">Waiting for the room creator to deal the cards…</p>
+        <p className="mt-8 text-sm text-muted-foreground">Waiting for the host to start…</p>
       )}
     </motion.div>
   );
@@ -581,7 +796,7 @@ function Stage({ state, meId, meName, children, side, aiRound = 0 }: { state: Ro
   );
 }
 
-function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield, onSpin, onFireBomb, onMovePaddle, hex }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void; onSpin: () => void; onFireBomb: (lanePct: number) => void; onMovePaddle: (lanePct: number) => void; hex: "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null }) {
+function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield, onSpin, onFireBomb, onMovePaddle, onOverclockSpin, onToggleVow3, onVote, onNext, onRevealAction, onUsePerk, onToggleVow2, onAssignFate, onRespondLetItHit, hex }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void; onSpin: () => void; onFireBomb: (lanePct: number) => void; onMovePaddle: (lanePct: number) => void; onOverclockSpin: () => void; onToggleVow3: (active: boolean) => void; onVote: (v: number) => void; onNext: () => void; onRevealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void; onUsePerk: () => void; onToggleVow2: (active: boolean) => void; onAssignFate: (perk: string) => void; onRespondLetItHit: (accept: boolean) => void; hex: "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null }) {
   const meP = state.players.find((p) => p.id === meId);
   const mine = meP?.choice ?? null;
   const myDisabled = meP?.disabledChoices ?? [];
@@ -611,9 +826,17 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
   const myVote = state.revealVotes?.[meId];
   return (
     <Stage state={state} meId={meId} meName={meName} aiRound={aiRound}>
-      {state.bellCurve && <BombLane state={state} onMovePaddle={onMovePaddle} />}
+      {state.bellCurve && !reveal && <BombLane state={state} meId={meId} onMovePaddle={onMovePaddle} />}
+      {/* Centered action/status pills (HOLD, Lock-On, Team Up, slot perk, Recall, Vow 2) right below the bomb lane */}
+      <Phase1Bits state={state} meId={meId} onRevealAction={onRevealAction} onUsePerk={onUsePerk} onToggleVow2={onToggleVow2} onAssignFate={onAssignFate} onRespondLetItHit={onRespondLetItHit} />
+      {state.fateBroadcastMsg && (
+        <div className="mx-auto mb-1 max-w-md rounded-full bg-purple-950/80 px-4 py-1 text-center text-xs font-medium text-purple-200 ring-1 ring-purple-400/40">
+          {state.fateBroadcastMsg}
+        </div>
+      )}
+      {state.bellCurve && <BellCurveBits state={state} meId={meId} />}
       {state.bellCurve && <SpinSlotButton state={state} meId={meId} onSpin={onSpin} />}
-      <OverclockBar meP={meP} disabled={mine !== null || reveal} onOverclockSpin={() => {}} />
+      <OverclockBar meP={meP} disabled={mine !== null || reveal} onOverclockSpin={onOverclockSpin} onToggleVow3={onToggleVow3} />
       {/* Falling Bomb & Paddle Controls (normal live rooms during QUESTION phase) */}
       {!state.daily && !state.practice && state.phase === "question" && !state.reading && meP?.role === "player" && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-700/60 bg-slate-900/80 px-3 py-2 text-xs">
@@ -677,8 +900,9 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
       {!reveal && <CluesTray state={state} used={used} locked={mine !== null} onHint={hint} streak={meP?.streak ?? 0} />}
       {!reveal && meP?.role === "player" && !state.daily && <ItemsTray state={state} me={meP} onBomb={onBomb} onShield={onShield} />}
       {reveal && meP && <RoundResult me={meP} />}
+      {reveal && <NextBar state={state} meId={meId} onNext={onNext} />}
       {reveal && <Standings state={state} meId={meId} />}
-      {reveal && <RevealVotesBar myVote={myVote} onVote={() => {}} />}
+      {reveal && <RevealVotesBar myVote={myVote} onVote={onVote} />}
     </Stage>
   );
 }
@@ -691,10 +915,10 @@ function NextBar({ state, meId, onNext }: { state: RoomState; meId: string; onNe
   const [sentFor, setSentFor] = useState(0); // the round we already asked to advance from
   const sent = sentFor === state.round;
   return (
-    <div className="relative z-20 mx-auto mb-40 flex max-w-xl justify-center px-4 lg:mb-10">
+    <div className="relative z-20 mx-auto mb-5 flex max-w-xl justify-center px-4">
       {isCreator ? (
-        <motion.button initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.2 }} onClick={() => { setSentFor(state.round); onNext(); }} disabled={sent}
-          className="rounded-xl bg-primary px-10 py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-60">
+        <motion.button initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.35 }} onClick={() => { setSentFor(state.round); onNext(); }} disabled={sent}
+          className="rounded-xl bg-primary px-10 py-3.5 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-60">
           {sent ? "Dealing…" : last ? "See the results" : "Next card →"}
         </motion.button>
       ) : (
@@ -704,12 +928,16 @@ function NextBar({ state, meId, onNext }: { state: RoomState; meId: string; onNe
   );
 }
 
-/** Phase 1 table bits: Recall badge, timed Reveal countdown, Beat 2 sticky actions, perk pill, Mind Peek flash. */
-function Phase1Bits({ state, meId, now, onRevealAction, onUsePerk }: {
-  state: RoomState; meId: string; now: number;
+/** Phase 1 + v2 table bits: Recall badge, Vow 2 toggle, Clean Bonus badge, Fate picker, Let It Hit prompt, timed Reveal countdown. */
+function Phase1Bits({ state, meId, onRevealAction, onUsePerk, onToggleVow2, onAssignFate, onRespondLetItHit }: {
+  state: RoomState; meId: string;
   onRevealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void;
   onUsePerk: () => void;
+  onToggleVow2: (active: boolean) => void;
+  onAssignFate: (perk: string) => void;
+  onRespondLetItHit: (accept: boolean) => void;
 }) {
+  const now = useNow(500);
   const recallIndices = state.recallIndices ?? [];
   const isRecall = state.phase !== "waiting" && recallIndices.includes((state.round ?? 0) - 1);
   const revealRemaining = state.phase === "reveal" && state.timedReveal && state.revealDeadline ? Math.max(0, Math.ceil((state.revealDeadline - now) / 1000)) : null;
@@ -718,14 +946,63 @@ function Phase1Bits({ state, meId, now, onRevealAction, onUsePerk }: {
   const me = state.players.find((p) => p.id === meId);
   const activePerk = me?.activePerk ?? null;
   const mindPeek = me?.mindPeekFlash && me.mindPeekFlash.expiresAt > now ? me.mindPeekFlash : null;
+  const letItHit = me?.letItHitPrompt && me.letItHitPrompt.expiresAt > now ? me.letItHitPrompt : null;
   const rivals = state.players.filter((p) => p.id !== meId && p.role === "player");
   return (
     <div className="relative z-10 flex flex-wrap items-center justify-center gap-2 px-4 py-2 text-xs">
       {isRecall && <span className="rounded-full bg-amber-500/20 px-3 py-1 text-amber-300">Recall Card</span>}
+      {isRecall && state.phase === "question" && me?.choice === null && (
+        <button
+          type="button"
+          onClick={() => onToggleVow2(!me.hasVow2Active)}
+          className={`rounded-full px-3 py-1 font-semibold transition ${
+            me.hasVow2Active
+              ? "bg-amber-500 text-black ring-2 ring-amber-300"
+              : "border border-amber-400/50 text-amber-200 hover:bg-amber-500/20"
+          }`}
+        >
+          {me.hasVow2Active ? "Vow 2 ON (+80 clean)" : "Double-Down (+80 clean)"}
+        </button>
+      )}
+      {(me?.cleanKnowledgeTotal ?? 0) > 0 && (
+        <span className="rounded-full bg-emerald-500/20 px-3 py-1 font-medium text-emerald-300">
+          Safe: +{me!.cleanKnowledgeTotal}
+        </span>
+      )}
+      {(me?.nextCardOverclockBoost ?? 0) > 0 && (
+        <span className="rounded-full bg-orange-500/20 px-3 py-1 font-semibold text-orange-300">
+          +{me!.nextCardOverclockBoost}× Boost
+        </span>
+      )}
       {me?.activeVow?.honored && (
         <span className="rounded-full border border-primary/50 px-3 py-1 font-bold tracking-wider text-primary">
           HOLD: +{me.activeVow.bonusPts} pts
         </span>
+      )}
+      {state.phase === "reveal" && me?.fatePendingOwner && (
+        <select
+          aria-label="Assign Random-Spin Fate"
+          defaultValue=""
+          onChange={(e) => { if (e.target.value) onAssignFate(e.target.value); }}
+          className="rounded-full bg-purple-700 px-3 py-1 font-semibold text-white"
+        >
+          <option value="">👁️ Seal Fate…</option>
+          <option value="MICRO_STEAL">Micro Steal</option>
+          <option value="TIME_STEAL">Time Steal</option>
+          <option value="HEAVY_CURSOR">Heavy Cursor</option>
+          <option value="INVERTED_CONTROLS">Inverted Controls</option>
+          <option value="SPIN_ALL">Spin-All</option>
+          <option value="CUMULATIVE_MULT">Multiplier</option>
+        </select>
+      )}
+      {letItHit && (
+        <button
+          type="button"
+          onClick={() => onRespondLetItHit(true)}
+          className="animate-pulse rounded-full bg-cyan-500 px-3 py-1 font-bold text-black"
+        >
+          Let It Hit (+{letItHit.netGain} net)
+        </button>
       )}
       {state.phase === "reveal" && revealRemaining !== null && (
         <span className="glass rounded-full px-3 py-1">Next card in {revealRemaining}s</span>
@@ -747,7 +1024,7 @@ function Phase1Bits({ state, meId, now, onRevealAction, onUsePerk }: {
       {activePerk && !state.daily && (
         <div className="flex items-center gap-1.5">
           <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-indigo-200">{activePerk.replace(/_/g, " ")}</span>
-          {(activePerk === SLOT_PERK.DISARM || activePerk === SLOT_PERK.MIND_PEEK) && (
+          {(activePerk === SLOT_PERK.DISARM || activePerk === SLOT_PERK.MIND_PEEK || activePerk === "SWAP") && (
             <button type="button" onClick={onUsePerk} className="rounded bg-indigo-600 px-2 py-0.5 text-white hover:bg-indigo-500">Use</button>
           )}
         </div>
@@ -797,38 +1074,147 @@ function SpinSlotButton({ state, meId, onSpin }: { state: RoomState; meId: strin
   );
 }
 
-/** Pass 5: the falling-bomb lane — each seat's paddle (width from its tier), up to 3 active bombs, and the queue badge.
- *  Clicking the lane moves your paddle to that position. */
-function BombLane({ state, onMovePaddle }: { state: RoomState; onMovePaddle: (lanePct: number) => void }) {
+/** Pass 5: the falling-bomb lane — your paddle smoothly follows your mouse/touch across the
+ *  table (throttled sync to server), and up to 3 falling bombs animate smoothly downward. */
+function BombLane({ state, meId, onMovePaddle }: { state: RoomState; meId: string; onMovePaddle: (lanePct: number) => void }) {
   const curve = state.bellCurve;
+  const laneRef = useRef<HTMLDivElement | null>(null);
+  const paddleElRef = useRef<HTMLDivElement | null>(null);
+  const onMovePaddleRef = useRef(onMovePaddle);
+  onMovePaddleRef.current = onMovePaddle;
+  const serverMyPos = state.paddlePositions?.[meId] ?? 50;
+  const localPosRef = useRef(serverMyPos);
+  const [frameNow, setFrameNow] = useState(() => Date.now());
+  const lastSentRef = useRef(0);
+  const lastSentPctRef = useRef(serverMyPos);
+  const active = (state.bombState?.active ?? []).slice(0, 3);
+  const queueLen = state.bombState?.queue?.length ?? 0;
+
+  // Keep paddle aligned with server when not actively moving.
+  useEffect(() => {
+    if (Date.now() - lastSentRef.current > 800) {
+      localPosRef.current = serverMyPos;
+      if (paddleElRef.current) paddleElRef.current.style.left = `${serverMyPos}%`;
+    }
+  }, [serverMyPos]);
+
+  // Smoothly animate falling bombs while any bomb is airborne.
+  useEffect(() => {
+    if (active.length === 0) return;
+    let raf = 0;
+    const tick = () => {
+      setFrameNow(Date.now());
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [active.length]);
+
+  // Move your paddle directly via DOM ref (zero React re-renders per mouse pixel!)
+  // and sync to the server gently (at most every 260ms and >= 4% change).
+  useEffect(() => {
+    if (state.phase !== "question" || state.reading) return;
+    const onMove = (e: PointerEvent) => {
+      const rect = laneRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const pct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+      localPosRef.current = pct;
+      if (paddleElRef.current) paddleElRef.current.style.left = `${pct}%`;
+      const t = Date.now();
+      const rounded = Math.round(pct);
+      if (t - lastSentRef.current >= 260 && Math.abs(rounded - lastSentPctRef.current) >= 4) {
+        lastSentRef.current = t;
+        lastSentPctRef.current = rounded;
+        onMovePaddleRef.current(rounded);
+      }
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    return () => window.removeEventListener("pointermove", onMove);
+  }, [state.phase, state.reading]);
+
   if (!curve) return null;
-  const bombState = state.bombState ?? { active: [], queue: [] };
-  const active = (bombState.active ?? []).slice(0, 3);
+
+  const updateFromClientX = (clientX: number) => {
+    const rect = laneRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+    localPosRef.current = pct;
+    if (paddleElRef.current) paddleElRef.current.style.left = `${pct}%`;
+    const rounded = Math.round(pct);
+    lastSentRef.current = Date.now();
+    lastSentPctRef.current = rounded;
+    onMovePaddleRef.current(rounded);
+  };
+
+  const myTier = curve.byId[meId];
+  const myWidthPct = myTier?.paddleWidthPct ?? 34;
+
   return (
-    <div className="relative mx-auto mb-2 w-full max-w-2xl px-4 py-1 text-xs"
-      onClick={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        if (rect.width > 0) {
-          const x = ((e.clientX - rect.left) / rect.width) * 100;
-          onMovePaddle(Math.max(0, Math.min(100, Math.round(x))));
-        }
-      }}>
-      {/* Paddles: one per seat, width from the live Bell-Curve tier. */}
-      {state.players.map((p) => {
-        const tierInfo = curve.byId[p.id];
-        const pos = state.paddlePositions?.[p.id] ?? 50;
-        const widthPct = tierInfo?.paddleWidthPct ?? 34;
+    <div
+      ref={laneRef}
+      data-testid="bomb-lane"
+      onPointerDown={(e) => updateFromClientX(e.clientX)}
+      className="relative mx-auto mb-3 h-24 w-full max-w-2xl cursor-crosshair overflow-hidden rounded-2xl border border-white/10 bg-black/30 px-4 text-xs backdrop-blur-sm"
+    >
+      {/* Subtle lane guide line */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-3 h-px bg-white/10" />
+
+      {/* Queue badge */}
+      {queueLen > 0 && (
+        <span className="glass pointer-events-none absolute right-2 top-2 rounded-full px-2 py-0.5 text-[10px]">
+          +{queueLen} Queued
+        </span>
+      )}
+
+      {/* Quiet rival/bot paddles */}
+      {state.players
+        .filter((p) => p.id !== meId && p.role === "player")
+        .slice(0, 6)
+        .map((p) => {
+          const tierInfo = curve.byId[p.id];
+          const pos = state.paddlePositions?.[p.id] ?? 50;
+          const widthPct = tierInfo?.paddleWidthPct ?? 24;
+          return (
+            <div
+              key={p.id}
+              className="pointer-events-none absolute bottom-2 h-1.5 -translate-x-1/2 rounded-full bg-white/15"
+              style={{ left: `${pos}%`, width: `${widthPct}%` }}
+            />
+          );
+        })}
+
+      {/* Your highlighted paddle */}
+      <div
+        ref={paddleElRef}
+        data-testid="my-paddle"
+        className="pointer-events-none absolute bottom-2 z-10 h-3 -translate-x-1/2 rounded-full bg-primary shadow-[0_0_12px_var(--primary)] ring-2 ring-white/60"
+        style={{ left: `${localPosRef.current}%`, width: `${myWidthPct}%` }}
+        title="Your paddle — move mouse to catch & parry bombs"
+      />
+
+      {/* Up to 3 active falling bombs animating downward */}
+      {active.map((b) => {
+        const spawnedAt = (b as { spawnedAt?: number }).spawnedAt ?? frameNow - 500;
+        const landAt = (b as { landAt?: number }).landAt ?? spawnedAt + 2400;
+        const span = Math.max(400, landAt - spawnedAt);
+        const progress = Math.max(0, Math.min(1, (frameNow - spawnedAt) / span));
+        const topPct = 6 + progress * 72;
         return (
-          <div key={p.id} className="absolute top-0 h-2.5 -translate-x-1/2 rounded-full bg-primary/70"
-            style={{ left: `${pos}%`, width: `${widthPct}%` }} title={`${p.name} paddle`} />
+          <div
+            key={b.id}
+            data-testid="falling-bomb"
+            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 text-2xl drop-shadow-[0_0_10px_rgba(239,68,68,0.8)]"
+            style={{ left: `${b.lanePct ?? 50}%`, top: `${topPct}%` }}
+          >
+            💣
+          </div>
         );
       })}
-      {/* Up to 3 active falling bombs. */}
-      {active.map((b) => (
-        <span key={b.id} className="absolute top-0" style={{ left: `${b.lanePct ?? 50}%` }}>💣</span>
-      ))}
-      {(bombState.queue?.length ?? 0) > 0 && (
-        <span className="glass ml-2 rounded-full px-2 py-0.5">+{bombState.queue.length} Queued</span>
+
+      {active.length === 0 && (
+        <span className="pointer-events-none absolute inset-x-0 top-2 text-center text-[10px] text-muted-foreground/60">
+          Move mouse to steer paddle
+        </span>
       )}
     </div>
   );
@@ -1087,14 +1473,15 @@ function SpectatorView({ state, meName, onChat }: { state: RoomState; meName: st
   );
 }
 
-/** Overclock 0.3s rapid spin control (40% baseline -> 100% overheat lock). */
-function OverclockBar({ meP, disabled, onOverclockSpin }: { meP: Player | undefined; disabled: boolean; onOverclockSpin: () => void }) {
+/** Overclock 0.3s rapid spin control (40% baseline -> 100% overheat lock) + Vow 3 All-In toggle. */
+function OverclockBar({ meP, disabled, onOverclockSpin, onToggleVow3 }: { meP: Player | undefined; disabled: boolean; onOverclockSpin: () => void; onToggleVow3: (active: boolean) => void }) {
   if (!meP) return null;
   const heat = meP.overclockHeat ?? 40;
-  const locked = disabled || Boolean(meP.slotLockedCard) || (meP.breakdownRoundsLeft ?? 0) > 0;
+  const broken = (meP.breakdownRoundsLeft ?? 0) > 0;
+  const locked = disabled || Boolean(meP.slotLockedCard) || broken;
   return (
-    <div className="glass mx-auto mt-3 flex max-w-md items-center justify-between gap-3 rounded-xl px-4 py-2 text-xs">
-      <div className="flex-1">
+    <div className="glass mx-auto mt-3 flex max-w-md flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2 text-xs">
+      <div className="min-w-[140px] flex-1">
         <div className="flex justify-between">
           <span className="uppercase tracking-wider text-muted-foreground">Overclock Heat</span>
           <b className={heat >= 85 ? "text-destructive" : "text-primary"}>{heat}%</b>
@@ -1103,9 +1490,23 @@ function OverclockBar({ meP, disabled, onOverclockSpin }: { meP: Player | undefi
           <div className="h-full bg-primary transition-all duration-150" style={{ width: `${heat}%` }} />
         </div>
       </div>
+      {!locked && (
+        <button
+          type="button"
+          onClick={() => onToggleVow3(!meP.hasVow3AllIn)}
+          className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
+            meP.hasVow3AllIn
+              ? "bg-rose-600 text-white ring-1 ring-rose-300"
+              : "border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
+          }`}
+          title="Survive Overclock for +0.5× next card; Stage 2 Breakdown resets multiplier to 1.0×"
+        >
+          {meP.hasVow3AllIn ? "All-In ON" : "All-In"}
+        </button>
+      )}
       <button type="button" disabled={locked} onClick={onOverclockSpin}
         className="rounded-lg bg-primary px-3 py-1.5 font-bold text-primary-foreground disabled:opacity-40">
-        {meP.slotLockedCard ? "OVERHEATED" : "⚡ Spin (0.3s)"}
+        {broken ? `BROKEN (${meP.breakdownRoundsLeft}r)` : meP.slotLockedCard ? "OVERHEATED" : "⚡ Spin (0.3s)"}
       </button>
     </div>
   );
@@ -1506,9 +1907,9 @@ function useSoundEffects(state: RoomState, meId: string) {
 function RulesButton() {
   return (
     <Dialog>
-      <DialogTrigger className="glass rounded-full px-3 py-1.5">❔ How to play</DialogTrigger>
+      <DialogTrigger className="whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground">Rules</DialogTrigger>
       <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
-        <DialogHeader><DialogTitle className="font-display text-3xl">How to play</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle className="font-display text-3xl">Rules</DialogTitle></DialogHeader>
         <HowToPlay compact />
       </DialogContent>
     </Dialog>
@@ -1517,11 +1918,10 @@ function RulesButton() {
 
 function CopyLink({ code }: { code: string }) {
   const copy = async () => {
-    // Reddit's share sheet: the link opens this post, and the game takes the friend straight to this room.
-    try { await showShareSheet({ data: code, title: "Join my Tandem table", text: `Join my Tandem table! Room code: ${code}` }); }
-    catch { toast(`Share this room code: ${code}`); }
+    try { await showShareSheet({ data: code, title: "Join my Tandem game", text: `Join my Tandem game — room code: ${code}` }); }
+    catch { toast(`Room code: ${code}`); }
   };
-  return <button onClick={copy} className="mt-3 rounded-full border border-input px-4 py-1.5 text-sm hover:bg-secondary">🔗 Copy invite link</button>;
+  return <button type="button" onClick={copy} className="mt-4 rounded-lg border border-input px-4 py-2 text-sm text-foreground transition-colors hover:bg-secondary">Copy invite link</button>;
 }
 
 /** The words that tricked this player in this game; signed-in players can practice them. */

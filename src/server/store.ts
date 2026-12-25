@@ -1,5 +1,5 @@
 // Small helpers over Devvit Redis: JSON values and safe read-modify-write.
-import { redis } from '@devvit/web/server';
+import { redis } from './devvit-shim';
 
 export async function getJSON<T>(key: string): Promise<T | undefined> {
   const raw = await redis.get(key);

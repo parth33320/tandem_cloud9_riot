@@ -269,10 +269,22 @@ export const BELL_TIERS = Object.freeze({
   OUTLIER_STRONG: 'OUTLIER_STRONG', // z > +1.5σ
 });
 
+// --- v2 Anti-Sandbagging & Selective Nen Vow Constants ---
+export const OUTLIER_STRONG_WHIFF_RATE = 0.55;      // Softened from 0.80
+export const MAX_GLOBAL_TIER_MULTIPLIER = 3.5;      // Hard cap to prevent sandbagging
+export const RECALL_CLEAN_BONUS_BASE = 40;          // Unstealable base on Recall cards
+export const RECALL_CLEAN_BONUS_VOW2 = 80;          // Unstealable doubled bonus with Vow 2
+export const HORROR_FLAT_VOW_ADD = 0.4;             // Additive only, never multiplies Z-score
+export const VOW3_NEXT_CARD_BOOST = 0.5;            // Earned after surviving All-In Overclock
+export const LANTERN_BLACKOUT_RESET = 30;           // Lantern resets to 30% after 0% hit
+export const HORROR_SILENCE_MS = 1500;              // Brief silence after valid edge tap
+export const HORROR_HESITATION_START_MS = 10000;    // Hesitation drain starts past 10s
+export const HORROR_FAST_ANSWER_MS = 6000;          // Fast right answer <6s gives +10% & recoil
+
 export const TIER_CONFIG = Object.freeze({
   [BELL_TIERS.OUTLIER_WEAK]: {
     whiffRate: 0.05,
-    maxMultBase: 5.0,
+    maxMultBase: 3.0,
     shopPriceFactor: 0.10,
     stealWeight: 0.14,
     underdogInterest: 0.25,
@@ -282,7 +294,7 @@ export const TIER_CONFIG = Object.freeze({
   },
   [BELL_TIERS.WEAK]: {
     whiffRate: 0.15,
-    maxMultBase: 3.0,
+    maxMultBase: 2.5,
     shopPriceFactor: 0.25,
     stealWeight: 0.09,
     underdogInterest: 0.15,
@@ -301,7 +313,7 @@ export const TIER_CONFIG = Object.freeze({
     bombFallSec: 2.4,
   },
   [BELL_TIERS.STRONG]: {
-    whiffRate: 0.60,
+    whiffRate: 0.45,
     maxMultBase: 1.2,
     shopPriceFactor: 1.00,
     stealWeight: 0.02,
@@ -311,7 +323,7 @@ export const TIER_CONFIG = Object.freeze({
     bombFallSec: 2.8,
   },
   [BELL_TIERS.OUTLIER_STRONG]: {
-    whiffRate: 0.80,
+    whiffRate: OUTLIER_STRONG_WHIFF_RATE,
     maxMultBase: 1.0,
     shopPriceFactor: 1.30,
     stealWeight: 0.00,
@@ -380,7 +392,7 @@ export function computeLobbyBellCurve(players = []) {
     const maxTierMultiplier =
       tier === BELL_TIERS.OUTLIER_STRONG
         ? 1.0
-        : Number((cfg.maxMultBase * spreadFactor).toFixed(4));
+        : Number(Math.min(MAX_GLOBAL_TIER_MULTIPLIER, cfg.maxMultBase * spreadFactor).toFixed(4));
 
     const isFirstPlace = spread > 0 && score === maxScore;
     const effectiveStealWeight = isFirstPlace ? 0 : cfg.stealWeight;
@@ -392,6 +404,7 @@ export function computeLobbyBellCurve(players = []) {
       ratio: Number(ratio.toFixed(4)),
       intraMod: Number(intraMod.toFixed(4)),
       tier,
+      whiffRate: cfg.whiffRate,
       maxTierMultiplier,
       shopPriceFactor: cfg.shopPriceFactor,
       stealWeight: effectiveStealWeight,
@@ -437,7 +450,8 @@ export function computeSpeedMultiplier({
 }
 
 /**
- * Computes total card points using live Z-score tier multiplier, Card 10 2x, and 20s speedMult.
+ * Computes total card points using live Z-score tier multiplier (capped at 3.5x),
+ * additive Horror Vow (+0.4x), Vow 3 next-card boost (+0.5x), Card 10 2x, and 20s speedMult.
  */
 export function computeBellCurveCardPoints({
   baseAndCluePoints = 100,
@@ -445,11 +459,52 @@ export function computeBellCurveCardPoints({
   isCard10 = false,
   liveTierMultiplier = 1.0,
   speedMult = 1.0,
+  hasHorrorVow = false,
+  horrorBonusCanceled = false,
+  nextCardOverclockBoost = 0,
 }) {
   const cardMult = isCard10 ? 2 : 1;
+  const cappedTierMult = Math.min(MAX_GLOBAL_TIER_MULTIPLIER, liveTierMultiplier);
+  const horrorAdd = hasHorrorVow && !horrorBonusCanceled ? HORROR_FLAT_VOW_ADD : 0;
+  const totalMult = cappedTierMult + horrorAdd + (nextCardOverclockBoost || 0);
   return Math.round(
-    (baseAndCluePoints + streakBonus) * cardMult * liveTierMultiplier * speedMult,
+    (baseAndCluePoints + streakBonus) * cardMult * totalMult * speedMult,
   );
+}
+
+/**
+ * v2 Scoring breakdown returning stealablePoints and unstealable cleanBonus separately.
+ */
+export function computeV2CardScore({
+  baseAndCluePoints = 100,
+  streakBonus = 0,
+  isCard10 = false,
+  liveTierMultiplier = 1.0,
+  speedMult = 1.0,
+  hasHorrorVow = false,
+  horrorBonusCanceled = false,
+  nextCardOverclockBoost = 0,
+  isRecallCard = false,
+  hasVow2Active = false,
+  answeredRight = false,
+}) {
+  const cappedTierMult = Math.min(MAX_GLOBAL_TIER_MULTIPLIER, liveTierMultiplier);
+  const horrorAdd = hasHorrorVow && !horrorBonusCanceled ? HORROR_FLAT_VOW_ADD : 0;
+  const boostAdd = Number(nextCardOverclockBoost || 0);
+  const totalMult = Number((cappedTierMult + horrorAdd + boostAdd).toFixed(4));
+  const cardMult = isCard10 ? 2 : 1;
+  const stealablePoints = answeredRight
+    ? Math.round((baseAndCluePoints + streakBonus) * cardMult * totalMult * speedMult)
+    : 0;
+  const cleanBonus = isRecallCard && answeredRight
+    ? (hasVow2Active ? RECALL_CLEAN_BONUS_VOW2 : RECALL_CLEAN_BONUS_BASE)
+    : 0;
+  return {
+    totalMult,
+    stealablePoints,
+    cleanBonus,
+    roundPoints: stealablePoints + cleanBonus,
+  };
 }
 
 // --- Pass 4: Financial & Cascade Slot Perks + Settlement ---
@@ -536,7 +591,10 @@ export function resolveMicroScoreSteal({ players = [], thiefId, bellCurve, stick
   const victim = cascade.find((p) => !p.level2ImmunityActive);
   if (!victim) return { stolen: 0, victimId: null };
 
-  const actual = Math.min(victim.score, desired);
+  // Clean-Knowledge Bonus (cleanKnowledgeTotal) is strictly unstealable.
+  const stealableBalance = Math.max(0, (victim.score ?? 0) - (victim.cleanKnowledgeTotal ?? 0));
+  const actual = Math.min(stealableBalance, desired);
+  if (actual <= 0) return { stolen: 0, victimId: null };
   return {
     stolen: actual,
     victimId: victim.id,
@@ -752,11 +810,14 @@ export function settleRoundEconomy({
       ledger.push({ type: 'SHORT_FORFEIT', from: bettor.id, to: target.id, amount: transfer });
     } else {
       // Target missed -> bettor siphons 15% of pre-round score (35% max drain cap per target)
+      // Clean-Knowledge Bonus (cleanKnowledgeTotal) can never be drained by Short Bets.
+      const cleanFloor = target.cleanKnowledgeTotal ?? 0;
+      const stealableScore = Math.max(0, (target.score ?? 0) - cleanFloor);
       const maxTargetDrain = Math.round(bet.targetPreRoundScore * 0.35);
       const alreadyDrained = targetDrainedMap[target.id] ?? 0;
       const roomLeft = Math.max(0, maxTargetDrain - alreadyDrained);
       const rawSiphon = Math.round(bet.targetPreRoundScore * 0.15);
-      const payout = Math.min(target.score, rawSiphon, roomLeft);
+      const payout = Math.min(stealableScore, rawSiphon, roomLeft);
 
       if (payout > 0) {
         target.score -= payout;
@@ -1002,6 +1063,9 @@ export const ALL_PERKS = Object.freeze({
   BOOKMARK: 'BOOKMARK',
   SWAP: 'SWAP',
   TIME_SKIP: 'TIME_SKIP',
+  SPIN_ALL: 'SPIN_ALL',
+  RANDOM_SPIN_FATE: 'RANDOM_SPIN_FATE',
+  PREDATORY_LENDER: 'PREDATORY_LENDER',
 });
 
 /** Stamps a zero-penalty restraint Auto-Vow scaled by deficit behind 1st place. */
@@ -1085,19 +1149,22 @@ export const CURSOR_HEX_TYPES = Object.freeze({
 
 /**
  * Applies a 4s Cursor Hex (HEAVY_CURSOR or INVERTED_CONTROLS).
- * Skips players who already answered (choice !== null).
- * Respects stickyLockOn first, falling back to the highest-ranked un-hexed active player via cascade.
+ * Skips players who already answered (choice !== null) or are on their 1-card hexCooldownCard.
+ * Respects stickyLockOn first, falling back to the highest-ranked eligible active player via cascade.
  */
 export function resolveCursorHex({
   players = [],
   actorId,
   hexType,
   stickyTargetId = null,
+  cardIndex = -1,
   now = Date.now(),
 }) {
   if (!CURSOR_HEX_TYPES[hexType]) return { applied: false, reason: 'INVALID_HEX_TYPE' };
 
-  const cascade = getCascadeTargets(players, actorId, { requireUnanswered: true });
+  const cascade = getCascadeTargets(players, actorId, { requireUnanswered: true }).filter(
+    (p) => cardIndex < 0 || (p.hexCooldownCard ?? -1) < cardIndex,
+  );
   if (stickyTargetId) {
     const pinnedIdx = cascade.findIndex((p) => p.id === stickyTargetId);
     if (pinnedIdx > 0) {
@@ -1106,7 +1173,7 @@ export function resolveCursorHex({
     }
   }
 
-  // Prefer an unanswered opponent who does not already have an active (unexpired) hex
+  // Prefer an unanswered, non-cooldown opponent who does not already have an active hex
   const target =
     cascade.find((p) => !p.cursorHex || p.cursorHex.until <= now) ??
     cascade[0] ??
@@ -1118,11 +1185,13 @@ export function resolveCursorHex({
     type: hexType,
     until: now + CURSOR_HEX_DURATION_MS,
   };
+  const hexCooldownCard = cardIndex >= 0 ? cardIndex + 1 : -1;
 
   return {
     applied: true,
     targetId: target.id,
     cursorHex,
+    hexCooldownCard,
   };
 }
 
@@ -1208,8 +1277,219 @@ export function stepOverclockHeat(player, rng = Math.random) {
 }
 
 /** Prompt 5: Level 2 Immunity [Let It Hit] net-gain check when a steal shifts multiplier tier. */
-export function shouldPromptLetItHit({ playerScore, stealAmount, currentMaxMult, postStealMaxMult, expectedBasePts = 100 }) {
+export function shouldPromptLetItHit({ playerScore, stealAmount, currentMaxMult, postStealMaxMult, expectedBasePts = 100, spread = 0 }) {
   if (postStealMaxMult <= currentMaxMult) return { worthTaking: false, netGain: -stealAmount };
   const projectedGain = Math.round(expectedBasePts * (postStealMaxMult - currentMaxMult)) - stealAmount;
-  return { worthTaking: projectedGain > 0, netGain: projectedGain };
+  const meetsThreshold = spread > 0
+    ? projectedGain >= Math.max(40, Math.round(spread * 0.15)) && projectedGain > 2 * stealAmount
+    : projectedGain > 0;
+  return { worthTaking: meetsThreshold, netGain: projectedGain };
 }
+
+// --- v2 Additional Perks: SPIN_ALL, RANDOM_SPIN_FATE, PREDATORY_LENDER ---
+
+/** SPIN_ALL (Table Roulette): lists every unanswered active rival who gets an instant cooldown-free spin. */
+export function getSpinAllTargets(players = [], actorId) {
+  return players.filter(
+    (p) => p.id !== actorId && p.role === 'player' && (p.choice === null || p.choice === undefined),
+  );
+}
+
+/** RANDOM_SPIN_FATE: assigns secret target spin #1..#4 per rival for the chosen perk next card. */
+export function buildRandomSpinFate(ownerId, perk, rivals = [], rng = Math.random) {
+  const targets = {};
+  for (const r of rivals) {
+    if (r.id === ownerId || r.role !== 'player') continue;
+    targets[r.id] = 1 + Math.floor(rng() * 4); // spin #1..#4
+  }
+  return {
+    ownerId,
+    perk,
+    targets,
+    broadcast: true,
+  };
+}
+
+/** PREDATORY_LENDER (score > 0 required): transfers real points as a forced 20% debt loan. */
+export function resolvePredatoryLender({ players = [], lenderId, spread = 0, stickyTargetId = null }) {
+  const lender = players.find((p) => p.id === lenderId);
+  if (!lender || (lender.score ?? 0) <= 0) {
+    return { applied: false, reason: 'INSUFFICIENT_SCORE' };
+  }
+  const cascade = getCascadeTargets(players, lenderId);
+  if (stickyTargetId) {
+    const idx = cascade.findIndex((p) => p.id === stickyTargetId);
+    if (idx > 0) {
+      const [pinned] = cascade.splice(idx, 1);
+      cascade.unshift(pinned);
+    }
+  }
+  const borrower = cascade[0];
+  if (!borrower) return { applied: false, reason: 'NO_TARGET' };
+  const principal = Math.min(lender.score, Math.max(25, Math.round(spread * 0.25)));
+  if (principal <= 0) return { applied: false, reason: 'ZERO_PRINCIPAL' };
+  return {
+    applied: true,
+    lenderId,
+    borrowerId: borrower.id,
+    principal,
+  };
+}
+
+// --- v2 Complete Horror Mode Loop (per-player + room-compatible helpers) ---
+
+/** Maps live Horror state to compact Doom-style mugshot integer (0..4). */
+export function computeMugshotStateCode({
+  activePeekSide = 'none',
+  lanternPct = 100,
+  overclockHeat = 40,
+  hitOrBlackout = false,
+} = {}) {
+  if (hitOrBlackout) return 4;
+  if (activePeekSide === 'left') return 1;
+  if (activePeekSide === 'right') return 2;
+  if (overclockHeat >= 80 || lanternPct < 25) return 3;
+  return 0;
+}
+
+/** Card escalation schedule for Horror Mode (1-3: 1 slow edge; 4-7: 2 med-fast; 8-10: 2 fast). */
+export function getHorrorEscalation(round = 1) {
+  if (round <= 3) return { activeEdges: 1, minSpawnMs: 3200, maxSpawnMs: 4800, lingerMs: 8500 };
+  if (round <= 7) return { activeEdges: 2, minSpawnMs: 2400, maxSpawnMs: 3800, lingerMs: 7000 };
+  return { activeEdges: 2, minSpawnMs: 1600, maxSpawnMs: 2800, lingerMs: 5500 };
+}
+
+/**
+ * Applies a v2 Horror Mode event to a player (never eliminates; Reveal phase freezes all drain/peeks/jumpscares).
+ * Events: SLOT_SPIN, WRONG_ANSWER, BOMB_HIT, HESITATION_TICK, RIGHT_ANSWER, PADDLE_PARRY,
+ *         VALID_EDGE_TAP, EMPTY_EDGE_TAP, STAGE2_BREAKDOWN.
+ */
+export function applyHorrorEvent(player, {
+  phase = 'question',
+  event,
+  answerMs = 10000,
+  deltaMs = 0,
+  now = Date.now(),
+  rng = Math.random,
+} = {}) {
+  if (!player?.hasHorrorVow) return { applied: false, paused: false };
+  if (phase === 'reveal') {
+    player.activePeekSide = 'none';
+    return { applied: false, paused: true, lanternPct: player.lanternPct ?? 100, blackoutTriggered: false };
+  }
+
+  let lantern = clamp(player.lanternPct ?? 100, 0, 100);
+  let blackoutTriggered = false;
+  let jumpscare = false;
+  let recoiled = false;
+
+  switch (event) {
+    case 'SLOT_SPIN': {
+      const drain = 10 + Math.floor(rng() * 6); // -10..-15%
+      lantern = clamp(lantern - drain, 0, 100);
+      break;
+    }
+    case 'WRONG_ANSWER': {
+      const drain = player.hasVow2Active ? 35 : 25;
+      lantern = clamp(lantern - drain, 0, 100);
+      break;
+    }
+    case 'BOMB_HIT': {
+      lantern = clamp(lantern - 25, 0, 100);
+      break;
+    }
+    case 'HESITATION_TICK': {
+      const drain = (deltaMs / 1000) * 3;
+      lantern = clamp(Math.round((lantern - drain) * 100) / 100, 0, 100);
+      break;
+    }
+    case 'RIGHT_ANSWER': {
+      const fast = answerMs < HORROR_FAST_ANSWER_MS;
+      lantern = clamp(lantern + 20 + (fast ? 10 : 0), 0, 100);
+      if (fast) {
+        player.activePeekSide = 'none';
+        recoiled = true;
+      }
+      break;
+    }
+    case 'PADDLE_PARRY': {
+      lantern = clamp(lantern + 10, 0, 100);
+      break;
+    }
+    case 'VALID_EDGE_TAP': {
+      lantern = clamp(lantern + 15, 0, 100);
+      player.activePeekSide = 'none';
+      player.silenceUntil = now + HORROR_SILENCE_MS;
+      recoiled = true;
+      break;
+    }
+    case 'EMPTY_EDGE_TAP': {
+      lantern = clamp(lantern - 5, 0, 100);
+      break;
+    }
+    case 'STAGE2_BREAKDOWN': {
+      jumpscare = true;
+      player.mugshotState = 4;
+      player.horrorBlackoutUntil = now + 800;
+      break;
+    }
+    default:
+      break;
+  }
+
+  if (lantern <= 0) {
+    blackoutTriggered = true;
+    jumpscare = true;
+    player.horrorBonusCanceled = true;
+    player.horrorBlackoutUntil = now + 1200;
+    player.mugshotState = 4;
+    lantern = LANTERN_BLACKOUT_RESET;
+  } else if (!jumpscare) {
+    player.mugshotState = computeMugshotStateCode({
+      activePeekSide: player.activePeekSide ?? 'none',
+      lanternPct: lantern,
+      overclockHeat: player.overclockHeat ?? 40,
+      hitOrBlackout: false,
+    });
+  }
+
+  player.lanternPct = lantern;
+  return {
+    applied: true,
+    paused: false,
+    lanternPct: lantern,
+    blackoutTriggered,
+    jumpscare,
+    recoiled,
+    mugshotState: player.mugshotState,
+    silenceUntil: player.silenceUntil ?? 0,
+  };
+}
+
+/** v2 Overclock Stage 2 Breakdown resolver (wipes round perks, breaks slot 2 rounds, Vow 3 resets mult to 1.0x). */
+export function triggerStage2Breakdown(player, now = Date.now()) {
+  if (!player) return { triggered: false };
+  player.breakdownRoundsLeft = 2;
+  player.slotLockedCard = true;
+  player.activePerk = null;
+  player.overclockHeat = OVERCLOCK_BASE_HEAT;
+  const vow3Reset = Boolean(player.hasVow3AllIn);
+  if (vow3Reset) {
+    player.roundMultiplier = 1.0;
+    player.hasVow3AllIn = false;
+  }
+  let jumpscare = false;
+  if (player.hasHorrorVow) {
+    player.mugshotState = 4;
+    player.horrorBlackoutUntil = now + 800;
+    jumpscare = true;
+  }
+  return {
+    triggered: true,
+    breakdownRoundsLeft: 2,
+    vow3Reset,
+    roundMultiplier: player.roundMultiplier ?? 1.0,
+    jumpscare,
+  };
+}
+

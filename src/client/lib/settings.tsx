@@ -13,9 +13,9 @@ export const THEMES: { id: Theme; label: string }[] = [
 ];
 
 export const DIRECTIONS: { id: Direction; label: string; hint: string }[] = [
-  { id: "zh2ja", label: "I know Chinese → guess Japanese", hint: "See a Japanese word, pick its Japanese meaning." },
-  { id: "ja2zh", label: "I know Japanese → guess Chinese", hint: "See a Chinese word, pick its Chinese meaning." },
-  { id: "en", label: "I know neither (English)", hint: "No readings, no help. On every card the game picks at random whether you guess the Japanese or the Chinese meaning. This is the control group, scored on its own leaderboard." },
+  { id: "zh2ja", label: "Chinese", hint: "You know Chinese — guess the Japanese meaning." },
+  { id: "ja2zh", label: "Japanese", hint: "You know Japanese — guess the Chinese meaning." },
+  { id: "en", label: "Neither", hint: "Play in English — guess either language." },
 ];
 export type Settings = { name: string; lang: Lang; voice: string; theme: Theme; muted: boolean; dir: Direction; forceCloud: boolean; hostTone: HostTone };
 const DEFAULT: Settings = { name: "", lang: "en", voice: "", theme: "felt", muted: false, dir: "zh2ja", forceCloud: false, hostTone: "clean" };

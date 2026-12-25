@@ -10,7 +10,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
-import { getShareData } from '@devvit/web/client';
+import { getShareData } from './lib/devvit-shim';
 import { routeTree } from './routeTree.gen';
 import { OPEN_DAILY_KEY } from './lib/daily';
 

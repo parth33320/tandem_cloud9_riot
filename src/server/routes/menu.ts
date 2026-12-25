@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
-import type { UiResponse } from '@devvit/web/shared';
-import { context, redis } from '@devvit/web/server';
+import type { UiResponse } from '../devvit-shared';
+import { context, redis } from '../devvit-shim';
 import { createPost } from '../post';
 
 export const menu = new Hono();

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { connectRealtime, disconnectRealtime } from "@devvit/web/client";
+import { connectRealtime, disconnectRealtime } from "./devvit-shim";
 import { WORDS, type Word } from "./words";
 import type { HintKind } from "./hints";
 import { setFor, type Direction, type OptionSet } from "./content";
@@ -50,6 +50,14 @@ export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | 
   rematchCredit?: boolean | undefined;
   /** Prompt 5: Let It Hit intercept prompt (steal bracket). */
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;
+  /** v2 Anti-Sandbagging & Selective Nen Vows */
+  cleanKnowledgeTotal?: number | undefined;
+  hasHorrorVow?: boolean | undefined;
+  hasVow2Active?: boolean | undefined;
+  hasVow3AllIn?: boolean | undefined;
+  nextCardOverclockBoost?: number | undefined;
+  fatePendingOwner?: boolean | undefined;
+  mugshotStateCode?: number | undefined;
 };
 type ItemEvent =
   | { kind: "bomb"; from: string; fromId: string; to: string; toId: string; blocked: boolean; hitId: string | null; ms: number }
@@ -132,6 +140,11 @@ export type RoomState = {
   recallAssembly?: { enabled: boolean; targetLength: number; tiles: string[] } | null | undefined;
   /** Prompt 5: [Let It Hit] intercept prompt. */
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;
+  /** v2 Horror compact mugshot integer (0..4) & fate broadcast */
+  mugshotStateCode?: number | undefined;
+  silenceUntil?: number | undefined;
+  horrorBlackoutUntil?: number | undefined;
+  fateBroadcastMsg?: string | null | undefined;
 };
 /** One seat's Bell-Curve tier (Pass 3; see src/server/room-logic.js). */
 export type BellTierInfo = {
@@ -167,6 +180,7 @@ export const seatChannel = (code: string, playerId: string) => `tandem_${safe(co
 async function call<T>(path: string, method: "GET" | "POST", body?: unknown, keepalive = false): Promise<T> {
   const r = await fetch(`${API_URL}/api${path}`, {
     method,
+    credentials: "include",
     ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     ...(keepalive && { keepalive: true }),
   });
@@ -176,9 +190,10 @@ async function call<T>(path: string, method: "GET" | "POST", body?: unknown, kee
 }
 
 /** Creates a room on the server and returns its code.
- *  `practice` (logged in) deals the words you keep missing. */
-export async function createRoom({ practice = false } = {}): Promise<string> {
-  return (await call<{ code: string }>("/rooms", "POST", { practice })).code;
+ *  `practice` (logged in) deals the words you keep missing.
+ *  `horrorMode` enables the minimalist edge-peek Horror Mode layer. */
+export async function createRoom({ practice = false, horrorMode = false } = {}): Promise<string> {
+  return (await call<{ code: string }>("/rooms", "POST", { practice, horrorMode })).code;
 }
 /** Looks a room up before joining. */
 export async function findRoom(code: string): Promise<{ exists: boolean; phase?: string }> {
@@ -380,9 +395,46 @@ export function useRoom(code: string, me: Player) {
     revealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void send("reveal-action", patch),
     usePerk: () => void send("perk/use"),
     // Pass 4/5: spin a slot perk, throw a falling bomb at a lane, move your paddle.
-    spinSlot: () => void send("spin"),
+    spinSlot: () => {
+      void fetch(`${API_URL}/api/rooms/${encodeURIComponent(code.toUpperCase())}/spin`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerId: me.id }),
+      })
+        .then(async (r) => {
+          const data = (await r.json().catch(() => ({}))) as {
+            state?: RoomState;
+            spinResult?: { perk?: string; newMult?: number; stolen?: number; refundedOnCard10?: boolean; bonusPts?: number };
+            error?: string;
+          };
+          if (!r.ok) {
+            if (data.error) toast.error(data.error);
+            return;
+          }
+          if (data.state) setState((prev) => ({ ...prev, ...data.state! }));
+          const res = data.spinResult;
+          if (res?.perk) {
+            const label = res.perk.replace(/_/g, " ");
+            const extra =
+              res.newMult ? ` (${res.newMult.toFixed(1)}x)` :
+              res.stolen ? ` (+${res.stolen} pts)` :
+              res.refundedOnCard10 && res.bonusPts ? ` (+${res.bonusPts} pts)` :
+              "";
+            toast(`🎰 ${label}${extra}`);
+          }
+        })
+        .catch(() => {});
+    },
     fireBomb: (lanePct: number) => void send("bomb/fire", { lanePct }),
-    movePaddle: (lanePct: number) => void send("paddle", { lanePct }),
+    movePaddle: (lanePct: number) => {
+      void fetch(`${API_URL}/api/rooms/${encodeURIComponent(code.toUpperCase())}/paddle`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerId: me.id, lanePct }),
+      }).catch(() => {});
+    },
     // Ink washes off when the card changes.
     ink: state.phase === "question" ? ink : null,
     throwBomb: (targetId: string) => void send("bomb", { targetId }),
@@ -392,8 +444,30 @@ export function useRoom(code: string, me: Player) {
     react: (emoji: string) => void send("react", { emoji }),
     // Prompt 3: Horror Mode Amnesia Peek.
     horrorPeek: (side: "left" | "right" | null) => void send("horror-peek", { side }),
-    // Prompt 5: Overclock rapid spin.
-    overclockSpin: () => void send("overclock"),
+    // Prompt 5 + v2: Overclock rapid spin (rolls a perk & tracks heat / hazard bomb).
+    overclockSpin: () => {
+      void fetch(`${API_URL}/api/rooms/${encodeURIComponent(code.toUpperCase())}/overclock`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerId: me.id }),
+      })
+        .then(async (r) => {
+          const data = (await r.json().catch(() => ({}))) as {
+            state?: ServerState;
+            spinResult?: { perk?: string; newMult?: number; stolen?: number };
+            heatResult?: { heatPct?: number; overheated?: boolean };
+          };
+          if (data.state) apply(data.state);
+          if (data.heatResult?.overheated) toast.error("OVERHEATED! Hazard bomb incoming!");
+          else if (data.spinResult?.perk) toast(`⚡ Overclock: ${data.spinResult.perk.replace(/_/g, " ")}`);
+        })
+        .catch(() => {});
+    },
+    // v2 Selective Nen Vows & Random-Spin Fate
+    toggleVow2: (active: boolean) => void send("vow2", { active }),
+    toggleVow3: (active: boolean) => void send("vow3", { active }),
+    assignFate: (perk: string) => void send("fate", { perk }),
     // Prompt 5: Reveal chaos vote (0-5).
     castRevealVote: (vote: number) => void send("reveal-vote", { vote }),
     // Prompt 5: Level 2 Immunity toggle.

@@ -14,7 +14,7 @@ export async function api<T>(path: string, { method = "GET", body }: { method?: 
   try {
     const headers: Record<string, string> = {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    r = await fetch(`${API_URL}/api${path}`, { method, headers, ...(body !== undefined && { body: JSON.stringify(body) }) });
+    r = await fetch(`${API_URL}/api${path}`, { method, credentials: "include", headers, ...(body !== undefined && { body: JSON.stringify(body) }) });
   } catch {
     throw new ApiError("Couldn't reach the game server. Check your connection and try again.", 0);
   }
