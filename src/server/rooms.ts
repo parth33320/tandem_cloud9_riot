@@ -8,6 +8,13 @@ import { Hono } from 'hono';
 import { context, realtime, redis } from '@devvit/web/server';
 // Plain JS module shared with the original server.
 import * as logic from './room-logic.js';
+import {
+  EXTENDED_PERKS, ROUND_MS, SLOT_COOLDOWN_MS, MAX_ACTIVE_BOMBS,
+  computeLobbyBellCurve, getScaledShopPrice, computeSpeedMultiplier, computeBellCurveCardPoints,
+  resolveCumulativeMultiplier, resolveMicroScoreSteal, resolveTimeSteal,
+  resolveShortBet, resolveGamblersLink, resolveMarginLeverage, settleRoundEconomy,
+  enqueueFallingBomb, promoteQueuedBombs, resolveBombWave,
+} from './room-logic.js';
 import { WORDS, dealRound, dealWord } from '../client/lib/content';
 import type { Word } from '../client/lib/words';
 import { getJSON, mutateJSON, Conflict } from './store';
@@ -39,7 +46,7 @@ type L = {
 };
 const R = logic as unknown as L;
 
-const ROUND_MS = 20000, READ_CAP_MS = 25000, TOTAL = 10, LEAD_MS = 1500; // TOTAL must match TOTAL_ROUNDS in src/client/lib/room.ts (daily challenges use DAILY_CARDS)
+const READ_CAP_MS = 25000, TOTAL = 10, LEAD_MS = 1500; // TOTAL must match TOTAL_ROUNDS in src/client/lib/room.ts (daily challenges use DAILY_CARDS)
 /** A seat counts as "at the table" if it sent a heartbeat this recently (seats beat every 4 s). */
 const ONLINE_MS = 15000;
 /** Rooms are forgotten a day after their last change. */
@@ -67,6 +74,20 @@ type Seat = {
   /** Connected at the last check (room-logic.js reads `socketId`; it is set from this). */
   online: boolean;
   socketId?: string | null;
+  /** Pass 4: live Bell-Curve multiplier and margin debt. */
+  roundMultiplier?: number;
+  marginDebt?: number;
+  /** Pass 4: slot spin bookkeeping (lastSpinAt, cooldown and next-card time penalties). */
+  lastSpinAt?: number;
+  nextCardTimePenaltyMs?: number;
+  personalDeadline?: number;
+  /** Pass 5: falling bomb shield / immunity flags. */
+  hasShield?: boolean;
+  level2ImmunityActive?: boolean;
+  /** Pass 5: ink (4s click-through) until when this seat was hit by a falling bomb. */
+  inkUntil?: number;
+  freeHintAvailable?: boolean;
+  freeEliminateAvailable?: boolean;
 };
 type Msg = { id: string; name: string; text: string; channel: 'players' | 'spectators' };
 type Stored = {
@@ -93,6 +114,20 @@ type Stored = {
   stickyLockOn?: Record<string, string | null>;
   /** Phase 1: each player's Team-Up ally (playerId -> allyId), sticky across rounds. */
   stickyTeamUp?: Record<string, string | null>;
+  /** Pass 4: overtime gained from Time Steal slot perks (ms). */
+  overtimeMs?: number;
+  /** Pass 4/5: global falling bombs (active, capped at MAX_ACTIVE_BOMBS) and the overflow queue. */
+  bombState?: { active: Array<Record<string, any>>; queue: Array<Record<string, any>> };
+  /** Pass 5: each seat's paddle lane position (0-100). */
+  paddlePositions?: Record<string, number>;
+  /** Pass 4: open short bets (cascading puts). */
+  shortBets?: Array<Record<string, any>>;
+  /** Pass 4: open gambler links. */
+  gamblersLinks?: Array<Record<string, any>>;
+  /** Pass 4: the last round's economy ledger. */
+  lastRoundLedger?: Array<Record<string, any>>;
+  isDaily?: boolean;
+  isSolo?: boolean;
 };
 /** The room as room-logic.js expects it (players in a Map, `done` as a Set). */
 type Room = Omit<Stored, 'players' | 'done'> & { players: Map<string, Seat>; done: Set<string> };
@@ -118,6 +153,7 @@ function newRoom(code: string): Stored {
     deadline: 0, readUntil: 0, reading: false, correct: -1, content: null, done: [], seenIds: [], queue: {}, practiceFor: null,
     heldChat: [], games: 1, v: 1,
     recallIndices: [], timedReveal: false, revealStartedAt: null, revealDeadline: null, stickyLockOn: {}, stickyTeamUp: {},
+    overtimeMs: 0, bombState: { active: [], queue: [] }, paddlePositions: {}, shortBets: [], gamblersLinks: [], lastRoundLedger: [],
   };
 }
 const hydrate = (s: Stored): Room => ({ ...s, players: new Map(s.players.map((p) => [p.id, { ...p, socketId: p.online ? 'live' : null }])), done: new Set(s.done) });
@@ -155,6 +191,11 @@ function publicState(r: Room, viewerId: string | null = null) {
   return {
     v: r.v, code: r.code, phase: r.phase === 'dealing' ? 'waiting' : r.phase, round: r.round, deadline: r.deadline, reading: !!r.reading,
     readUntil: r.readUntil, creatorId: r.creatorId ?? undefined, practice: !!r.practiceFor, total: tot(r), daily: r.daily,
+    // Pass 3/4/5: live Bell-Curve, falling bombs, paddle positions and the round economy ledger.
+    bellCurve: getRoomBellCurve(r) ?? null,
+    bombState: r.bombState ?? { active: [], queue: [] },
+    paddlePositions: r.paddlePositions ?? {},
+    lastRoundLedger: r.lastRoundLedger ?? [],
     // Phase 1: Recall cards, timed Reveal, sticky lock-on / team-up.
     recallIndices: r.recallIndices ?? undefined,
     timedReveal: r.timedReveal ?? undefined,
@@ -202,6 +243,18 @@ function beginClock(r: Room) {
 }
 function endRound(r: Room, fx: Effect[]) {
   if (r.phase !== 'question') return;
+  // Pass 4: settle the round economy (gambler links, short bets, margin debt) before the Reveal.
+  const roundEarningsById: Record<string, number> = {};
+  const correctById: Record<string, boolean> = {};
+  for (const p of r.players.values()) {
+    const right = R.rightFor(r, p);
+    const isCorrect = p.choice !== null && p.choice !== undefined && p.choice === right;
+    correctById[p.id] = isCorrect;
+    let streak = p.streak ?? 0;
+    if (isCorrect) streak = streak + 1;
+    roundEarningsById[p.id] = isCorrect ? R.roundPoints(p.hints, streak, r.round >= tot(r)) : 0;
+  }
+  finalizeLiveRoundEconomy(r, roundEarningsById, correctById);
   r.phase = 'reveal'; r.reading = false; r.deadline = 0; r.readUntil = 0;
   // Phase 1: create the Reveal state (timed 15s mode when enabled, host-advance fallback otherwise).
   // Sticky lock-on / team-up maps carry over from the previous reveal.
@@ -309,6 +362,8 @@ function catchUp(r: Room, fx: Effect[]) {
     if (r.round >= tot(r)) finish(r, fx);
     else startRound(r, r.round + 1, LEAD_MS, [...WORDS]);
   }
+  // Pass 5: resolve falling bombs whose landing time has passed.
+  resolveFallingBombs(r, fx, now);
 }
 
 /** True when a timed Reveal's 15s deadline has passed (deadline-driven; no server timers). */
@@ -360,6 +415,312 @@ async function buildDeck(practiceFor: string | null): Promise<{ pool: Word[]; qu
     R.featuredRounds(picks.length, TOTAL).forEach((round, i) => { if (picks[i]) queue[String(round)] = picks[i]!; });
   }
   return { pool, queue };
+}
+
+// ---- Pass 4 / Pass 5: slot perks, live economy settlement, falling bombs & paddle ----
+
+/** The room's seats as a list (seats are stored in a Map). */
+function seatListOf(room: Record<string, any>): Array<Record<string, any>> {
+  const ps = room.players;
+  if (ps instanceof Map) return Array.from(ps.values()) as Array<Record<string, any>>;
+  if (Array.isArray(ps)) return ps as Array<Record<string, any>>;
+  if (ps && typeof ps === 'object') return Object.values(ps) as Array<Record<string, any>>;
+  return [];
+}
+
+/** A seat by id (seats may be a Map or a plain object). */
+function seatByIdOf(room: Record<string, any>, id: string): Record<string, any> | undefined {
+  return seatListOf(room).find((p) => p.id === id);
+}
+
+/** The current card's 0-based index (cards are 1-based on the client). */
+const cardIndexOf = (room: Record<string, any>) => room.cardIndex ?? (room.round ?? 1) - 1;
+/** The total number of cards in this game (TOTAL for normal games). */
+const totalCardsOf = (room: Record<string, any>) => room.totalCards ?? room.total ?? TOTAL;
+/** True on Card 10 (the last card) of a game. */
+const isCard10Room = (room: Record<string, any>) => cardIndexOf(room) === totalCardsOf(room) - 1;
+
+export function getRoomBellCurve(room: Record<string, any>) {
+  if (room.isDaily || room.isSolo) return null;
+  const list = seatListOf(room);
+  return computeLobbyBellCurve(list as Array<{ id: string; score: number }>);
+}
+
+export function getPlayerItemCost(room: Record<string, any>, playerId: string, basePrice: number) {
+  const curve = getRoomBellCurve(room);
+  if (!curve) return basePrice;
+  return getScaledShopPrice(basePrice, curve.byId[playerId]);
+}
+
+export function calculateAnswerPoints({
+  room,
+  player,
+  baseAndCluePoints = 100,
+  streakBonus = 0,
+  answeredAt = Date.now(),
+}: {
+  room: Record<string, any>;
+  player: Record<string, any>;
+  baseAndCluePoints?: number;
+  streakBonus?: number;
+  answeredAt?: number;
+}) {
+  const isCard10 = isCard10Room(room);
+  const curve = getRoomBellCurve(room);
+
+  if (!curve) {
+    const mult = isCard10 ? 2 : 1;
+    return Math.round((baseAndCluePoints + streakBonus) * mult);
+  }
+
+  const tierInfo = curve.byId[player.id];
+  const maxCap = tierInfo?.maxTierMultiplier ?? 1.0;
+  const liveTierMultiplier = Math.min(maxCap, Math.max(1.0, player.roundMultiplier ?? 1.0));
+
+  const speedMult = computeSpeedMultiplier({
+    baseDeadline: player.personalDeadline ?? room.baseDeadline,
+    answeredAt,
+    roundMs: ROUND_MS,
+    spreadFactor: curve.spreadFactor,
+  });
+
+  return computeBellCurveCardPoints({
+    baseAndCluePoints,
+    streakBonus,
+    isCard10,
+    liveTierMultiplier,
+    speedMult,
+  });
+}
+
+export function executeSlotSpin(room: Record<string, any>, playerId: string, now = Date.now()) {
+  if (room.isDaily || room.isSolo) throw new Error('SLOT_DISABLED_IN_MODE');
+  if (room.phase !== 'question') throw new Error('NOT_IN_QUESTION_PHASE');
+  if (isCard10Room(room)) throw new Error('SLOT_LOCKED_ON_CARD_10');
+
+  const player = seatByIdOf(room, playerId);
+  if (!player) throw new Error('PLAYER_NOT_FOUND');
+  if (player.choice !== null && player.choice !== undefined) throw new Error('ALREADY_ANSWERED');
+
+  const baseDeadline = player.personalDeadline ?? room.baseDeadline;
+  if (baseDeadline && now >= baseDeadline) throw new Error('LOCKED_IN_OVERTIME');
+  if (player.lastSpinAt && now - player.lastSpinAt < SLOT_COOLDOWN_MS) throw new Error('SLOT_COOLDOWN');
+
+  player.lastSpinAt = now;
+  const curve = getRoomBellCurve(room);
+  if (!curve) throw new Error('BELL_CURVE_MISSING');
+  const tierInfo = curve.byId[playerId];
+  const stickyTargetId = room.stickyLockOn?.[playerId] ?? null;
+  const players = seatListOf(room);
+
+  const pool = [
+    EXTENDED_PERKS.CUMULATIVE_MULT,
+    EXTENDED_PERKS.MICRO_STEAL,
+    EXTENDED_PERKS.TIME_STEAL,
+    EXTENDED_PERKS.SHORT_BET,
+    EXTENDED_PERKS.GAMBLERS_LINK,
+    EXTENDED_PERKS.MARGIN_LEVERAGE,
+    EXTENDED_PERKS.DISARM,
+    EXTENDED_PERKS.MIND_PEEK,
+    EXTENDED_PERKS.BODY_DOUBLE,
+    EXTENDED_PERKS.LUCKY_BREAK,
+  ];
+  const rolled = pool[Math.floor(Math.random() * pool.length)] ?? '';
+
+  if (rolled === EXTENDED_PERKS.CUMULATIVE_MULT) {
+    const res = resolveCumulativeMultiplier({
+      currentMult: player.roundMultiplier ?? 1.0,
+      tierInfo,
+    });
+    player.roundMultiplier = res.newMult;
+    return { perk: rolled, ...res };
+  }
+
+  if (rolled === EXTENDED_PERKS.MICRO_STEAL) {
+    const res = resolveMicroScoreSteal({
+      players,
+      thiefId: playerId,
+      bellCurve: curve,
+      stickyTargetId,
+    });
+    if (res.victimId && res.stolen > 0) {
+      const victim = seatByIdOf(room, res.victimId);
+      if (victim) {
+        victim.score -= res.stolen;
+        player.score += res.stolen;
+      }
+    }
+    return { perk: rolled, ...res };
+  }
+
+  if (rolled === EXTENDED_PERKS.TIME_STEAL) {
+    const res = resolveTimeSteal({
+      players,
+      thiefId: playerId,
+      baseDeadline: room.baseDeadline,
+      currentOvertimeMs: room.overtimeMs ?? 0,
+      now,
+      stickyTargetId,
+    });
+    if (res.applied && res.targetId) {
+      room.overtimeMs = res.newOvertimeMs;
+      const target = seatByIdOf(room, res.targetId);
+      if (res.mode === 'LIVE_CLOCK') {
+        if (target && res.targetPersonalDeadline !== undefined) target.personalDeadline = res.targetPersonalDeadline;
+      } else {
+        if (target && res.nextCardTimePenaltyMs !== undefined) target.nextCardTimePenaltyMs = res.nextCardTimePenaltyMs;
+      }
+    }
+    return { perk: rolled, ...res };
+  }
+
+  if (rolled === EXTENDED_PERKS.SHORT_BET) {
+    room.shortBets = room.shortBets ?? [];
+    const res = resolveShortBet({
+      players,
+      bettorId: playerId,
+      existingShorts: room.shortBets,
+      spread: curve.spread,
+      stickyTargetId,
+    });
+    if (res.applied && res.bet) {
+      room.shortBets.push(res.bet);
+    }
+    return { perk: rolled, ...res };
+  }
+
+  if (rolled === EXTENDED_PERKS.GAMBLERS_LINK) {
+    room.gamblersLinks = room.gamblersLinks ?? [];
+    const res = resolveGamblersLink({
+      players,
+      ownerId: playerId,
+      existingLinks: room.gamblersLinks,
+      stickyTargetId,
+    });
+    if (res.applied && res.link) {
+      room.gamblersLinks.push(res.link);
+    }
+    return { perk: rolled, ...res };
+  }
+
+  if (rolled === EXTENDED_PERKS.MARGIN_LEVERAGE) {
+    const res = resolveMarginLeverage({
+      player,
+      spread: curve.spread,
+      tierInfo,
+    });
+    if (res.applied) {
+      player.score += res.borrowedAmount;
+      player.marginDebt = res.newDebt;
+      player.freeHintAvailable = true;
+      if (res.grantEliminate) player.freeEliminateAvailable = true;
+    }
+    return { perk: rolled, ...res };
+  }
+
+  player.activePerk = rolled;
+  return { perk: rolled, storedInSlot: true };
+}
+
+export function finalizeLiveRoundEconomy(
+  room: Record<string, any>,
+  roundEarningsById: Record<string, number>,
+  correctById: Record<string, boolean>,
+) {
+  const curve = getRoomBellCurve(room);
+  if (!curve) return [];
+
+  const isCard10 = isCard10Room(room);
+  const players: Record<string, Record<string, any>> = {};
+  for (const p of seatListOf(room)) players[p.id] = p;
+
+  const ledger = settleRoundEconomy({
+    players,
+    roundEarningsById,
+    correctById,
+    shortBets: room.shortBets ?? [],
+    gamblersLinks: room.gamblersLinks ?? [],
+    bellCurve: curve,
+    isCard10,
+  });
+
+  room.shortBets = [];
+  room.gamblersLinks = [];
+  room.overtimeMs = 0;
+  for (const p of Object.values(players)) {
+    p.roundMultiplier = 1.0;
+  }
+
+  room.lastRoundLedger = ledger;
+  return ledger;
+}
+
+/** Resolve falling bombs whose landing time has passed, per the Pass 5 wave rules. */
+function resolveFallingBombs(r: Room, fx: Effect[], now: number) {
+  const bombState = r.bombState ?? { active: [], queue: [] };
+  const due = (bombState.active ?? []).filter((b) => now >= (b?.landAt ?? 0));
+  if (due.length === 0) return;
+
+  const players = Array.from(r.players.values()) as Array<Record<string, any>>;
+  const curve = getRoomBellCurve(r);
+  const paddlePositions = r.paddlePositions ?? {};
+
+  // Bombs that have not landed yet stay active; the resolved ones are dropped.
+  let state: { active: Array<Record<string, any>>; queue: Array<Record<string, any>> } = {
+    active: (bombState.active ?? []).filter((b) => now < (b?.landAt ?? 0)),
+    queue: [...(bombState.queue ?? [])],
+  };
+
+  for (const bomb of due) {
+    const res = resolveBombWave({
+      bomb,
+      players,
+      bellCurve: curve,
+      paddlePositions,
+      isCard10: isCard10Room(r),
+      now,
+    });
+    if (res.outcome === 'HIT_CARDS') {
+      for (const id of res.inkedIds) {
+        const p = r.players.get(id);
+        if (p) p.inkUntil = now + logic.INK_DURATION_MS;
+        const victim = r.players.get(id);
+        const thrower = r.players.get(bomb.throwerId);
+        fx.push(() => push(tableChannel(r.code), {
+          t: 'item',
+          e: { kind: 'bomb', from: thrower?.name ?? bomb.throwerId, fromId: bomb.throwerId, to: victim?.name ?? id, toId: id, blocked: false, hitId: id, ms: logic.INK_DURATION_MS },
+        }));
+      }
+      for (const id of res.brokenShieldIds) {
+        const p = r.players.get(id);
+        if (p) p.hasShield = false;
+      }
+    } else if (res.outcome === 'SHIELD_BLOCK') {
+      for (const id of res.brokenShieldIds) {
+        const p = r.players.get(id);
+        if (p) p.hasShield = false;
+      }
+    } else if (res.outcome === 'PADDLE_PARRY') {
+      if (res.reboundBomb) {
+        const rb = res.reboundBomb;
+        state = enqueueFallingBomb(state, {
+          id: rb.id,
+          throwerId: rb.throwerId,
+          lanePct: rb.lanePct ?? 50,
+          bounceCount: rb.bounceCount ?? 0,
+          fallSec: rb.fallSec ?? 2.4,
+        }, now);
+      }
+      if (res.selfCatchThrowerId) {
+        const p = r.players.get(res.selfCatchThrowerId);
+        if (p) {
+          p.score += res.selfCatchBonus ?? 0;
+          p.lastSpinAt = 0;
+        }
+      }
+    }
+  }
+  r.bombState = promoteQueuedBombs(state, now);
 }
 
 // ---- HTTP routes -----------------------------------------------------------------------
@@ -589,7 +950,7 @@ rooms.post('/:code/bomb', async (c) => {
     if (!p || !t || !R.canBomb(r, p, t)) return false;
     p.score -= R.ITEM_COST.bomb; p.bombRound = r.round; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
     const blocked = !!t.shield, hit = R.bombHits(p, t);
-    if (blocked) t.shield = false;
+    if (blocked) { t.shield = false; t.hasShield = false; }
     const e = { kind: 'bomb', from: p.name, fromId: p.id, to: t.name, toId: t.id, blocked, hitId: hit?.id ?? null, ms: R.INK_MS };
     fx.push(() => push(tableChannel(code), { t: 'item', e }));
   })).state });
@@ -600,7 +961,7 @@ rooms.post('/:code/shield', async (c) => {
   return c.json({ state: (await withRoom(code, id, (r, fx) => {
     const p = r.players.get(id);
     if (!p || !R.canShield(r, p)) return false;
-    p.score -= R.ITEM_COST.shield; p.shield = true; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
+    p.score -= R.ITEM_COST.shield; p.shield = true; p.hasShield = true; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
     const e = { kind: 'shield', from: p.name, fromId: p.id };
     fx.push(() => push(tableChannel(code), { t: 'item', e }));
   })).state });
@@ -675,7 +1036,7 @@ rooms.post('/:code/perk/use', async (c) => {
       const res = R.resolveDisarm(target, (r.round ?? 1) - 1);
       if (!res.applied) return false;
       Object.assign(target, res.playerPatch ?? {});
-      if (res.disarmedItem === 'SHIELD') target.shield = false;
+      if (res.disarmedItem === 'SHIELD') { target.shield = false; target.hasShield = false; }
       else if (target.bombRound === undefined || target.bombRound !== r.round) target.bombRound = r.round;
       p.activePerk = null;
       return true;
@@ -685,6 +1046,54 @@ rooms.post('/:code/perk/use', async (c) => {
     p.activePerk = null;
     target.mindPeekFlash = { targetId: res.targetId!, peekedChoice: res.peekedChoice!, expiresAt: res.expiresAt! };
     return true;
+  })).state });
+});
+
+// Pass 4: Spin Slot — roll a random slot perk for this seat (POST /:code/spin).
+rooms.post('/:code/spin', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  try {
+    return c.json({ state: (await withRoom(code, id, (r) => {
+      executeSlotSpin(r, id, Date.now());
+    })).state });
+  } catch (e) {
+    if (e instanceof HttpError || e instanceof Conflict) throw e;
+    throw new HttpError(400, e instanceof Error ? e.message : String(e));
+  }
+});
+
+// Pass 5: throw a falling bomb at a lane (POST /:code/bomb/fire).
+rooms.post('/:code/bomb/fire', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  const lanePct = Number(b['lanePct']);
+  if (!Number.isFinite(lanePct)) throw new HttpError(400, 'lanePct is required');
+  try {
+    return c.json({ state: (await withRoom(code, id, (r) => {
+      if (r.isDaily || r.isSolo) throw new HttpError(400, 'BOMB_DISABLED_IN_MODE');
+      if (r.phase !== 'question') throw new HttpError(400, 'NOT_IN_QUESTION_PHASE');
+      if (!r.players.get(id)) throw new HttpError(400, 'PLAYER_NOT_FOUND');
+      const curve = getRoomBellCurve(r);
+      if (!curve) throw new HttpError(400, 'BELL_CURVE_MISSING');
+      const tierInfo = curve.byId[id];
+      if (!tierInfo) throw new HttpError(400, 'PLAYER_NOT_IN_CURVE');
+      const bombState = r.bombState ?? { active: [], queue: [] };
+      const res = enqueueFallingBomb(bombState, { throwerId: id, lanePct: Math.max(0, Math.min(100, lanePct)), fallSec: tierInfo.bombFallSec ?? 2.4 }, Date.now());
+      r.bombState = res;
+    })).state });
+  } catch (e) {
+    if (e instanceof HttpError || e instanceof Conflict) throw e;
+    throw new HttpError(400, e instanceof Error ? e.message : String(e));
+  }
+});
+
+// Pass 5: move your paddle to a lane position (POST /:code/paddle).
+rooms.post('/:code/paddle', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  const lanePct = Number(b['lanePct']);
+  return c.json({ state: (await withRoom(code, id, (r) => {
+    if (!r.players.get(id)) return false;
+    r.paddlePositions = r.paddlePositions ?? {};
+    r.paddlePositions[id] = Number.isFinite(lanePct) ? Math.max(0, Math.min(100, lanePct)) : 50;
   })).state });
 });
 
