@@ -440,10 +440,16 @@ const totalCardsOf = (room: Record<string, any>) => room.totalCards ?? room.tota
 /** True on Card 10 (the last card) of a game. */
 const isCard10Room = (room: Record<string, any>) => cardIndexOf(room) === totalCardsOf(room) - 1;
 
-export function getRoomBellCurve(room: Record<string, any>) {
+/** The shape the Pass 3 bell curve exposes (room-logic.js is untyped). */
+type BellCurveData = {
+  mean: number; stdDev: number; spread: number; spreadFactor: number;
+  byId: Record<string, any>;
+};
+
+export function getRoomBellCurve(room: Record<string, any>): BellCurveData | null {
   if (room.isDaily || room.isSolo) return null;
   const list = seatListOf(room);
-  return computeLobbyBellCurve(list as Array<{ id: string; score: number }>);
+  return computeLobbyBellCurve(list as Array<{ id: string; score: number }>) as unknown as BellCurveData;
 }
 
 export function getPlayerItemCost(room: Record<string, any>, playerId: string, basePrice: number) {
@@ -542,7 +548,7 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
       thiefId: playerId,
       bellCurve: curve,
       stickyTargetId,
-    });
+    } as any);
     if (res.victimId && res.stolen > 0) {
       const victim = seatByIdOf(room, res.victimId);
       if (victim) {
@@ -756,7 +762,7 @@ rooms.post('/daily', async (c) => {
   const code = (n < today ? 'A' : 'D') + (hash(`daily-${n}-${id}`) % 32 ** 6).toString(32).toUpperCase().padStart(6, '0').replace(/[^A-Z0-9]/g, '');
   if (!(await redis.exists(roomKey(code)))) {
     const room = newRoom(code);
-    room.daily = n; room.total = DAILY_CARDS; room.archive = n < today;
+    room.daily = n; room.isDaily = true; room.total = DAILY_CARDS; room.archive = n < today;
     (await dailyDeck(n)).forEach((w, i) => { room.queue[String(i + 1)] = w; });
     // Only the first request creates it, so two taps can't make two different tables.
     await redis.set(roomKey(code), JSON.stringify(room), { expiration: new Date(Date.now() + ROOM_TTL * 1000), nx: true });
