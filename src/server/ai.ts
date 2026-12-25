@@ -9,7 +9,7 @@ import { HttpError } from './data';
 import { getHintByWordKey, warmupHintCache } from './db/hints-dao.js';
 
 // Warm up in-memory hint Map once at module load (non-blocking, safe if DATABASE_URL is unset)
-warmupHintCache('zh-ja').catch((err) => {
+warmupHintCache('ja').catch((err) => {
   console.warn('[hints-dao] Warmup skipped (will use fallback on unseeded words):', err);
 });
 

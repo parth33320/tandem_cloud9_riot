@@ -125,6 +125,10 @@ type Seat = {
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null;
   /** Prompt 6: Cursor Hex applied to this seat (HEAVY_CURSOR or INVERTED_CONTROLS). */
   cursorHex?: { type: 'HEAVY_CURSOR' | 'INVERTED_CONTROLS'; until: number } | null;
+  /** Prompt 2: assembled word submitted on a Recall card (set instead of an option index). */
+  assembledWord?: string | null;
+  /** Prompt 5: consecutive whiffing slot spins (resets each round). */
+  consecutiveSlotWhiffs?: number | undefined;
 };
 type Msg = { id: string; name: string; text: string; channel: 'players' | 'spectators' };
 type Stored = {
@@ -234,7 +238,11 @@ function buildServedCard(r: Room) {
   if (recallIndices.includes(cardIndex)) {
     const cardLike: Record<string, any> = { ...base, prompt: undefined, meaning: undefined };
     const applied = applyRecallPromptIfNeeded(cardLike, cardIndex, recallIndices);
-    return { ...base, prompt: applied.prompt, isRecall: applied.isRecall };
+    const seenWords = (r.seenIds ?? [])
+      .map((id) => WORDS.find((w) => w.id === id)?.form ?? Object.values(r.queue ?? {}).find((w) => w.id === id)?.form)
+      .filter((f): f is string => typeof f === 'string' && f.length > 0);
+    const recallAssembly = logic.buildRecallAssembly(c.word.form, seenWords);
+    return { ...base, prompt: applied.prompt, fillBlankPrompt: applied.prompt, isRecall: applied.isRecall, recallAssembly };
   }
   return base;
 }
@@ -273,6 +281,7 @@ function publicState(r: Room, viewerId: string | null = null) {
     content: r.content ? buildServedCard(r) : undefined,
     correct: r.phase === 'question' ? -1 : r.correct,
     correctZh: r.phase === 'question' || !r.content ? -1 : r.content.zh.correct,
+    raidBoss: r.raidBoss ?? undefined,
     hiddenFrom: r.daily ? undefined : tot(r) - R.HIDE_LAST + 1,
     players: [...r.players.values()].map(({ socketId: _s, accountId, seen: _seen, online, lastReact: _l, ...p }) =>
       Object.assign(R.playerView({ ...p, signedIn: !!accountId, online }, viewerId, hidden), {
@@ -308,7 +317,7 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
     p.personalDeadline = undefined;
     p.disabledChoices = []; p.mindPeekFlash = null;
     p.shieldCooldownUntilCard = undefined; p.inkBombCooldownUntilCard = undefined;
-    p.slotLockedCard = false; p.overclockHeat = 40; p.cursorHex = null;
+    p.slotLockedCard = false; p.overclockHeat = 40; p.cursorHex = null; p.assembledWord = null; p.consecutiveSlotWhiffs = 0;
     if (p.role === 'spectator') p.role = 'player';
     if (r.horrorMode) r.activePeekSide = null;
     // "Know neither" players get a random language on each card. They can't switch, because comparing
@@ -345,8 +354,11 @@ function endRound(r: Room, fx: Effect[]) {
   const roundEarningsById: Record<string, number> = {};
   const correctById: Record<string, boolean> = {};
   for (const p of r.players.values()) {
-    const right = R.rightFor(r, p);
-    const isCorrect = p.choice !== null && p.choice !== undefined && p.choice === right;
+    const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
+    const right = isRecallCard ? null : R.rightFor(r, p);
+    const isCorrect = isRecallCard
+      ? (p.assembledWord ?? '') === (r.content?.word?.form ?? '')
+      : p.choice !== null && p.choice !== undefined && p.choice === right;
     correctById[p.id] = isCorrect;
     let streak = p.streak ?? 0;
     if (isCorrect) streak = streak + 1;
@@ -385,17 +397,20 @@ function endRound(r: Room, fx: Effect[]) {
   for (const p of r.players.values()) {
     if (p.role !== 'player') continue;
     p.played = (p.played ?? 0) + 1;
+    const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
+    const isCorrect = isRecallCard
+      ? (p.assembledWord ?? '') === (r.content?.word?.form ?? '')
+      : p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
     if (live && word && r.content) {
       // Today's "how many got it right / fell for the trap" numbers.
       const zh = p.dir === 'ja2zh' || (p.dir === 'en' && p.lang === 'zh');
       const options = zh ? r.content.zh.options : r.content.options;
       const trapText = word.relation === 'true' ? null : zh ? word.ja : word.zh;
-      const right = p.choice === R.rightFor(r, p);
-      const trap = !right && p.choice !== null && !!trapText && options[p.choice] === trapText;
+      const trap = !isCorrect && p.choice !== null && !!trapText && options[p.choice] === trapText;
       const n = r.daily!, round = r.round;
-      fx.push(() => countCard(n, round, right, trap));
+      fx.push(() => countCard(n, round, isCorrect, trap));
     }
-    if (p.choice === R.rightFor(r, p)) {
+    if (isCorrect) {
       p.streak = (p.streak ?? 0) + 1; p.bestStreak = Math.max(p.bestStreak ?? 0, p.streak);
       p.gain = roundEarningsById[p.id] ?? 0;
       p.score += p.gain; p.correct = (p.correct ?? 0) + 1;
@@ -742,7 +757,33 @@ export function executeSlotSpin(room: Record<string, any>, playerId: string, now
     EXTENDED_PERKS.BODY_DOUBLE,
     EXTENDED_PERKS.LUCKY_BREAK,
   ];
-  const rolled = pool[Math.floor(Math.random() * pool.length)] ?? '';
+
+  // Prompt 5: 3-miss pity guarantee for last place in slot spins.
+  const isStrictLastPlace = () => {
+    const scores = players.map((p) => p.score ?? 0);
+    const minScore = Math.min(...scores);
+    const maxScore = Math.max(...scores);
+    return players.length >= 2 && maxScore > minScore && (player.score ?? 0) === minScore;
+  };
+
+  // Already rolled? determine whiff first before granting anything.
+  const whiffRate = tierInfo.whiffRate ?? 0;
+  const whiffRng = Math.random();
+  const willWhiff = whiffRng < whiffRate;
+
+  const alreadyWhiffed = (player.consecutiveSlotWhiffs ?? 0) >= 3;
+  const pityGuarantee = willWhiff && isStrictLastPlace() && alreadyWhiffed;
+
+  let rolled = pool[Math.floor(Math.random() * pool.length)] ?? '';
+  if (pityGuarantee) {
+    // Force a non-whiff: any real perk is fine here; keep the roll.
+    player.consecutiveSlotWhiffs = 0;
+  } else if (willWhiff) {
+    player.consecutiveSlotWhiffs = (player.consecutiveSlotWhiffs ?? 0) + 1;
+    return { perk: null, whiff: true };
+  } else {
+    player.consecutiveSlotWhiffs = 0;
+  }
 
   if (rolled === EXTENDED_PERKS.CUMULATIVE_MULT) {
     const res = cumulativeMultiplier({ currentMult: player.roundMultiplier ?? 1.0, tierInfo });
@@ -1060,7 +1101,14 @@ rooms.post('/:code/answer', async (c) => {
     const p = r.players.get(id);
     if (!p || r.phase !== 'question' || p.role !== 'player' || p.choice !== null) return false;
     if (p.personalDeadline && Date.now() >= p.personalDeadline) return false;
-    p.choice = Math.max(0, Math.min(3, Number(b['choice']) | 0));
+    const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
+    if (isRecallCard && typeof b['assembledWord'] === 'string') {
+      // Recall card: player assembles the word from component tiles; compare server-side.
+      p.assembledWord = String(b['assembledWord']);
+      p.choice = -1; // mark answered via word assembly (no option index)
+    } else {
+      p.choice = Math.max(0, Math.min(3, Number(b['choice']) | 0));
+    }
     p.cursorHex = null;
     p.answeredAt = Date.now();
     if (p.dir === 'en' && !p.lang) p.lang = b['lang'] === 'zh' ? 'zh' : 'ja';
@@ -1118,7 +1166,7 @@ rooms.post('/:code/rematch', async (c) => {
     if (r.phase !== 'final' || r.creatorId !== id || r.daily) return false;
     Object.assign(r, { phase: 'waiting', round: 0, content: null, correct: -1, deadline: 0, readUntil: 0, reading: false, heldChat: [], seenIds: [], queue: {}, games: (r.games ?? 1) + 1, recallIndices: R.generateRecallIndices(), timedReveal: false, revealStartedAt: null, revealDeadline: null, stickyLockOn: {}, stickyTeamUp: {}, card10StartScores: {} });
     for (const p of r.players.values()) {
-      Object.assign(p, { score: 0, choice: null, hints: [], hintsTotal: 0, streak: 0, bestStreak: 0, gain: 0, lostStreak: 0, correct: 0, played: 0, shield: false, bombRound: 0, itemsUsed: 0, lang: null, cursorHex: null });
+      Object.assign(p, { score: 0, choice: null, hints: [], hintsTotal: 0, streak: 0, bestStreak: 0, gain: 0, lostStreak: 0, correct: 0, played: 0, shield: false, bombRound: 0, itemsUsed: 0, lang: null, cursorHex: null, assembledWord: null });
       if (p.role === 'spectator') p.role = 'player';
     }
   })).state });

@@ -50,6 +50,8 @@ export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | 
   rematchCredit?: boolean | undefined;
   /** Prompt 5: Let It Hit intercept prompt (steal bracket). */
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;
+  /** Prompt 5: consecutive whiffing slot spins (resets each round). */
+  consecutiveSlotWhiffs?: number | undefined;
 };
 type ItemEvent =
   | { kind: "bomb"; from: string; fromId: string; to: string; toId: string; blocked: boolean; hitId: string | null; ms: number }
@@ -130,8 +132,12 @@ export type RoomState = {
   parallelFuturePreview?: { word: string; isGuaranteedRecall?: boolean; cue?: string; expiresAt: number } | null | undefined;
   /** Prompt 2: Recall Character Assembly for 2+ char Recall words. */
   recallAssembly?: { enabled: boolean; targetLength: number; tiles: string[] } | null | undefined;
+  /** Prompt 2: Fill-in-the-blank prompt for Recall cards. */
+  fillBlankPrompt?: string | null;
   /** Prompt 5: [Let It Hit] intercept prompt. */
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;
+  /** Prompt 6: active Raid Boss. */
+  raidBoss?: { active: boolean; targetId: string; targetName: string; hp: number; maxHp: number; spawnRound: number; attackers: string[] } | null | undefined;
 };
 /** One seat's Bell-Curve tier (Pass 3; see src/server/room-logic.js). */
 export type BellTierInfo = {
@@ -187,7 +193,7 @@ export async function findRoom(code: string): Promise<{ exists: boolean; phase?:
 }
 
 type ServerState = Omit<RoomState, "chat" | "word" | "options" | "drop" | "zh" | "seen"> & {
-  content?: { word: Word; options: string[]; drop: number[]; zh: { options: string[]; drop: number[] } };
+  content?: { word: Word; options: string[]; drop: number[]; zh: { options: string[]; drop: number[] }; recallAssembly?: { enabled: boolean; targetLength: number; tiles: string[] } | null; fillBlankPrompt?: string | null };
   correctZh?: number;
   /** Increases on every change, so an older copy never overwrites a newer one. */
   v?: number;
@@ -249,7 +255,7 @@ export function useRoom(code: string, me: Player) {
         const right = dir === "ja2zh" || (dir === "en" && mine.lang === "zh") ? correctZh : st.correct;
         if (mine.choice !== right) missed = [...(missed ?? []), content.word];
       }
-      return { ...prev, ...rest, seen, missed, word: content?.word, options: content?.options ?? [], drop: content?.drop, zh: content ? { ...content.zh, correct: correctZh ?? -1 } : undefined };
+      return { ...prev, ...rest, seen, missed, word: content?.word, options: content?.options ?? [], drop: content?.drop, zh: content ? { ...content.zh, correct: correctZh ?? -1 } : undefined, fillBlankPrompt: content?.fillBlankPrompt ?? null };
     });
   };
   const addChat = (m: Chat) => {
@@ -402,6 +408,8 @@ export function useRoom(code: string, me: Player) {
     respondLetItHit: (accept: boolean) => void send("immunity/let-it-hit", { accept }),
     // Prompt 2: Submit assembled Recall word.
     submitRecallAssembly: (assembled: string) => void send("answer", { assembled, lang: view }),
+    // Prompt 6: Hit the active Raid Boss.
+    hitRaidBoss: () => void send("raid-hit"),
   };
 }
 

@@ -7,13 +7,13 @@ import { Spinner } from "@/components/Spinner";
 import { useAuth } from "@/lib/auth";
 import { context, showShareSheet } from "@devvit/web/client";
 import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { HandPointer } from "@/components/HandPointer";
 import { Cinematic, RevealFlare } from "@/components/Cinematic";
 import { PageCard } from "@/components/PageCard";
 import { Deck } from "@/components/Deck";
-import { LINES, speak } from "@/lib/host";
+import { LINES, speak, SPICY_EN, CLEAN_OUTRO_REMATCH, type SpeakDelivery, type SpeakResult } from "@/lib/host";
 import { useSettings } from "@/lib/settings";
 import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, REVEAL_BEAT1_SECONDS, SLOT_PERK, SLOT_COOLDOWN_MS, type Ink, type Player, type Reaction, type RoomState, type BellCurve, type BombState } from "@/lib/room";
 import type { Word } from "@/lib/words";
@@ -146,7 +146,7 @@ function RoomPage() {
   const seat = useSeat(code, s.name);
   const name = seat.name || "Guest";
   const me = useMemo(() => ({ id: seat.id, name, dir: s.dir, role: "player" as const, score: 0, choice: null }), [name, seat.id, s.dir]);
-  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk, spinSlot, fireBomb, movePaddle, horrorPeek } = useRoom(code, me);
+  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealMode, revealAction, usePerk, spinSlot, fireBomb, movePaddle, horrorPeek, submitRecallAssembly, hitRaidBoss } = useRoom(code, me);
   const meP = state.players.find((p) => p.id === me.id);
   const now = useNow();
   const isSpectator = meP?.role === "spectator";
@@ -199,7 +199,7 @@ function RoomPage() {
         {(state.phase === "question" || state.phase === "reveal") &&
           (isSpectator
             ? <SpectatorView state={state} meName={name} onChat={sendChat} />
-            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} onSpin={spinSlot} onFireBomb={fireBomb} onMovePaddle={movePaddle} hex={activeHex} />)}
+            : <PlayerView state={state} meId={me.id} meName={name} onChoose={choose} onHint={takeHint} ink={ink} onBomb={throwBomb} onShield={buyShield} onSpin={spinSlot} onFireBomb={fireBomb} onMovePaddle={movePaddle} hex={activeHex} onSubmitRecallAssembly={submitRecallAssembly} hitRaidBoss={hitRaidBoss} />)}
         {state.phase === "reveal" && state.daily && !state.archive && <DailyCardStat day={state.daily} round={state.round} relation={state.word?.relation} />}
         {state.phase === "reveal" && <NextBar state={state} meId={me.id} onNext={next} />}
         {showChat && <PlayerChat chat={state.chat} onSend={sendChat} open={chatOpen} setOpen={setChatOpen} />}
@@ -214,7 +214,53 @@ function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (r
   const { s } = useSettings();
   const L = LINES[s.lang];
   // The card's word is read in the language it's shown in (the Chinese form for Chinese-direction players).
-  const say = (t: string) => speak(t, s.lang, s.voice, s.muted, state.view === "zh" ? "zh" : "ja");
+  const say = useCallback(
+    (text: string, opts: { isBluffOrTease?: boolean; onDone?: () => void } = {}): Promise<SpeakResult> => {
+      if (s.muted) {
+        opts.onDone?.();
+        return Promise.resolve({ ok: false, usedFallback: false });
+      }
+      const secondsLeft = state?.deadline ? Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000)) : undefined;
+      const delivery: SpeakDelivery = {
+        tone: s.hostTone,
+        round: state.round,
+        totalRounds: state.total ?? 10,
+      };
+      if (secondsLeft !== undefined) delivery.secondsLeft = secondsLeft;
+      const p = speak(text, s.lang, s.voice, s.muted, state.view === "zh" ? "zh" : "ja", delivery, opts.isBluffOrTease);
+      opts.onDone?.();
+      return p;
+    },
+    [s.muted, s.hostTone, s.lang, s.voice, state?.deadline, state.round, state.total],
+  );
+
+  // Wire SPICY_EN / CLEAN_OUTRO_REMATCH cues on round start, final-5s, reveal, and Card 10.
+  const spokenCueRef = useRef<string>("");
+  useEffect(() => {
+    if (!state || s.muted) return;
+    const secondsLeft = state.deadline ? Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000)) : null;
+    const isSpicy = s.hostTone === "spicy";
+
+    if (state.phase === "question" && !state.reading && secondsLeft === 5) {
+      const key = `${state.code}:${state.round}:final5`;
+      if (spokenCueRef.current !== key) {
+        spokenCueRef.current = key;
+        say(isSpicy ? SPICY_EN.final5s() : "Five seconds left—lock it in!");
+      }
+    } else if (state.phase === "reveal" && state.word?.relation === "false") {
+      const key = `${state.code}:${state.round}:reveal`;
+      if (spokenCueRef.current !== key) {
+        spokenCueRef.current = key;
+        say(isSpicy ? SPICY_EN.trapReveal() : "Classic false friend trap—check the meaning!", { isBluffOrTease: true });
+      }
+    } else if (state.phase === "final" && state.round >= (state.total ?? 10)) {
+      const key = `${state.code}:final:outro`;
+      if (spokenCueRef.current !== key) {
+        spokenCueRef.current = key;
+        say(isSpicy ? SPICY_EN.outroRematch(name) : CLEAN_OUTRO_REMATCH(name));
+      }
+    }
+  }, [state, s.muted, s.hostTone, say]);
   const meP = state.players.find((p) => p.id === meId);
   const prevRole = useRef<string | undefined>(undefined);
   const warned = useRef<string>("");
@@ -581,7 +627,7 @@ function Stage({ state, meId, meName, children, side, aiRound = 0 }: { state: Ro
   );
 }
 
-function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield, onSpin, onFireBomb, onMovePaddle, hex }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void; onSpin: () => void; onFireBomb: (lanePct: number) => void; onMovePaddle: (lanePct: number) => void; hex: "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null }) {
+function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShield, onSpin, onFireBomb, onMovePaddle, hex, onSubmitRecallAssembly, hitRaidBoss }: { state: RoomState; meId: string; meName: string; onChoose: (i: number) => void; onHint: (k: HintKind) => void; ink: Ink; onBomb: (targetId: string) => void; onShield: () => void; onSpin: () => void; onFireBomb: (lanePct: number) => void; onMovePaddle: (lanePct: number) => void; hex: "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null; onSubmitRecallAssembly: (assembled: string) => void; hitRaidBoss: () => void }) {
   const meP = state.players.find((p) => p.id === meId);
   const mine = meP?.choice ?? null;
   const myDisabled = meP?.disabledChoices ?? [];
@@ -650,8 +696,34 @@ function PlayerView({ state, meId, meName, onChoose, onHint, ink, onBomb, onShie
           </div>
         </div>
       )}
+      {/* Prompt 4: Raid Boss banner (above the answer grid, never covering answer buttons) */}
+      {state.raidBoss?.active && state.phase === "question" && meP?.role === "player" && (
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-900/90 px-3 py-2 text-xs shadow-lg">
+          <div className="flex items-center gap-2 text-rose-200">
+            <span className="font-bold">💀 Raid Boss</span>
+            <span className="text-xs uppercase tracking-wider opacity-70">Card {state.raidBoss.spawnRound}</span>
+          </div>
+          <div className="flex-1 h-2 bg-slate-700 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-rose-500 rounded-full transition-all duration-500"
+              style={{ width: `${Math.max(0, (state.raidBoss.hp / state.raidBoss.maxHp)) * 100}%` }}
+            />
+          </div>
+          <span className="text-xs font-mono text-rose-300">{state.raidBoss.hp}/{state.raidBoss.maxHp} HP</span>
+          <button
+            type="button"
+            disabled={mine !== null}
+            onClick={() => void hitRaidBoss()}
+            className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Hit Boss
+          </button>
+        </div>
+      )}
       {hex ? (
         <CursorHexAnswerGrid state={state} mine={mine} reveal={reveal} gone={gone} hex={{ type: hex, until: Date.now() + 4000 }} onChoose={onChoose} />
+      ) : state.recallAssembly?.enabled ? (
+        <RecallAssemblyPad assembly={state.recallAssembly} fillBlankPrompt={state.fillBlankPrompt} disabled={mine !== null || reveal} onSubmitWord={(w) => void onSubmitRecallAssembly(w)} />
       ) : (
         <div className="relative mx-auto mt-8 grid w-full max-w-sm grid-cols-2 justify-items-center gap-3 pb-8 [perspective:1200px] md:flex md:max-w-none md:justify-center md:gap-4 short:mt-4 short:grid! short:max-w-md! short:gap-3! short:pb-4">
           <AnimatePresence>{ink && !reveal && <InkSplat key={ink.key} ink={ink} />}</AnimatePresence>
@@ -1249,6 +1321,75 @@ function CursorHexAnswerGrid({ state, mine, reveal, gone, hex, onChoose }: {
         );
       })}
     </div>
+  );
+}
+
+/** Prompt 2: Recall Character Assembly pad — assemble the target word from component tiles.
+ *  Lifelines and LUCKY_BREAK are disabled on Recall cards (enforced server-side too). */
+function RecallAssemblyPad({ assembly, fillBlankPrompt, disabled, onSubmitWord }: {
+  assembly: { enabled: boolean; targetLength: number; tiles: string[] };
+  fillBlankPrompt: string | null | undefined;
+  disabled: boolean;
+  onSubmitWord: (assembled: string) => void;
+}) {
+  const [pickedIndices, setPickedIndices] = useState<number[]>([]);
+  useEffect(() => setPickedIndices([]), [assembly.tiles]);
+
+  const assembled = pickedIndices.map((idx) => assembly.tiles[idx] ?? "").join("");
+  const isComplete = pickedIndices.length >= assembly.targetLength;
+
+  const handleToggleTile = useCallback((idx: number) => {
+    if (disabled) return;
+    setPickedIndices((prev) => {
+      if (prev.includes(idx)) return prev.filter((i) => i !== idx);
+      if (prev.length >= assembly.targetLength) return prev;
+      const next = [...prev, idx];
+      if (next.length >= assembly.targetLength) {
+        const word = next.map((i) => assembly.tiles[i] ?? "").join("");
+        onSubmitWord(word);
+      }
+      return next;
+    });
+  }, [disabled, assembly.targetLength, assembly.tiles, onSubmitWord]);
+
+  if (!assembly.enabled) return null;
+
+  return (
+    <section aria-label="Character Component Assembly" className="mt-3 rounded-xl border border-amber-400/30 bg-slate-900/90 p-3.5 shadow-lg">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-amber-300">Recall Assembly ({assembly.targetLength} chars)</span>
+        <span role="status" className="rounded-full border border-rose-400/30 bg-rose-950/70 px-2.5 py-0.5 text-[11px] font-medium text-rose-200">Lifelines & Lucky Break Disabled</span>
+      </div>
+      {fillBlankPrompt && <p className="mb-3 rounded-lg bg-slate-800/80 px-3 py-2 text-sm text-slate-100">{fillBlankPrompt}</p>}
+      <div className="mb-3 flex items-center justify-center gap-2" aria-live="polite">
+        {Array.from({ length: assembly.targetLength }).map((_, slotIdx) => {
+          const tileIdx = pickedIndices[slotIdx];
+          const char = tileIdx !== undefined ? assembly.tiles[tileIdx] : "";
+          return (
+            <motion.div key={slotIdx} layout className={`flex h-12 w-12 items-center justify-center rounded-lg border-2 text-xl font-bold ${char ? "border-amber-400 bg-amber-500/20 text-amber-100" : "border-dashed border-slate-600 bg-slate-800/40 text-slate-500"}`}>
+              <AnimatePresence mode="popLayout">{char && <motion.span key={`${slotIdx}-${char}`} initial={{ scale: 0.7, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.7, opacity: 0 }} transition={{ duration: 0.14 }}>{char}</motion.span>}</AnimatePresence>
+            </motion.div>
+          );
+        })}
+      </div>
+      <div role="group" aria-label="Character tiles" className="flex flex-wrap justify-center gap-2">
+        {assembly.tiles.map((tile, idx) => {
+          const used = pickedIndices.includes(idx);
+          return (
+            <motion.button key={`${idx}-${tile}`} type="button" whileTap={{ scale: 0.93 }} disabled={disabled || (used && !isComplete)} aria-pressed={used} aria-label={`Tile ${idx + 1}: ${tile}`} onClick={() => handleToggleTile(idx)}
+              className={`min-h-[44px] min-w-[44px] touch-manipulation rounded-lg border px-3 py-2 text-lg font-bold transition ${used ? "border-slate-700 bg-slate-800/40 text-slate-500 opacity-50" : "border-slate-600 bg-slate-800 text-white hover:border-amber-400 hover:bg-slate-700"}`}
+            >{tile}</motion.button>
+          );
+        })}
+      </div>
+      <div className="mt-3 flex items-center justify-between text-xs">
+        <span className="text-slate-400">{assembled ? `Assembled: ${assembled}` : "Tap tiles or press 1–9"}</span>
+        <div className="flex gap-2">
+          <button type="button" disabled={disabled || pickedIndices.length === 0} onClick={() => setPickedIndices((prev) => prev.slice(0, -1))} className="rounded bg-slate-800 px-2.5 py-1 font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40">Undo</button>
+          <button type="button" disabled={disabled || pickedIndices.length === 0} onClick={() => setPickedIndices([])} className="rounded bg-slate-800 px-2.5 py-1 font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40">Clear</button>
+        </div>
+      </div>
+    </section>
   );
 }
 

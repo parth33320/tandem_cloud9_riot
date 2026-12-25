@@ -1,132 +1,134 @@
-# Tandem
+# Tandem Battle Royale
 
-**A daily card game about Chinese and Japanese "false friends": words written with the same characters in both languages, but with different meanings.**
+**A fast-paced, Mario Kart-style multiplayer party battler built around Chinese × Japanese "false friends"** — words written with identical characters in both languages that carry completely different meanings (e.g., 手紙 means *letter* in Japanese but *toilet paper* in Chinese).
 
-手紙 is a *letter* in Japanese and *toilet paper* in Chinese. 勉強 is *studying* in Japanese, but in Chinese it means doing something *reluctantly*. Tandem turns these traps into a short daily challenge that you play inside a Reddit post, plus live card tables where you can play friends in real time.
-
-- **Play it:** [r/PlayTandem](https://www.reddit.com/r/PlayTandem/)
-- **App:** [developers.reddit.com/apps/playtandem](https://developers.reddit.com/apps/playtandem)
+Tandem runs as a **standalone web application** and is designed to be portable to **Reddit via Devvit Web** (`r/PlayTandem`).
 
 ---
 
-## How to play
+## Quick Start
 
-### Tandem Daily (the daily challenge)
-1. Open today's **Tandem Daily** post and press **▶ Play today's challenge**.
-2. Choose what you already know:
-   - **Chinese** → you guess the Japanese meaning
-   - **Japanese** → you guess the Chinese meaning
-   - **Neither** → each card randomly asks for the Japanese or the Chinese meaning, in English
-3. You get **5 cards**, the **same 5 for everyone today**. Each card shows a word; pick its meaning from four choices before the 20-second timer runs out.
-4. **Watch for the trap.** On a false friend, one of the wrong choices is always the meaning from the *other* language.
-5. After each card you see whether the word is a **True friend** (same meaning), **Half friend** (related meaning) or **False friend** (a trap), with both readings and meanings.
-6. After each card you also see **how many of today's players got it right, and how many fell for the trap**.
-7. At the end you get your **result card**:
-   - score and 🟩🟥 marks
-   - your 🔥 **daily streak** and your rank among today's players
-   - a **Share my result in the comments** button
-   - every card with **how all of today's players did** on it, and the 🔥 **longest streaks** board
+```bash
+# Install dependencies
+npm install
 
-A new challenge and a new post arrive every day at midnight US Eastern time. Missed a day? Replay it from **Past challenges** (replays don't change your streak or the boards).
+# Type-check client and server
+npm run check
 
-### Scoring
-| | |
-|---|---|
-| Right answer | 100 points |
-| Answers in a row | 🔥 bonus: +20 for 2 in a row, +40 for 3, up to +60 |
-| Last card | worth double |
-| Clues | cost points: ✂️ **Eliminate** (−20) removes two wrong answers, ◈ **Category** (−50), ✨ **AI Hint** (−60) |
+# Run unit tests
+npm test
 
-### Live tables (play with friends)
-Press **Create a room** and share the invite link, or type a friend's room code and press **Join**. Everyone gets the same card at the same moment, plus:
-- **Table chat** and emoji **reactions**
-- 💣 **Ink bombs** that cover a rival's answers for a few seconds, and 🛡 **shields** that block and bounce them back (both cost points)
-- The **last three cards are played "in the dark"**: you only see your own score until the final results
-- **Rematch** at the same table
+# Run Playwright end-to-end tests (requires `npm run dev` on port 3000)
+npm run test:e2e
+
+# Build for production
+npm run build
+
+# Local dev server (port 3000)
+npm run dev
+```
+
+Set the Gemini key once (optional — gameplay never calls Gemini during a match):
+```bash
+npx devvit settings set geminiApiKey
+```
+
+---
+
+## Game Modes
+
+| Mode | Cards | Description |
+| :--- | :--- | :--- |
+| **Live Battle Royale** | 10 | Real-time multiplayer rooms with Ink Bombs, Shields, slot perks, Auto-Vows, Horror Mode, and the two-beat Reveal phase. |
+| **Tandem Daily** | 5 | Shared daily challenge with the same 5 cards for everyone, streaks, leaderboards, and archive replays. |
+| **Practice Mastery** | Varies | Solo drill mode for your personal trap words — no Elo pressure. |
+
+### Core Loop
+1. **Reading Phase:** 1.5s lead-in + voice host reads the card.
+2. **Answer Timer:** 20s to lock in your answer (capped at +10s stolen overtime).
+3. **Reveal Phase (optional 15s):** Beat 1 (0–5s) shows the correct answer + trap note; Beat 2 (5–15s) opens Lock-On, Team Up, Reveal Votes, Time Skip.
+4. **Blind Rounds (Cards 8–10):** Scores hidden, host whispers, tension peaks.
+5. **Card 10:** 2× base points — trailing players stay in striking distance.
 
 ---
 
 ## Features
 
-### Daily content
-- One **shared daily challenge**: 5 cards, the same for everyone, drawn from a 340-word Chinese–Japanese deck without repeats for months.
-- A **new post every day**, created automatically by the app's scheduler and pinned to the top of the community.
-- **Daily streaks**, a **daily leaderboard**, a **longest-streaks board**, and a countdown to the next challenge.
-- **Live card stats:** "62% of today's players got this right · 25% fell for the trap".
-- **Community Word of the Day:** the most upvoted word that players suggested becomes card 5 (the double-points card), credited to its author.
-- **Daily recap:** when a new day starts, the app posts a pinned comment under yesterday's post explaining all five words with how everyone did, and asks "Which one fooled you?"
-- **Archive:** every past challenge can be replayed.
+### Play-Phase Shop (live rooms only)
+* **Ink Bomb (40 pts):** 4-second click-through visual splat on a rival's screen — **no button lockout**.
+* **Shield (20 pts):** Blocks an incoming Ink Bomb and bounces it back at the attacker.
 
-### Built for Reddit
-- **Reddit identity:** no sign-up. Logged-in Redditors keep their streak, scores and trap words. Visitors who aren't logged in can still play.
-- **Share to comments:** your result card becomes a comment on the day's post (`Tandem Daily #3 · 4/5 · 412 pts 🟩🟩🟥🟩🟩 · 🔥 3-day streak`). The comment is built on the server from your saved result, so scores can't be faked.
-- **User flair:** your streak shows next to your name in the community (`🔥 5-day Tandem streak`).
-- **Snoovatars** on the daily leaderboard.
-- **Community word pool:** players suggest new false friends, and the community **votes**. Words with enough votes join the deck.
-- Moderator menu: post today's challenge, or reset words and scores.
+### Slot Perks (IP-safe)
+* **Disarm, Mind Peek, Body Double, Lucky Break, Mood Flip, Parallel Future, Bookmark, Swap, Time Skip**
 
-### Learning
-- **Similarity meter:** how many of today's words meant the same in both languages.
-- **Trap words:** every word you miss goes on your personal trap list. Practice games deal your trap words until you've mastered them.
-- **AI hints and memory tricks:** Gemini Nano runs on your device in Chrome when available, with a Gemini fallback through the app's server (rate-limited per player).
-- **Voice host:** the host reads each card aloud with your device's voices (6 host languages).
+### Auto-Vows
+Hold an active perk instead of spinning it → auto-applied zero-penalty bonus points.
 
-### Design
-- A cinematic card table: 3D card flips, a pointing hand, sound effects, and a reveal flare.
-- Works on phones (portrait and sideways), tablets and desktop.
+### Minimalist Horror Mode
+* **0 extra HUD buttons** — hold the left or right screen edge to crack open floor hatches (Amnesia Peek).
+* **Lantern %** (−5% wrong peek, +15% catch, green tint below 25%, blackout + jumpscare at 0%).
+* **Pauses completely during Reveal.**
+
+### Voice Host
+* **Clean vs. Spicy** tone toggle.
+* Final-5s speed-up, Blind Round whispers, Card 10 outro.
+* No microphone required.
+
+### Human-in-the-Loop Game Director
+* Tracks comeback rate, bomb-buyer win rate, post-attack quit rate.
+* Tests tuning tweaks in offline simulation; human approval between releases.
+* Never changes live rules without human sign-off.
 
 ---
 
-## Ported to Reddit
+## Project Layout
 
-Tandem started as our own web game: a live multiplayer site with GitHub sign-in, a Node/Express + Socket.IO server and PostgreSQL. For this hackathon we ported it to Devvit Web and rebuilt it around a daily loop:
-
-| Original web game | Tandem on Reddit |
-|---|---|
-| Live rooms only | **Tandem Daily** challenge + live rooms |
-| GitHub sign-in | Reddit identity, flair, comments, snoovatars |
-| Socket.IO server | Devvit **realtime** channels + heartbeats (no server timers) |
-| PostgreSQL | Devvit **Redis** with optimistic locking |
-| External AI keys in the browser | Gemini through the app's server, secret stored in Devvit settings |
-| Hosted website | Runs entirely inside a Reddit post |
+```
+sql/
+├── 001_hints.sql              # Neon Postgres word_hints schema
+└── 002_director_telemetry.sql # match_logs + director_experiments tables
+scripts/
+├── director-replay.mjs        # Offline balance simulation CLI
+├── enrich-hints.ts            # Offline hint enrichment (bilingual ja/zh, batches of 40)
+├── fairness-report.ts         # Read-only CLI fairness report
+└── seed-hints.ts              # Upserts hints-seed.json into Neon
+src/
+├── client/
+│   ├── lib/                   # room.ts, host.ts, settings.tsx, devvit-shim.ts
+│   ├── utils/                 # soundEffects.js (Web Audio synth)
+│   └── routes/
+│       └── room.$code.tsx     # Live table UI (HorrorModeLayer, InkSplat, slots, RecallAssemblyPad)
+└── server/
+    ├── room-logic.js          # Pure rules engine (bell curve, vows, horror, recall, cursor hexes)
+    ├── rooms.ts               # Hono API routes, state machine, heartbeat, DAO hooks
+    ├── bot-ai.js              # Bell-curve bot roster + AI Game Director + Raid Boss
+    ├── ai.ts                  # POST /hint (deterministic DB cache, zero live Gemini)
+    ├── daily.ts               # DAILY_CARDS = 5 challenge & streak leaderboard
+    ├── index.ts               # Server entrypoint
+    ├── api.ts                 # Route mounting
+    └── db/
+        ├── hints-dao.ts       # HintCache + InMemoryHintCache + Neon CRUD (bilingual ja/zh)
+        └── telemetry-dao.ts   # recordMatchLog, getFairnessReport, clamps, experiments
+tests/
+├── *.test.mjs                 # Node unit tests (Pass 1–6)
+├── telemetry-dao.test.ts      # Telemetry DAO unit tests (tsx)
+└── e2e/
+    ├── phase1-rules.spec.ts   # Playwright E2E
+    └── pass6-battle-royale.spec.ts  # Playwright E2E (Battle Royale)
+playwright.config.ts           # Chromium desktop, baseURL http://localhost:3000
+DESIGN.md                      # Living technical design doc & roadmap
+GAME_MANUAL_AND_GDD.md         # Plain-English game manual & product vision
+```
 
 ---
 
-## Tech
-- **Client:** React 19, TanStack Router, Tailwind CSS 4, Framer Motion, React Three Fiber (the 3D hand), Vite.
-- **Server:** Hono on Devvit Web. It uses:
-  - Devvit Redis, realtime and the scheduler
-  - the Reddit API: posts, comments and flair
-  - Devvit settings for the Gemini key
-- **Entry points:**
-  - `splash.html`: the light card in the feed
-  - `game.html`: the full game in expanded view
+## Design & Documentation
 
-### Project layout
-```
-src/client/        the game (routes/, components/, lib/)
-  splash.tsx       feed card: today's challenge
-  routes/daily.tsx start screen for the daily challenge
-  routes/room.$code.tsx  the card table (daily and live)
-src/server/
-  daily.ts         daily cards, results, streaks, flair, share to comments, daily post
-  rooms.ts         live tables: Redis state + realtime
-  api.ts, data.ts  words, votes, practice, scores, leaderboard
-  ai.ts            Gemini proxy
-devvit.json        app config (permissions, scheduler, menu)
-```
-
-### Commands
-```bash
-npm install
-npm run dev      # playtest on your test subreddit
-npm run build
-npm run deploy   # build and upload
-npm run check    # type-check client and server
-```
-Set the AI key once with `npx devvit settings set geminiApiKey`.
+* **`DESIGN.md`** — Living technical architecture map, implementation status matrix, and roadmap.
+* **`GAME_MANUAL_AND_GDD.md`** — Plain-English game manual, mechanics examples, and product requirements.
 
 ---
 
 ## License
-Copyright (c) 2026 The Tandem authors. All rights reserved. See [LICENSE](LICENSE).
+
+Copyright (c) 2026 The Tandem authors. All rights reserved.

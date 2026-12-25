@@ -131,6 +131,8 @@ export const SPICY_EN = {
   wrong: "Ouch. Walked straight into the trap with confidence too.",
   timeUp: "Clock's dead. Silence on the airwaves.",
   bluff: "Wait—are you sure about that pick, or are you bluffing the table?",
+  final5s: () => "Five seconds left—lock it in!",
+  trapReveal: () => "Classic false friend trap—check the meaning!",
   outroRematch: (n: string) => `That's a wrap on Card 10, ${n}. Run it back for a rematch while the table's still hot!`,
 };
 
@@ -317,7 +319,7 @@ export function stopSpeaking() {
 }
 
 /** `cjkLang`: which language reads the Chinese/Japanese characters in a host line (the card's word). */
-export async function speak(text: string, lang: Lang, voiceName?: string, muted?: boolean, cjkLang: "ja" | "zh" = "ja"): Promise<SpeakResult> {
+export async function speak(text: string, lang: Lang, voiceName?: string, muted?: boolean, cjkLang: "ja" | "zh" = "ja", delivery?: SpeakDelivery, isBluffOrTease?: boolean): Promise<SpeakResult> {
   if (typeof window === "undefined") return { ok: false, usedFallback: false };
   const synth = window.speechSynthesis;
   const wasSpeaking = synth?.speaking || synth?.pending;
@@ -326,6 +328,10 @@ export async function speak(text: string, lang: Lang, voiceName?: string, muted?
   const my = token;
   if (wasSpeaking) {
     await new Promise((r) => setTimeout(r, 150));
+  }
+  if (isBluffOrTease) {
+    await playDeadAirStatic();
+    if (my !== token) return { ok: true, usedFallback: false };
   }
   const hostIsCjk = lang === "zh" || lang === "ja";
   let ok = true, usedFallback = false;
@@ -336,9 +342,9 @@ export async function speak(text: string, lang: Lang, voiceName?: string, muted?
     const runVoice = run.cjk ? undefined : voiceName;
     for (const chunk of splitSentences(run.text)) {
       if (my !== token) return { ok: true, usedFallback };
-      let r = await sayIn(chunk, runLang, runVoice, my);
+      let r = await sayIn(chunk, runLang, runVoice, my, delivery);
       // No voice for that language on this device: try the other one (most characters are shared).
-      if (run.cjk && !r.ok && my === token) r = await sayIn(chunk, runLang === "ja" ? "zh" : "ja", undefined, my);
+      if (run.cjk && !r.ok && my === token) r = await sayIn(chunk, runLang === "ja" ? "zh" : "ja", undefined, my, delivery);
       if (!run.cjk) usedFallback ||= r.fallback;
       ok &&= r.ok;
     }

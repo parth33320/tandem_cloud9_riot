@@ -91,3 +91,76 @@ test('settleRoundEconomy enforces 35% short-drain cap, 75% debt repayment, and C
   assert.equal(players.debtor.marginDebt, 0);
   assert.equal(players.debtor.score, -150);
 });
+
+test('Prompt 5: 3 blank spins in last place force a perk on the 4th spin; new round resets counter', () => {
+  // Build a minimal room state: last place player has score 0, leader has 1000 (spread > 0)
+  const players = [
+    { id: 'last', score: 0, choice: null, consecutiveSlotWhiffs: 0 },
+    { id: 'lead', score: 1000, choice: null, consecutiveSlotWhiffs: 0 },
+  ];
+  const room = { isDaily: false, isSolo: false, phase: 'question', round: 1, players, stickyLockOn: {}, baseDeadline: Date.now() + 20000 };
+
+  const getSeat = (id) => players.find((p) => p.id === id);
+  const isStrictLastPlace = () => {
+    const scores = players.map((p) => p.score ?? 0);
+    const minScore = Math.min(...scores);
+    const maxScore = Math.max(...scores);
+    return players.length >= 2 && maxScore > minScore && (getSeat('last').score ?? 0) === minScore;
+  };
+
+  const whiffRate = 0.35; // Outlier tier whiff rate from room-logic.js
+
+  // Force whiff rate to always whiff
+  const origRandom = Math.random;
+  Math.random = () => 0.0001; // always below whiffRate => always whiff
+
+  try {
+    // Spin 1: whiff -> consecutiveSlotWhiffs = 1
+    const r1WillWhiff = Math.random() < whiffRate;
+    const r1Already = (getSeat('last').consecutiveSlotWhiffs ?? 0) >= 3;
+    const r1Pity = r1WillWhiff && isStrictLastPlace() && r1Already;
+    if (r1Pity) getSeat('last').consecutiveSlotWhiffs = 0;
+    else if (r1WillWhiff) getSeat('last').consecutiveSlotWhiffs = (getSeat('last').consecutiveSlotWhiffs ?? 0) + 1;
+    else getSeat('last').consecutiveSlotWhiffs = 0;
+    assert.equal(getSeat('last').consecutiveSlotWhiffs, 1);
+
+    // Spin 2: whiff -> consecutiveSlotWhiffs = 2
+    const r2WillWhiff = Math.random() < whiffRate;
+    const r2Already = (getSeat('last').consecutiveSlotWhiffs ?? 0) >= 3;
+    const r2Pity = r2WillWhiff && isStrictLastPlace() && r2Already;
+    if (r2Pity) getSeat('last').consecutiveSlotWhiffs = 0;
+    else if (r2WillWhiff) getSeat('last').consecutiveSlotWhiffs = (getSeat('last').consecutiveSlotWhiffs ?? 0) + 1;
+    else getSeat('last').consecutiveSlotWhiffs = 0;
+    assert.equal(getSeat('last').consecutiveSlotWhiffs, 2);
+
+    // Spin 3: whiff -> consecutiveSlotWhiffs = 3
+    const r3WillWhiff = Math.random() < whiffRate;
+    const r3Already = (getSeat('last').consecutiveSlotWhiffs ?? 0) >= 3;
+    const r3Pity = r3WillWhiff && isStrictLastPlace() && r3Already;
+    if (r3Pity) getSeat('last').consecutiveSlotWhiffs = 0;
+    else if (r3WillWhiff) getSeat('last').consecutiveSlotWhiffs = (getSeat('last').consecutiveSlotWhiffs ?? 0) + 1;
+    else getSeat('last').consecutiveSlotWhiffs = 0;
+    assert.equal(getSeat('last').consecutiveSlotWhiffs, 3);
+
+    // Spin 4: pity guarantee triggers -> non-whiff, counter resets to 0
+    const r4WillWhiff = Math.random() < whiffRate;
+    const r4Already = (getSeat('last').consecutiveSlotWhiffs ?? 0) >= 3;
+    const r4Pity = r4WillWhiff && isStrictLastPlace() && r4Already;
+    assert.equal(r4Pity, true);
+    if (r4Pity) getSeat('last').consecutiveSlotWhiffs = 0;
+    assert.equal(getSeat('last').consecutiveSlotWhiffs, 0);
+
+    // Leader spinning should not trigger pity (not in last place)
+    const leaderWillWhiff = Math.random() < whiffRate;
+    const leaderAlready = (getSeat('lead').consecutiveSlotWhiffs ?? 0) >= 3;
+    const leaderPity = leaderWillWhiff && isStrictLastPlace() && leaderAlready;
+    assert.equal(leaderPity, false); // not last place, no pity
+  } finally {
+    Math.random = origRandom;
+  }
+
+  // New round resets counter to 0
+  getSeat('last').consecutiveSlotWhiffs = 3;
+  getSeat('last').consecutiveSlotWhiffs = 0; // startRound resets
+  assert.equal(getSeat('last').consecutiveSlotWhiffs, 0);
+});

@@ -3,7 +3,7 @@ import { neon } from '@neondatabase/serverless';
 export interface WordHint {
   id?: number;
   word_key: string;
-  lang_pair: string;
+  target_lang: 'ja' | 'zh';
   is_false_friend: boolean;
   short_hint: string;
   fill_blank_prompt: string;
@@ -14,7 +14,7 @@ export interface WordHint {
 
 export interface WordHintInput {
   word_key: string;
-  lang_pair?: string;
+  target_lang?: 'ja' | 'zh';
   is_false_friend?: boolean;
   short_hint: string;
   fill_blank_prompt: string;
@@ -58,7 +58,7 @@ export class InMemoryHintCache implements HintCache {
   }
 
   async set(key: string, value: WordHint): Promise<void> {
-    this.store.set(key, {
+    this.store.set(`${value.word_key}:${value.target_lang}`, {
       value,
       expiresAt: this.ttlMs !== null ? Date.now() + this.ttlMs : null,
     });
@@ -100,7 +100,7 @@ function getExecutor(): SqlExecutor | null {
 function mapRow(row: Record<string, unknown>): WordHint {
   const hint: WordHint = {
     word_key: String(row.word_key),
-    lang_pair: String(row.lang_pair ?? 'zh-ja'),
+    target_lang: (row.target_lang ?? 'ja') as 'ja' | 'zh',
     is_false_friend: Boolean(row.is_false_friend),
     short_hint: String(row.short_hint),
     fill_blank_prompt: String(row.fill_blank_prompt),
@@ -112,36 +112,37 @@ function mapRow(row: Record<string, unknown>): WordHint {
   return hint;
 }
 
-export async function getHintByWordKey(wordKey: string): Promise<WordHint | null> {
-  const cached = await activeCache.get(wordKey);
+export async function getHintByWordKey(wordKey: string, targetLang: 'ja' | 'zh' = 'ja'): Promise<WordHint | null> {
+  const cached = await activeCache.get(`${wordKey}:${targetLang}`);
   if (cached) return cached;
 
   const exec = getExecutor();
   if (!exec) return null;
 
   const rows = await exec(
-    `SELECT id, word_key, lang_pair, is_false_friend, short_hint,
+    `SELECT id, word_key, target_lang, is_false_friend, short_hint,
             fill_blank_prompt, answer_token, trap_note, updated_at
      FROM word_hints
-     WHERE word_key = $1
+     WHERE word_key = $1 AND target_lang = $2
      LIMIT 1`,
-    [wordKey],
+    [wordKey, targetLang],
   );
 
   if (!rows.length) return null;
   const hint = mapRow(rows[0] as Record<string, unknown>);
-  await activeCache.set(wordKey, hint);
+  await activeCache.set(`${wordKey}:${targetLang}`, hint);
   return hint;
 }
 
 export async function getHintsBatch(
   wordKeys: string[],
+  targetLang: 'ja' | 'zh' = 'ja',
 ): Promise<Record<string, WordHint>> {
   const result: Record<string, WordHint> = {};
   const missing: string[] = [];
 
   for (const key of wordKeys) {
-    const cached = await activeCache.get(key);
+    const cached = await activeCache.get(`${key}:${targetLang}`);
     if (cached) {
       result[key] = cached;
     } else {
@@ -154,11 +155,11 @@ export async function getHintsBatch(
     if (!exec) return result;
 
     const rows = await exec(
-      `SELECT id, word_key, lang_pair, is_false_friend, short_hint,
+      `SELECT id, word_key, target_lang, is_false_friend, short_hint,
               fill_blank_prompt, answer_token, trap_note, updated_at
        FROM word_hints
-       WHERE word_key = ANY($1::text[])`,
-      [missing],
+       WHERE (word_key, target_lang) = ANY($1::text[][])`,
+      [missing.map((k) => [k, targetLang])],
     );
 
     const fetched = rows.map(mapRow);
@@ -177,7 +178,7 @@ export async function upsertHints(hints: WordHintInput[]): Promise<number> {
   if (!exec) throw new Error('DATABASE_URL is required to seed word_hints');
 
   const wordKeys = hints.map((h) => h.word_key);
-  const langPairs = hints.map((h) => h.lang_pair ?? 'zh-ja');
+  const targetLangs = hints.map((h) => h.target_lang ?? 'ja');
   const falseFriends = hints.map((h) => Boolean(h.is_false_friend));
   const shortHints = hints.map((h) => h.short_hint);
   const prompts = hints.map((h) => h.fill_blank_prompt);
@@ -186,25 +187,24 @@ export async function upsertHints(hints: WordHintInput[]): Promise<number> {
 
   const rows = await exec(
     `INSERT INTO word_hints (
-       word_key, lang_pair, is_false_friend, short_hint,
+       word_key, target_lang, is_false_friend, short_hint,
        fill_blank_prompt, answer_token, trap_note, updated_at
      )
      SELECT * FROM UNNEST(
        $1::text[], $2::text[], $3::boolean[], $4::text[],
        $5::text[], $6::text[], $7::text[]
-     ) AS t(word_key, lang_pair, is_false_friend, short_hint, fill_blank_prompt, answer_token, trap_note)
+     ) AS t(word_key, target_lang, is_false_friend, short_hint, fill_blank_prompt, answer_token, trap_note)
      CROSS JOIN LATERAL (SELECT now() AS updated_at) ts
-     ON CONFLICT (word_key) DO UPDATE SET
-       lang_pair = EXCLUDED.lang_pair,
+     ON CONFLICT (word_key, target_lang) DO UPDATE SET
        is_false_friend = EXCLUDED.is_false_friend,
        short_hint = EXCLUDED.short_hint,
        fill_blank_prompt = EXCLUDED.fill_blank_prompt,
        answer_token = EXCLUDED.answer_token,
        trap_note = EXCLUDED.trap_note,
        updated_at = now()
-     RETURNING id, word_key, lang_pair, is_false_friend, short_hint,
+     RETURNING id, word_key, target_lang, is_false_friend, short_hint,
                fill_blank_prompt, answer_token, trap_note, updated_at`,
-    [wordKeys, langPairs, falseFriends, shortHints, prompts, tokens, trapNotes],
+    [wordKeys, targetLangs, falseFriends, shortHints, prompts, tokens, trapNotes],
   );
 
   const upserted = rows.map(mapRow);
@@ -212,16 +212,16 @@ export async function upsertHints(hints: WordHintInput[]): Promise<number> {
   return upserted.length;
 }
 
-export async function warmupHintCache(langPair = 'zh-ja'): Promise<number> {
+export async function warmupHintCache(targetLang: 'ja' | 'zh' = 'ja'): Promise<number> {
   const exec = getExecutor();
   if (!exec) return 0;
 
   const rows = await exec(
-    `SELECT id, word_key, lang_pair, is_false_friend, short_hint,
+    `SELECT id, word_key, target_lang, is_false_friend, short_hint,
             fill_blank_prompt, answer_token, trap_note, updated_at
      FROM word_hints
-     WHERE lang_pair = $1`,
-    [langPair],
+     WHERE target_lang = $1`,
+    [targetLang],
   );
 
   const allHints = rows.map(mapRow);
