@@ -451,3 +451,520 @@ export function computeBellCurveCardPoints({
     (baseAndCluePoints + streakBonus) * cardMult * liveTierMultiplier * speedMult,
   );
 }
+
+// --- Pass 4: Financial & Cascade Slot Perks + Settlement ---
+
+export const EXTENDED_PERKS = Object.freeze({
+  ...PERKS,
+  CUMULATIVE_MULT: 'CUMULATIVE_MULT',
+  MICRO_STEAL: 'MICRO_STEAL',
+  TIME_STEAL: 'TIME_STEAL',
+  SHORT_BET: 'SHORT_BET',
+  GAMBLERS_LINK: 'GAMBLERS_LINK',
+  MARGIN_LEVERAGE: 'MARGIN_LEVERAGE',
+});
+
+export const ROUND_MS = 20000;
+export const MAX_OVERTIME_MS = 10000;
+export const SLOT_COOLDOWN_MS = 1000;
+
+/**
+ * Helper: Returns active opponents in cascade order:
+ * Pass 1: 1st -> 2nd -> 3rd down to actor
+ * Pass 2: below actor downward
+ */
+export function getCascadeTargets(players = [], actorId, { requireUnanswered = false, requirePositiveScore = false } = {}) {
+  const sorted = [...players].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  const actorIdx = sorted.findIndex((p) => p.id === actorId);
+  if (actorIdx === -1) return [];
+
+  const above = sorted.slice(0, actorIdx);
+  const below = sorted.slice(actorIdx + 1);
+  const ordered = [...above, ...below];
+
+  return ordered.filter((p) => {
+    if (requireUnanswered && p.choice !== null && p.choice !== undefined) return false;
+    if (requirePositiveScore && (p.score ?? 0) <= 0) return false;
+    return true;
+  });
+}
+
+/**
+ * 1. Cumulative Score Multiplier:
+ * Adds 25%-50% of the remaining gap up to your current Z-score tier's maxTierMultiplier.
+ */
+export function resolveCumulativeMultiplier({ currentMult = 1.0, tierInfo, rng = Math.random }) {
+  const cap = tierInfo?.maxTierMultiplier ?? 1.0;
+  if (cap <= currentMult) {
+    return { newMult: Number(currentMult.toFixed(4)), delta: 0 };
+  }
+  const gap = cap - currentMult;
+  const stepPct = 0.25 + 0.25 * rng(); // 25%..50%
+  const next = Math.min(cap, currentMult + gap * stepPct);
+  return {
+    newMult: Number(next.toFixed(4)),
+    delta: Number((next - currentMult).toFixed(4)),
+  };
+}
+
+/**
+ * 2. Micro-Score Steal:
+ * Steals max(1, round(spread * tierPct * (1 - ratio) * intraMod)) in cascade order,
+ * skipping players with active Level 2 Immunity (unless they drop guard).
+ */
+export function resolveMicroScoreSteal({ players = [], thiefId, bellCurve, stickyTargetId = null }) {
+  const thief = players.find((p) => p.id === thiefId);
+  const thiefTier = bellCurve?.byId?.[thiefId];
+  if (!thief || !thiefTier || thiefTier.stealWeight <= 0 || (bellCurve.spread ?? 0) <= 0) {
+    return { stolen: 0, victimId: null };
+  }
+
+  const desired = Math.max(
+    1,
+    Math.round(bellCurve.spread * thiefTier.stealWeight * (1 - thiefTier.ratio) * thiefTier.intraMod),
+  );
+
+  const cascade = getCascadeTargets(players, thiefId, { requirePositiveScore: true });
+  if (stickyTargetId) {
+    const pinnedIdx = cascade.findIndex((p) => p.id === stickyTargetId);
+    if (pinnedIdx > 0) {
+      const [pinned] = cascade.splice(pinnedIdx, 1);
+      cascade.unshift(pinned);
+    }
+  }
+
+  const victim = cascade.find((p) => !p.level2ImmunityActive);
+  if (!victim) return { stolen: 0, victimId: null };
+
+  const actual = Math.min(victim.score, desired);
+  return {
+    stolen: actual,
+    victimId: victim.id,
+  };
+}
+
+/**
+ * 3. Asymmetric Time Steal:
+ * Drains -1s from target's live clock (or next card's starting 20s clock if already answered,
+ * down to a 1s floor / max 19s stolen) and grants thief +1s..+5s (up to +10s overtime).
+ */
+export function resolveTimeSteal({
+  players = [],
+  thiefId,
+  baseDeadline,
+  currentOvertimeMs = 0,
+  now = Date.now(),
+  stickyTargetId = null,
+  rng = Math.random,
+}) {
+  const cascade = getCascadeTargets(players, thiefId);
+  if (stickyTargetId) {
+    const idx = cascade.findIndex((p) => p.id === stickyTargetId);
+    if (idx > 0) {
+      const [pinned] = cascade.splice(idx, 1);
+      cascade.unshift(pinned);
+    }
+  }
+
+  const target = cascade[0];
+  if (!target) return { applied: false };
+
+  const thiefGainMs = (1 + Math.floor(rng() * 5)) * 1000; // +1s..+5s
+  const nextOvertimeMs = Math.min(MAX_OVERTIME_MS, currentOvertimeMs + thiefGainMs);
+
+  // If target already answered, bank -1s against their next card (max 19s stolen -> 1s floor)
+  if (target.choice !== null && target.choice !== undefined) {
+    const prevPenalty = target.nextCardTimePenaltyMs ?? 0;
+    const nextPenalty = Math.min(ROUND_MS - 1000, prevPenalty + 1000);
+    return {
+      applied: true,
+      targetId: target.id,
+      mode: 'NEXT_CARD',
+      nextCardTimePenaltyMs: nextPenalty,
+      newOvertimeMs: nextOvertimeMs,
+    };
+  }
+
+  // Otherwise drain -1s from target's active deadline (down to 1s remaining floor)
+  const targetCurDeadline = target.personalDeadline ?? baseDeadline;
+  const minAllowedDeadline = now + 1000;
+  const nextTargetDeadline = Math.max(minAllowedDeadline, targetCurDeadline - 1000);
+
+  return {
+    applied: true,
+    targetId: target.id,
+    mode: 'LIVE_CLOCK',
+    targetPersonalDeadline: nextTargetDeadline,
+    newOvertimeMs: nextOvertimeMs,
+  };
+}
+
+/**
+ * 4. Cascading Short Bet (Two-Sided Put Option):
+ * Stakes 10-25 pts (spread-scaled) on the next un-shorted opponent with score > 0.
+ */
+export function resolveShortBet({
+  players = [],
+  bettorId,
+  existingShorts = [],
+  spread = 0,
+  stickyTargetId = null,
+}) {
+  const bettor = players.find((p) => p.id === bettorId);
+  if (!bettor || (bettor.score ?? 0) < 10) return { applied: false, reason: 'INSUFFICIENT_SCORE' };
+
+  const alreadyShortedIds = new Set(
+    existingShorts.filter((s) => s.bettorId === bettorId).map((s) => s.targetId),
+  );
+
+  const cascade = getCascadeTargets(players, bettorId, { requirePositiveScore: true }).filter(
+    (p) => !alreadyShortedIds.has(p.id),
+  );
+
+  if (stickyTargetId) {
+    const idx = cascade.findIndex((p) => p.id === stickyTargetId);
+    if (idx > 0) {
+      const [pinned] = cascade.splice(idx, 1);
+      cascade.unshift(pinned);
+    }
+  }
+
+  const target = cascade[0];
+  if (!target) return { applied: false, reason: 'NO_ELIGIBLE_TARGET' };
+
+  const stake = Math.min(bettor.score, Math.round(10 + 15 * clamp(spread / 500, 0, 1)));
+  return {
+    applied: true,
+    bet: {
+      bettorId,
+      targetId: target.id,
+      stake,
+      targetPreRoundScore: target.score,
+    },
+  };
+}
+
+/**
+ * 5. Multi-Player Gambler's Link:
+ * Links to the next unlinked opponent in cascade order.
+ */
+export function resolveGamblersLink({
+  players = [],
+  ownerId,
+  existingLinks = [],
+  stickyTargetId = null,
+}) {
+  const linkedTargets = new Set(
+    existingLinks.filter((l) => l.ownerId === ownerId).map((l) => l.targetId),
+  );
+
+  const cascade = getCascadeTargets(players, ownerId).filter((p) => !linkedTargets.has(p.id));
+  if (stickyTargetId) {
+    const idx = cascade.findIndex((p) => p.id === stickyTargetId);
+    if (idx > 0) {
+      const [pinned] = cascade.splice(idx, 1);
+      cascade.unshift(pinned);
+    }
+  }
+
+  const target = cascade[0];
+  if (!target) return { applied: false, reason: 'NO_ELIGIBLE_TARGET' };
+
+  return {
+    applied: true,
+    link: {
+      ownerId,
+      targetId: target.id,
+    },
+  };
+}
+
+/**
+ * 6. Repeatable Margin Leverage (Debt + 20% Compounding Interest):
+ * Borrows max(100, round(spread * 0.35)) immediately and grants a free AI Hint
+ * (Outlier Weak gets AI Hint + 50/50 Eliminate).
+ */
+export function resolveMarginLeverage({ player, spread = 0, tierInfo }) {
+  if (!player) return { applied: false };
+  const principal = Math.max(100, Math.round(spread * 0.35));
+  const grantEliminate = tierInfo?.tier === BELL_TIERS.OUTLIER_WEAK;
+  return {
+    applied: true,
+    borrowedAmount: principal,
+    newDebt: (player.marginDebt ?? 0) + principal,
+    grantHint: true,
+    grantEliminate,
+  };
+}
+
+/**
+ * End-of-Card Settlement:
+ * 1. Settles Gambler's Links (+25% of linked target's card points if owner right; -50 pts/link if owner missed).
+ * 2. Settles Cascading Short Bets (if target missed, siphon 15% of pre-round score capped at 35% total drain per target;
+ *    if target answered right, forfeit stake to target).
+ * 3. Applies 75% auto-repayment on right-answer earnings toward Margin Debt, compounds remaining debt by 20%/round,
+ *    and executes Card 10 Margin Call (allowing negative final scores).
+ * 4. Applies Underdog Interest on positive net score.
+ */
+export function settleRoundEconomy({
+  players = {},
+  roundEarningsById = {},
+  correctById = {},
+  shortBets = [],
+  gamblersLinks = [],
+  bellCurve,
+  isCard10 = false,
+}) {
+  const ledger = [];
+
+  // 1. Gambler's Link settlement
+  for (const link of gamblersLinks) {
+    const owner = players[link.ownerId];
+    const target = players[link.targetId];
+    if (!owner || !target) continue;
+
+    if (correctById[owner.id]) {
+      const bonus = Math.round((roundEarningsById[target.id] ?? 0) * 0.25);
+      if (bonus > 0) {
+        owner.score += bonus;
+        roundEarningsById[owner.id] = (roundEarningsById[owner.id] ?? 0) + bonus;
+        ledger.push({ type: 'GAMBLERS_LINK_WIN', from: target.id, to: owner.id, amount: bonus });
+      }
+    } else {
+      const penalty = Math.min(Math.max(0, owner.score), 50);
+      owner.score -= penalty;
+      ledger.push({ type: 'GAMBLERS_LINK_LOSS', from: owner.id, to: null, amount: penalty });
+    }
+  }
+
+  // 2. Cascading Short Bets settlement (capped at 35% total drain per target per round)
+  const targetDrainedMap = {};
+  for (const bet of shortBets) {
+    const bettor = players[bet.bettorId];
+    const target = players[bet.targetId];
+    if (!bettor || !target) continue;
+
+    if (correctById[target.id]) {
+      // Target answered right -> bettor forfeits stake to target
+      const transfer = Math.min(Math.max(0, bettor.score), bet.stake);
+      bettor.score -= transfer;
+      target.score += transfer;
+      ledger.push({ type: 'SHORT_FORFEIT', from: bettor.id, to: target.id, amount: transfer });
+    } else {
+      // Target missed -> bettor siphons 15% of pre-round score (35% max drain cap per target)
+      const maxTargetDrain = Math.round(bet.targetPreRoundScore * 0.35);
+      const alreadyDrained = targetDrainedMap[target.id] ?? 0;
+      const roomLeft = Math.max(0, maxTargetDrain - alreadyDrained);
+      const rawSiphon = Math.round(bet.targetPreRoundScore * 0.15);
+      const payout = Math.min(target.score, rawSiphon, roomLeft);
+
+      if (payout > 0) {
+        target.score -= payout;
+        bettor.score += payout;
+        targetDrainedMap[target.id] = alreadyDrained + payout;
+        roundEarningsById[bettor.id] = (roundEarningsById[bettor.id] ?? 0) + payout;
+        ledger.push({ type: 'SHORT_PAYOUT', from: target.id, to: bettor.id, amount: payout });
+      }
+    }
+  }
+
+  // 3. Margin Debt 75% auto-repayment, 20% compounding interest, Card 10 Margin Call, & Underdog Interest
+  for (const player of Object.values(players)) {
+    const earned = roundEarningsById[player.id] ?? 0;
+    if ((player.marginDebt ?? 0) > 0 && earned > 0 && correctById[player.id]) {
+      const repay = Math.min(player.marginDebt, Math.round(earned * 0.75));
+      player.marginDebt -= repay;
+      player.score -= repay;
+      ledger.push({ type: 'DEBT_REPAY', playerId: player.id, amount: repay });
+    }
+
+    if ((player.marginDebt ?? 0) > 0) {
+      if (isCard10) {
+        // Card 10 Margin Call: deduct full remaining debt (allows negative leaderboard scores)
+        const callAmount = player.marginDebt;
+        player.score -= callAmount;
+        player.marginDebt = 0;
+        ledger.push({ type: 'MARGIN_CALL', playerId: player.id, amount: callAmount });
+      } else {
+        // Compound remaining debt by 20% per round
+        player.marginDebt = Math.round(player.marginDebt * 1.2);
+      }
+    }
+
+    // Underdog Interest on positive score (Cards 1–9)
+    const tierInfo = bellCurve?.byId?.[player.id];
+    if (!isCard10 && tierInfo && tierInfo.underdogInterest > 0 && player.score > 0) {
+      const interest = Math.round(player.score * tierInfo.underdogInterest);
+      if (interest > 0) {
+        player.score += interest;
+        ledger.push({ type: 'UNDERDOG_INTEREST', playerId: player.id, amount: interest });
+      }
+    }
+  }
+
+  return ledger;
+}
+
+// --- Pass 5: Global Falling Bombs (MAX_ACTIVE_BOMBS = 3 FIFO) & Dynamic Paddle Physics ---
+export const MAX_ACTIVE_BOMBS = 3;
+export const THROWER_SELF_CATCH_BONUS = 25;
+
+export function computePaddleWidthPct(ratio = 1.0) {
+  const clamped = Math.max(0, Math.min(1, Number(ratio)));
+  return Math.round(34 - 20 * clamped);
+}
+
+export function enqueueFallingBomb(
+  bombState = { active: [], queue: [] },
+  newBomb,
+  now = Date.now(),
+) {
+  const active = [...(bombState.active ?? [])];
+  const queue = [...(bombState.queue ?? [])];
+
+  const fallMs = Math.round((newBomb.fallSec ?? 2.4) * 1000);
+  const entry = {
+    id: newBomb.id || `bomb_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    throwerId: newBomb.throwerId,
+    lanePct: newBomb.lanePct ?? 50,
+    bounceCount: newBomb.bounceCount ?? 0,
+    fallSec: newBomb.fallSec ?? 2.4,
+    spawnedAt: now,
+    landAt: now + fallMs,
+  };
+
+  if (active.length < MAX_ACTIVE_BOMBS) {
+    active.push(entry);
+  } else {
+    queue.push({
+      id: entry.id,
+      throwerId: entry.throwerId,
+      lanePct: entry.lanePct,
+      bounceCount: entry.bounceCount,
+      fallSec: entry.fallSec,
+    });
+  }
+
+  return { active, queue };
+}
+
+export function promoteQueuedBombs(bombState = { active: [], queue: [] }, now = Date.now()) {
+  const active = [...(bombState.active ?? [])];
+  const queue = [...(bombState.queue ?? [])];
+
+  while (active.length < MAX_ACTIVE_BOMBS && queue.length > 0) {
+    const next = queue.shift();
+    const fallMs = Math.round((next.fallSec ?? 2.4) * 1000);
+    active.push({
+      ...next,
+      spawnedAt: now,
+      landAt: now + fallMs,
+    });
+  }
+
+  return { active, queue };
+}
+
+/**
+ * Resolves a single falling bomb wave across all active unanswered players:
+ * Priority:
+ * 1. Any HIT_CARDS -> inks unprotected victims (4s visual ink, NO button lockout), breaks blocking shields, exits play.
+ * 2. Else any SHIELD_BLOCK -> breaks blocking shields, exits play.
+ * 3. Else any PADDLE_PARRY -> rebounds bomb (bounceCount + 1) onto ALL screens (including thrower)
+ *    at the lowest-ranked parrier's bombFallSec, preserves parrier streak on miss, and awards
+ *    +25 pts & instant slot cooldown reset if thrower self-catches their own rebound.
+ */
+export function resolveBombWave({
+  bomb,
+  players = [],
+  bellCurve,
+  paddlePositions = {},
+  isCard10 = false,
+  now = Date.now(),
+}) {
+  const hitVictims = [];
+  const shieldBlockers = [];
+  const parriers = [];
+
+  for (const p of players) {
+    // Locked-in players are safe from falling bombs
+    if (p.choice !== null && p.choice !== undefined) continue;
+    // Thrower immunity applies strictly on Drop 1 (bounceCount === 0)
+    if ((bomb.bounceCount ?? 0) === 0 && p.id === bomb.throwerId) continue;
+
+    const tierInfo = bellCurve?.byId?.[p.id];
+    const widthPct = tierInfo?.paddleWidthPct ?? computePaddleWidthPct(tierInfo?.ratio ?? 1.0);
+    const paddleCenter = paddlePositions[p.id] ?? 50;
+    const halfWidth = widthPct / 2;
+    const caughtByPaddle = Math.abs((bomb.lanePct ?? 50) - paddleCenter) <= halfWidth;
+
+    const hasEffectiveShield =
+      Boolean(p.level2ImmunityActive) || (Boolean(p.hasShield) && !isCard10);
+
+    if (caughtByPaddle) {
+      parriers.push({ player: p, tierInfo });
+    } else if (hasEffectiveShield) {
+      shieldBlockers.push(p);
+    } else {
+      hitVictims.push(p);
+    }
+  }
+
+  // Priority 1: Any HIT_CARDS overrides parries
+  if (hitVictims.length > 0) {
+    return {
+      outcome: 'HIT_CARDS',
+      inkedIds: hitVictims.map((p) => p.id),
+      inkUntil: now + INK_DURATION_MS, // 4s click-through visual ink only, NO 3s lockout
+      brokenShieldIds: shieldBlockers.map((p) => p.id),
+      reboundBomb: null,
+    };
+  }
+
+  // Priority 2: Any SHIELD_BLOCK
+  if (shieldBlockers.length > 0) {
+    return {
+      outcome: 'SHIELD_BLOCK',
+      inkedIds: [],
+      brokenShieldIds: shieldBlockers.map((p) => p.id),
+      reboundBomb: null,
+    };
+  }
+
+  // Priority 3: Any PADDLE_PARRY
+  if (parriers.length > 0) {
+    // Rebound speed = lowest-ranked parrier's bombFallSec (fastest fall speed among parriers)
+    const fastestFallSec = Math.min(
+      ...parriers.map(({ tierInfo }) => tierInfo?.bombFallSec ?? 2.4),
+    );
+    const selfCatcher =
+      (bomb.bounceCount ?? 0) >= 1
+        ? parriers.find(({ player }) => player.id === bomb.throwerId)?.player ?? null
+        : null;
+
+    return {
+      outcome: 'PADDLE_PARRY',
+      inkedIds: [],
+      brokenShieldIds: [],
+      parrierIds: parriers.map(({ player }) => player.id),
+      selfCatchThrowerId: selfCatcher?.id ?? null,
+      selfCatchBonus: selfCatcher ? THROWER_SELF_CATCH_BONUS : 0,
+      reboundBomb: {
+        id: `${bomb.id}_r${(bomb.bounceCount ?? 0) + 1}`,
+        throwerId: bomb.throwerId,
+        lanePct: bomb.lanePct ?? 50,
+        bounceCount: (bomb.bounceCount ?? 0) + 1,
+        fallSec: fastestFallSec,
+        spawnedAt: now,
+        landAt: now + Math.round(fastestFallSec * 1000),
+      },
+    };
+  }
+
+  return {
+    outcome: 'EXPIRED_CLEAN',
+    inkedIds: [],
+    brokenShieldIds: [],
+    reboundBomb: null,
+  };
+}
