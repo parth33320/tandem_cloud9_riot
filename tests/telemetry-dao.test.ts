@@ -189,3 +189,29 @@ test('Bug 1: executeSlotSpin stamps Auto-Vow when player has no active vow', () 
     Math.random = origRandom;
   }
 });
+
+test('Bug 1: blank spin does not stamp Auto-Vow', () => {
+  const room = {
+    isDaily: false,
+    isSolo: false,
+    phase: 'question',
+    round: 1,
+    players: new Map([
+      ['p1', { id: 'p1', score: 1000, choice: null, activeVow: undefined }],
+    ]),
+    stickyLockOn: {},
+    baseDeadline: Date.now() + 20000,
+  };
+
+  const origRandom = Math.random;
+  Math.random = () => 0.1; // Low value: willWhiff will be true since whiffRate > 0.1
+
+  try {
+    const result = executeSlotSpin(room, 'p1');
+    assert.equal(result.perk, null, 'Blank spin should return null perk');
+    assert.equal(result.whiff, true, 'Blank spin should return whiff=true');
+    assert.equal(room.players.get('p1').activeVow, undefined, 'Blank spin should NOT stamp Auto-Vow');
+  } finally {
+    Math.random = origRandom;
+  }
+});

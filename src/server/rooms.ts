@@ -987,6 +987,16 @@ export function executeSlotSpin(
     delete room.activeFate.targets[playerId];
   }
 
+  if (pityGuarantee) {
+    // Force a non-whiff: any real perk is fine here; keep the roll.
+    player.consecutiveSlotWhiffs = 0;
+  } else if (willWhiff) {
+    player.consecutiveSlotWhiffs = (player.consecutiveSlotWhiffs ?? 0) + 1;
+    return { perk: null, whiff: true };
+  } else {
+    player.consecutiveSlotWhiffs = 0;
+  }
+
   // Stamp Auto-Vow for next round if none active yet
   if (!player.activeVow && !isCard10Room(room)) {
     const leaderScore = Math.max(0, ...players.map((p) => Number(p.score ?? 0)));
@@ -996,16 +1006,6 @@ export function executeSlotSpin(
       leaderScore,
       targetRound: (room.round ?? 1) + 1,
     });
-  }
-
-  if (pityGuarantee) {
-    // Force a non-whiff: any real perk is fine here; keep the roll.
-    player.consecutiveSlotWhiffs = 0;
-  } else if (willWhiff) {
-    player.consecutiveSlotWhiffs = (player.consecutiveSlotWhiffs ?? 0) + 1;
-    return { perk: null, whiff: true };
-  } else {
-    player.consecutiveSlotWhiffs = 0;
   }
 
   if (rolled === EXTENDED_PERKS.CUMULATIVE_MULT) {
