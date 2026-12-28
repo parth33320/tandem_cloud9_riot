@@ -1,5 +1,6 @@
 import "../styles.css";
 import { createRoot } from "react-dom/client";
+import { useState } from "react";
 import { SettingsProvider } from "../lib/settings";
 import { KitDefs } from "../components/kit/controls";
 import { TableScreen } from "../components/table/TableScreen";
@@ -67,6 +68,8 @@ const state = {
   revealStartedAt: now - revealAge * 1000, timedReveal: true, revealDeadline: now - revealAge * 1000 + 15000,
   killer: scene.includes("boss") ? { active: true, score: 35, pool: 14, huntedId: scene === "boss-hunted" ? "me" : "p4", huntedName: scene === "boss-hunted" ? "Alice" : "Tanuki", helpers: scene === "boss-joined" ? ["me", "p2"] : ["p2"], hits: scene === "boss-joined" ? 2 : 1, need: 3, spawnRound: 3, gone: null } : null,
   horrorMode: horror,
+  lanternPct: Number(q.get("oil") ?? 100),
+  mugshotState: q.get("threat") ? { side: q.get("threat"), active: true, caught: false } : null,
   mine: {
     wide: scene === "wide", magnet: false, shortBet: scene === "shortbet", defaultTarget: { id: "p2", name: "Bob" },
     perkPlan: scene === "perk-disarm" ? { perk: "DISARM", target: { id: "p2", name: "Bob" } }
@@ -81,19 +84,24 @@ const state = {
   fateBroadcastMsg: scene === "fate-other" ? "Cy has sealed everyone's fate for the next card" : null,
 } as unknown as RoomState;
 
-createRoot(document.getElementById("root")!).render(
-  <SettingsProvider>
+/** Tests change the state while the page is open: window.__patch({ lanternPct: 20 }). */
+function Harness() {
+  const [st, setSt] = useState<RoomState>(state);
+  (window as unknown as { __patch: (p: Partial<RoomState>) => void }).__patch = (p) => setSt((s) => ({ ...s, ...p }));
+  return (
     <main data-skin={horror ? "horror" : "parlor"} style={{ height: "100dvh", background: horror ? "#000" : "#143022" }}>
       <KitDefs />
       <TableScreen
-        state={state} meId="me" ink={scene === "ink" ? { by: "Bob", bounced: false, key: 1 } : null}
+        state={st} meId="me" ink={scene === "ink" ? { by: "Bob", bounced: false, key: 1 } : null}
         used={scene === "eliminate" ? ["eliminate"] : []} gone={scene === "eliminate" ? [0, 2] : []} reactions={[]}
-        cardTop={<CardTop state={state} meId="me" meName="Alice" />}
+        cardTop={<CardTop state={st} meId="me" meName="Alice" />}
         onChoose={rec("choose")} onHint={rec("hint")} onBomb={rec("bomb")} onShield={rec("shield")} onSpin={rec("spin")}
         onMoveRing={rec("ring")} onHover={rec("hover")} fx={(window as unknown as { __fx?: never[] }).__fx ?? fxFor(scene)} onSubmitRecall={rec("recall")} onJoinKiller={rec("killer")} onOverclockSpin={rec("overclock")}
         onToggleVow3={rec("vow3")} onVote={rec("vote")} onNext={rec("next")} onRevealAction={rec("lock")} onUsePerk={rec("perk")}
         onToggleVow2={rec("vow2")} onAssignFate={rec("fate")} onRespondLetItHit={rec("letithit")} onSendChat={rec("chat")} onReact={rec("react")}
+        onPeek={rec("peek")}
       />
     </main>
-  </SettingsProvider>,
-);
+  );
+}
+createRoot(document.getElementById("root")!).render(<SettingsProvider><Harness /></SettingsProvider>);

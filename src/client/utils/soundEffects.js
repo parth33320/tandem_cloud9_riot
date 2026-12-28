@@ -222,3 +222,67 @@ export function playHeartbeat() {
   tone(62, 0, 0.14, { gain: 0.34, to: 40 });
   tone(54, 0.2, 0.16, { gain: 0.26, to: 36 });
 }
+
+// ---- Horror Mode sounds (all synthesized, nothing downloaded) ----
+let ambience = null;
+function noiseBuffer(a, seconds) {
+  const n = Math.floor(a.sampleRate * seconds);
+  const b = a.createBuffer(1, n, a.sampleRate);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  return b;
+}
+/** A low drone with slow wind and now and then a creak. Starts after the first tap (browsers need that). Returns nothing; stop with stopHorrorAmbience. */
+export function startHorrorAmbience() {
+  const a = audio();
+  if (!a || muted || ambience) return;
+  if (typeof window !== "undefined") window.__tandemAmbience = (window.__tandemAmbience || 0) + 1;
+  const master = a.createGain();
+  master.gain.value = 0.0001;
+  master.gain.exponentialRampToValueAtTime(0.5, a.currentTime + 3);
+  master.connect(a.destination);
+  const oscs = [46, 49.5, 92].map((f, i) => {
+    const o = a.createOscillator(); const g = a.createGain();
+    o.type = i === 2 ? "triangle" : "sine"; o.frequency.value = f; g.gain.value = i === 2 ? 0.012 : 0.045;
+    o.connect(g).connect(master); o.start(); return o;
+  });
+  const wind = a.createBufferSource(); wind.buffer = noiseBuffer(a, 3); wind.loop = true;
+  const filt = a.createBiquadFilter(); filt.type = "lowpass"; filt.frequency.value = 380;
+  const wg = a.createGain(); wg.gain.value = 0.02;
+  wind.connect(filt).connect(wg).connect(master); wind.start();
+  const creak = setInterval(() => {
+    if (muted) return;
+    const f = 140 + Math.random() * 90;
+    tone(f, 0, 0.7, { type: "sawtooth", gain: 0.018, to: f * 0.6 });
+  }, 7000 + Math.floor(Math.random() * 5000));
+  ambience = { master, oscs, wind, creak };
+}
+export function stopHorrorAmbience() {
+  const a = ctx;
+  if (!ambience) return;
+  const { master, oscs, wind, creak } = ambience;
+  ambience = null;
+  clearInterval(creak);
+  try {
+    if (a) master.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + 0.4);
+    setTimeout(() => { oscs.forEach((o) => { try { o.stop(); } catch { /* already stopped */ } }); try { wind.stop(); } catch { /* already stopped */ } }, 500);
+  } catch { /* nothing to stop */ }
+}
+/** Chain links rattling and a low groan: something is coming up. */
+export function playHorrorRise() {
+  if (typeof window !== "undefined") window.__tandemRise = (window.__tandemRise || 0) + 1;
+  for (let i = 0; i < 6; i++) tone(1800 + Math.random() * 1400, 0.05 + i * 0.09 + Math.random() * 0.03, 0.05, { type: "square", gain: 0.035, to: 700 });
+  tone(70, 0, 1.2, { type: "sawtooth", gain: 0.07, to: 38 });
+}
+/** The jumpscare: one sharp screech and a hit. Quieter and shorter than it sounds; never louder than the other sounds by much. */
+export function playJumpscare() {
+  if (typeof window !== "undefined") window.__tandemJumpscares = (window.__tandemJumpscares || 0) + 1;
+  tone(520, 0, 0.55, { type: "sawtooth", gain: 0.2, to: 1900 });
+  tone(555, 0, 0.5, { type: "square", gain: 0.1, to: 2100 });
+  tone(55, 0, 0.5, { type: "sine", gain: 0.45, to: 30 });
+}
+/** Caught it: a short low thud and a falling breath. */
+export function playHorrorCaught() {
+  tone(120, 0, 0.25, { type: "sine", gain: 0.3, to: 50 });
+  tone(300, 0.05, 0.4, { type: "triangle", gain: 0.06, to: 120 });
+}

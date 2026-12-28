@@ -17,8 +17,8 @@ export const DIRECTIONS: { id: Direction; label: string; hint: string }[] = [
   { id: "ja2zh", label: "Japanese", hint: "You know Japanese — guess the Chinese meaning." },
   { id: "en", label: "Neither", hint: "Play in English — guess either language." },
 ];
-export type Settings = { name: string; lang: Lang; voice: string; theme: Theme; muted: boolean; dir: Direction; forceCloud: boolean; hostTone: HostTone };
-const DEFAULT: Settings = { name: "", lang: "en", voice: "", theme: "felt", muted: false, dir: "zh2ja", forceCloud: false, hostTone: "clean" };
+export type Settings = { name: string; lang: Lang; voice: string; theme: Theme; muted: boolean; dir: Direction; forceCloud: boolean; hostTone: HostTone; /** Horror: no flickering light and no flashes (also used when the phone asks for reduced motion). */ noFlash: boolean };
+const DEFAULT: Settings = { name: "", lang: "en", voice: "", theme: "felt", muted: false, dir: "zh2ja", forceCloud: false, hostTone: "clean", noFlash: false };
 
 const Ctx = createContext<{ s: Settings; set: (p: Partial<Settings>) => void }>({ s: DEFAULT, set: () => {} });
 

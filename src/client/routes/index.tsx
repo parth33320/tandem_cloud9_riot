@@ -107,7 +107,7 @@ function Index() {
   return (
     <main data-skin={horrorMode ? "horror" : "parlor"} className="home" data-testid="home">
       <KitDefs />
-      <Cinematic />
+      {!horrorMode && <Cinematic />}
       <img src={table} alt="" className="home-bg" />
       <div className="home-shade" />
 

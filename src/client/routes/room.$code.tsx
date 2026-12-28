@@ -52,289 +52,6 @@ function Left({ p }: { p: { online?: boolean } }) {
   return p.online === false ? <span className="ml-1 text-xs italic opacity-80">(left)</span> : null;
 }
 
-/** Horror monster SVG shown inside opened floor hatches and during 0% Lantern blackout. */
-function MonsterFace() {
-  return (
-    <svg viewBox="0 0 100 100" className="h-24 w-24 drop-shadow-[0_0_16px_rgba(239,68,68,0.85)]" aria-hidden="true">
-      <defs>
-        <radialGradient id="mh-glow" cx="50%" cy="45%" r="50%">
-          <stop offset="0%" stopColor="#3f0d12" />
-          <stop offset="70%" stopColor="#120407" />
-          <stop offset="100%" stopColor="#050102" />
-        </radialGradient>
-      </defs>
-      <path d="M22 36 L10 10 L34 26 Z" fill="#2a0a0f" stroke="#7f1d1d" strokeWidth="2" />
-      <path d="M78 36 L90 10 L66 26 Z" fill="#2a0a0f" stroke="#7f1d1d" strokeWidth="2" />
-      <ellipse cx="50" cy="54" rx="34" ry="38" fill="url(#mh-glow)" stroke="#991b1b" strokeWidth="2" />
-      <ellipse cx="36" cy="46" rx="8" ry="5" fill="#ef4444" />
-      <circle cx="36" cy="46" r="2.2" fill="#fff7ed" />
-      <ellipse cx="64" cy="46" rx="8" ry="5" fill="#ef4444" />
-      <circle cx="64" cy="46" r="2.2" fill="#fff7ed" />
-      <path d="M28 66 Q50 84 72 66 Q50 74 28 66 Z" fill="#450a0a" stroke="#f87171" strokeWidth="1.5" />
-      <path d="M34 68 L37 74 L41 69 L45 75 L50 70 L55 75 L59 69 L63 74 L66 68" fill="none" stroke="#fef2f2" strokeWidth="2" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** Compact Doom-style SVG mugshot portrait reacting to live Horror state codes (0..4):
- *  0 = calm idle, 1 = glance left, 2 = glance right, 3 = stressed/low lantern, 4 = hit/blackout. */
-function MugshotFace({ code, lowLantern }: { code: number; lowLantern: boolean }) {
-  const pupilShiftX = code === 1 ? -2.8 : code === 2 ? 2.8 : 0;
-  const hit = code === 4;
-  const stressed = code === 3 || lowLantern;
-  const frameStroke = hit ? "#ef4444" : stressed ? "#10b981" : code === 1 || code === 2 ? "#f59e0b" : "#a16207";
-  const eyeColor = hit ? "#fca5a5" : stressed ? "#d1fae5" : "#fef3c7";
-  return (
-    <svg
-      viewBox="0 0 48 48"
-      className={`h-11 w-11 shrink-0 rounded-lg bg-zinc-950/95 shadow-inner ${hit ? "animate-pulse" : ""}`}
-      aria-hidden="true"
-      data-testid="horror-mugshot-eyes"
-      data-state={code}
-      style={{ border: `2px solid ${frameStroke}` }}
-    >
-      {/* Subtle portrait background glow */}
-      <rect x="0" y="0" width="48" height="48" rx="6" fill={hit ? "#3b0a0a" : stressed ? "#052e16" : "#18181b"} />
-      {/* Hair / hood silhouette */}
-      <path d="M11 22 C11 10, 37 10, 37 22 L37 18 C34 13, 14 13, 11 18 Z" fill="#27272a" />
-      {/* Head / face */}
-      <ellipse cx="24" cy="25" rx="11.5" ry="13" fill={hit ? "#fca5a5" : stressed ? "#d6c7b2" : "#e7c9a9"} stroke="#52525b" strokeWidth="1" />
-      {/* Brows */}
-      {stressed || hit ? (
-        <>
-          <line x1="15" y1="18" x2="21.5" y2="20.5" stroke="#27272a" strokeWidth="2" strokeLinecap="round" />
-          <line x1="33" y1="18" x2="26.5" y2="20.5" stroke="#27272a" strokeWidth="2" strokeLinecap="round" />
-        </>
-      ) : (
-        <>
-          <line x1="15.5" y1="19.5" x2="21" y2="19.5" stroke="#3f3f46" strokeWidth="1.6" strokeLinecap="round" />
-          <line x1="27" y1="19.5" x2="32.5" y2="19.5" stroke="#3f3f46" strokeWidth="1.6" strokeLinecap="round" />
-        </>
-      )}
-      {/* Eyes */}
-      {hit ? (
-        <>
-          <path d="M16.5 21.5 L20.5 25.5 M20.5 21.5 L16.5 25.5" stroke="#991b1b" strokeWidth="2" strokeLinecap="round" />
-          <path d="M27.5 21.5 L31.5 25.5 M31.5 21.5 L27.5 25.5" stroke="#991b1b" strokeWidth="2" strokeLinecap="round" />
-        </>
-      ) : (
-        <>
-          <ellipse cx="18.5" cy="23.5" rx={stressed ? 3.2 : 2.8} ry={stressed ? 2.8 : 2.1} fill={eyeColor} stroke="#18181b" strokeWidth="0.8" />
-          <circle cx={18.5 + pupilShiftX * 0.55} cy="23.5" r={stressed ? 1.15 : 1.35} fill="#09090b" />
-          <ellipse cx="29.5" cy="23.5" rx={stressed ? 3.2 : 2.8} ry={stressed ? 2.8 : 2.1} fill={eyeColor} stroke="#18181b" strokeWidth="0.8" />
-          <circle cx={29.5 + pupilShiftX * 0.55} cy="23.5" r={stressed ? 1.15 : 1.35} fill="#09090b" />
-        </>
-      )}
-      {/* Nose */}
-      <path d="M24 25 L23 28.5 L25 28.5" fill="none" stroke="#92400e" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" />
-      {/* Mouth */}
-      {hit ? (
-        <ellipse cx="24" cy="33" rx="4.2" ry="2.8" fill="#450a0a" stroke="#991b1b" strokeWidth="1" />
-      ) : stressed ? (
-        <path d="M19 33 Q24 30.5 29 33 Q24 35.5 19 33 Z" fill="#3f3f46" />
-      ) : code === 1 || code === 2 ? (
-        <line x1="20.5" y1="32.5" x2="27.5" y2="32.5" stroke="#52525b" strokeWidth="1.5" strokeLinecap="round" />
-      ) : (
-        <path d="M20 32.5 Q24 34 28 32.5" fill="none" stroke="#52525b" strokeWidth="1.4" strokeLinecap="round" />
-      )}
-    </svg>
-  );
-}
-
-function HorrorModeLayer({ state, onPeek }: { state: RoomState; onPeek: (side: "left" | "right" | null) => void }) {
-  const isPeekingRef = useRef<"left" | "right" | null>(null);
-  if (!state.horrorMode) return null;
-  const rawLantern = state.lanternPct ?? 100;
-  const lantern = Math.max(0, Math.min(100, rawLantern));
-  const lanternDisplay = Math.round(lantern);
-  const isReveal = state.phase === "reveal";
-  const peekSide = isReveal ? null : (state.activePeekSide ?? null);
-  const lowLantern = !isReveal && lantern > 0 && lantern < 25;
-  const blackout = !isReveal && lantern === 0;
-  const monsterSide = !isReveal && state.mugshotState?.active ? state.mugshotState.side : null;
-  const caught = !isReveal && Boolean(state.mugshotState?.caught);
-  const mugCode = state.mugshotStateCode ?? (monsterSide === "left" ? 1 : monsterSide === "right" ? 2 : lantern < 25 ? 3 : 0);
-
-  // Continuous progressive outer-edge darkness from 100% -> 0% while keeping the center
-  // CJK word card and answer cards readable (per v2 GDD Section 9).
-  const darkness = Math.max(0, Math.min(1, (100 - lantern) / 100));
-  const vignetteScale = isReveal ? 0.65 : 1;
-  const edgeAlpha = Math.min(0.92, darkness * 1.15 * vignetteScale);
-  const midAlpha = Math.min(0.68, Math.pow(darkness, 1.15) * 0.85 * vignetteScale);
-  const centerAlpha = Math.min(0.28, Math.pow(darkness, 2) * 0.35 * vignetteScale);
-  const hue = lantern < 35 ? "2, 22, 14" : "4, 8, 6";
-
-  const startPeek = (side: "left" | "right") => {
-    if (isReveal) return;
-    isPeekingRef.current = side;
-    playHorrorHatchCue(side, "creak");
-    onPeek(side);
-  };
-  const endPeek = () => {
-    if (!isPeekingRef.current) return;
-    const prev = isPeekingRef.current;
-    isPeekingRef.current = null;
-    playHorrorHatchCue(prev, "rattle");
-    onPeek(null);
-  };
-
-  return (
-    <>
-      {/* Continuous progressive Lantern darkness vignette — visibly darker below 50%, readable center */}
-      {lantern < 96 && (
-        <div
-          aria-hidden
-          data-testid="horror-lantern-vignette"
-          className="pointer-events-none fixed inset-0 z-20 transition-all duration-300"
-          style={{
-            background: `radial-gradient(ellipse at 50% 42%, rgba(${hue}, ${centerAlpha.toFixed(3)}) 0%, rgba(${hue}, ${centerAlpha.toFixed(3)}) 28%, rgba(${hue}, ${midAlpha.toFixed(3)}) 62%, rgba(${hue}, ${edgeAlpha.toFixed(3)}) 100%)`,
-          }}
-        />
-      )}
-
-      {/* Centered top Lantern readout + Doom-style SVG mugshot portrait */}
-      <div
-        aria-live="polite"
-        className={`pointer-events-none fixed left-1/2 top-14 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-xl px-3 py-1.5 shadow-lg backdrop-blur-md sm:top-2.5 ${
-          lowLantern || blackout
-            ? "bg-emerald-950/90 text-emerald-200 ring-1 ring-emerald-400/50"
-            : lantern < 50
-              ? "bg-zinc-950/90 text-amber-200 ring-1 ring-amber-500/45"
-              : "bg-black/65 text-amber-100 ring-1 ring-amber-400/30"
-        }`}
-      >
-        <MugshotFace code={mugCode} lowLantern={lantern < 35} />
-        <div className="flex min-w-[110px] flex-col gap-1">
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold tabular-nums leading-none">
-            <span>Lantern</span>
-            <span className={lantern < 35 ? "text-emerald-300" : lantern < 60 ? "text-amber-300" : "text-amber-100"}>
-              {lanternDisplay}%
-            </span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-            <div
-              className={`h-full transition-all duration-300 ${
-                lantern < 25 ? "bg-emerald-400" : lantern < 50 ? "bg-amber-500" : "bg-amber-300"
-              }`}
-              style={{ width: `${lantern}%` }}
-            />
-          </div>
-          {caught && <span className="text-[10px] font-bold text-emerald-300">+15% Monster caught!</span>}
-        </div>
-      </div>
-
-      {/* Left/Right edge threat glow so player knows which edge to press-and-hold */}
-      {monsterSide === "left" && (
-        <div
-          aria-hidden
-          className="pointer-events-none fixed inset-y-0 left-0 z-20 w-20 animate-pulse bg-gradient-to-r from-red-600/55 to-transparent"
-        />
-      )}
-      {monsterSide === "right" && (
-        <div
-          aria-hidden
-          className="pointer-events-none fixed inset-y-0 right-0 z-20 w-20 animate-pulse bg-gradient-to-l from-red-600/55 to-transparent"
-        />
-      )}
-
-      {/* Left & Right edge peek strips + subtle visible Hatch tabs during question phase */}
-      {!isReveal && (
-        <>
-          <div
-            aria-label="Hold left hatch to peek for monster"
-            data-testid="horror-edge-left"
-            title="Hold left hatch to peek for monster"
-            onPointerDown={() => startPeek("left")}
-            onPointerUp={endPeek}
-            onPointerLeave={endPeek}
-            onPointerCancel={endPeek}
-            className="fixed inset-y-0 left-0 z-40 flex w-12 cursor-pointer touch-none select-none items-center justify-start"
-          >
-            <span
-              className={`pointer-events-none ml-0.5 flex flex-col items-center gap-0.5 rounded-r-lg border border-l-0 px-1 py-3 text-[10px] font-bold uppercase tracking-widest shadow-md backdrop-blur-sm transition ${
-                monsterSide === "left"
-                  ? "animate-pulse border-red-400 bg-red-950/90 text-red-200"
-                  : peekSide === "left"
-                    ? "border-amber-400 bg-amber-950/90 text-amber-200"
-                    : "border-white/20 bg-black/55 text-white/75"
-              }`}
-              style={{ writingMode: "vertical-rl" }}
-            >
-              {monsterSide === "left" ? "Peek" : "‹ Hatch"}
-            </span>
-          </div>
-          <div
-            aria-label="Hold right hatch to peek for monster"
-            data-testid="horror-edge-right"
-            title="Hold right hatch to peek for monster"
-            onPointerDown={() => startPeek("right")}
-            onPointerUp={endPeek}
-            onPointerLeave={endPeek}
-            onPointerCancel={endPeek}
-            className="fixed inset-y-0 right-0 z-40 flex w-12 cursor-pointer touch-none select-none items-center justify-end"
-          >
-            <span
-              className={`pointer-events-none mr-0.5 flex flex-col items-center gap-0.5 rounded-l-lg border border-r-0 px-1 py-3 text-[10px] font-bold uppercase tracking-widest shadow-md backdrop-blur-sm transition ${
-                monsterSide === "right"
-                  ? "animate-pulse border-red-400 bg-red-950/90 text-red-200"
-                  : peekSide === "right"
-                    ? "border-amber-400 bg-amber-950/90 text-amber-200"
-                    : "border-white/20 bg-black/55 text-white/75"
-              }`}
-              style={{ writingMode: "vertical-rl" }}
-            >
-              {monsterSide === "right" ? "Peek" : "Hatch ›"}
-            </span>
-          </div>
-        </>
-      )}
-
-      {/* Left Floor Hatch */}
-      <div
-        aria-hidden
-        className={`pointer-events-none fixed bottom-0 left-0 z-30 flex h-48 w-36 flex-col items-center justify-center rounded-tr-3xl border-r-2 border-t-2 border-red-900/70 bg-gradient-to-t from-black via-zinc-950 to-zinc-900/95 shadow-2xl transition-transform duration-200 ${
-          peekSide === "left" ? "translate-x-0 translate-y-0" : "-translate-x-full translate-y-full"
-        }`}>
-        {monsterSide === "left" ? (
-          <MonsterFace />
-        ) : (
-          <span className="text-xs text-muted-foreground">Empty hatch</span>
-        )}
-      </div>
-
-      {/* Right Floor Hatch */}
-      <div
-        aria-hidden
-        className={`pointer-events-none fixed bottom-0 right-0 z-30 flex h-48 w-36 flex-col items-center justify-center rounded-tl-3xl border-l-2 border-t-2 border-red-900/70 bg-gradient-to-t from-black via-zinc-950 to-zinc-900/95 shadow-2xl transition-transform duration-200 ${
-          peekSide === "right" ? "translate-x-0 translate-y-0" : "translate-x-full translate-y-full"
-        }`}>
-        {monsterSide === "right" ? (
-          <MonsterFace />
-        ) : (
-          <span className="text-xs text-muted-foreground">Empty hatch</span>
-        )}
-      </div>
-
-      {lowLantern && (
-        <div
-          aria-hidden
-          data-testid="horror-low-lantern-tint"
-          className="pointer-events-none fixed inset-0 z-30 bg-emerald-950/30 ring-inset ring-8 ring-emerald-500/25 transition-opacity duration-300"
-        />
-      )}
-      {blackout && (
-        <div
-          aria-hidden
-          data-testid="horror-blackout-overlay"
-          className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/85 animate-pulse"
-        >
-          <MonsterFace />
-        </div>
-      )}
-    </>
-  );
-}
-
 /** Remembers this browser's seat (player id + name) per room, so a refresh or reopened tab gets the same seat back. */
 function useSeat(code: string, liveName: string) {
   const key = `tandem-seat-${code.toUpperCase()}`;
@@ -370,14 +87,13 @@ function RoomPage() {
     <main data-skin={state.horrorMode ? "horror" : "parlor"} className="no-cursor relative h-dvh overflow-hidden">
       <KitDefs />
       <HandPointer />
-      <HorrorModeLayer state={state} onPeek={horrorPeek} />
       <CineLayer state={state} meId={me.id} />
       <img src={table} alt="" className="camera-push absolute inset-0 h-full w-full object-cover opacity-80" />
       <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-transparent to-background/80" />
 
       {inTable ? (
         <PlayerTable state={state} meId={me.id} meName={name} spectator={isSpectator} reactions={reactions} ink={ink}
-          fx={fx} handlers={{ choose, takeHint, throwBomb, buyShield, spinSlot, moveRing, hover, submitRecallAssembly, joinKiller, overclockSpin, toggleVow3, castRevealVote, next, revealAction, usePerk, toggleVow2, assignFate, respondLetItHit, sendChat, react }}
+          fx={fx} handlers={{ horrorPeek, choose, takeHint, throwBomb, buyShield, spinSlot, moveRing, hover, submitRecallAssembly, joinKiller, overclockSpin, toggleVow3, castRevealVote, next, revealAction, usePerk, toggleVow2, assignFate, respondLetItHit, sendChat, react }}
           extra={state.phase === "reveal" && state.daily && !state.archive ? <DailyCardStat day={state.daily} round={state.round} relation={state.word?.relation} /> : null} />
       ) : (
         <div className="relative z-10 h-dvh overflow-y-auto">
@@ -419,7 +135,7 @@ function PlayerTable({ state, meId, meName, spectator, reactions, ink, handlers,
     moveRing: (x: number) => void; hover: (choice: number | null) => void; submitRecallAssembly: (w: string) => void; joinKiller: () => void;
     overclockSpin: () => void; toggleVow3: (a: boolean) => void; castRevealVote: (perk: string, delta: 1 | -1) => void; next: () => void;
     revealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void; usePerk: () => void; toggleVow2: (a: boolean) => void;
-    assignFate: (perk: string) => void; respondLetItHit: (a: boolean) => void; sendChat: (t: string) => void; react: (k: string) => void;
+    assignFate: (perk: string) => void; horrorPeek: (side: "left" | "right" | null) => void; respondLetItHit: (a: boolean) => void; sendChat: (t: string) => void; react: (k: string) => void;
   };
 }) {
   const meP = state.players.find((p) => p.id === meId);
@@ -437,7 +153,7 @@ function PlayerTable({ state, meId, meName, spectator, reactions, ink, handlers,
       onChoose={handlers.choose} onHint={hint} onBomb={handlers.throwBomb} onShield={handlers.buyShield} onSpin={handlers.spinSlot}
       onMoveRing={handlers.moveRing} onHover={handlers.hover} fx={fx} onSubmitRecall={handlers.submitRecallAssembly} onJoinKiller={handlers.joinKiller}
       onOverclockSpin={handlers.overclockSpin} onToggleVow3={handlers.toggleVow3} onVote={handlers.castRevealVote} onNext={handlers.next}
-      onRevealAction={handlers.revealAction} onUsePerk={handlers.usePerk} onToggleVow2={handlers.toggleVow2} onAssignFate={handlers.assignFate}
+      onRevealAction={handlers.revealAction} onUsePerk={handlers.usePerk} onPeek={handlers.horrorPeek} onToggleVow2={handlers.toggleVow2} onAssignFate={handlers.assignFate}
       onRespondLetItHit={handlers.respondLetItHit} onSendChat={handlers.sendChat} onReact={handlers.react}
     />
   );

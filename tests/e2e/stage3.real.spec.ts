@@ -60,8 +60,9 @@ test('the Killer Bot appears on card 3 only, with one Team Up button, and three 
     }
     // both humans tap once; the third hit can come from a bot, but never two of the three from nobody
     await A.page.getByTestId('team-up').click();
-    await expect(A.page.getByTestId('team-up')).toHaveAttribute('aria-disabled', 'true');
-    await B.page.getByTestId('team-up').click();
+    // After the tap the button is either marked as joined, or already gone because that tap was the third hit
+    await expect.poll(async () => (await A.page.getByTestId('team-up').count()) === 0 || (await A.page.getByTestId('team-up').getAttribute('aria-disabled')) === 'true').toBe(true);
+    if ((await B.page.getByTestId('team-up').count()) > 0) await B.page.getByTestId('team-up').click();
     // The bots' two taps come within 30 s of the spawn (they only tap while a card is open), so the fight may run into
     // the next card. Keep playing until the third hit lands: then the bot is gone for everybody.
     let gone = false;

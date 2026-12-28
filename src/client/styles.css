@@ -596,7 +596,7 @@
 [data-skin="horror"].home { background: #000; }
 [data-skin="horror"] .home-bg { opacity: 0; }
 [data-skin="horror"] .home-shade { background: #000; }
-[data-skin="horror"] .home-title { font-family: "Segoe Script", "Brush Script MT", "Bradley Hand", cursive; font-size: 40px; text-transform: uppercase; color: #e01414; transform: rotate(-4deg); transform-origin: left bottom; text-shadow: 2px 1px 0 #3a0306; filter: url(#kit-scratch); }
+[data-skin="horror"] .home-title { font-family: "Segoe Script", "Brush Script MT", "Bradley Hand", cursive; font-size: 32px; text-transform: uppercase; color: #e01414; transform: rotate(-4deg); transform-origin: left bottom; text-shadow: 2px 1px 0 #3a0306; filter: url(#kit-scratch); }
 [data-skin="horror"] .home-ribbon .kb-tag { font-family: "Segoe Script", "Bradley Hand", cursive; text-transform: none; }
 [data-skin="horror"] .home-play .kb-seal { background: none; clip-path: none; min-width: 0; width: 90px; height: 48px; padding: 0; color: #ff2a2a; font: 700 26px "Segoe Script", "Bradley Hand", cursive; text-decoration: underline; letter-spacing: 0; text-shadow: 1px 1px 0 #3a0306; }
 [data-skin="horror"] .home-error { color: #ff6b6b; }
@@ -650,3 +650,45 @@
 .tbl-fx-boss-take { background: #8a1f24; animation: tbl-fx-shake 2s ease both; }
 .tbl-fx-boss-join, .tbl-fx-boss-defeat, .tbl-fx-boss-pay { background: #1f6b3a; }
 [data-skin="horror"] .tbl-chip.is-boss { background: #1a0707; box-shadow: inset 0 0 0 2px #c4151c; }
+
+/* ======================================================================
+   Stage 4: Horror Mode. The light, tint and scares are drawn BEHIND the table,
+   so the word and the answers are never darkened or covered.
+   ====================================================================== */
+.tbl-shell > * { position: relative; z-index: 1; }
+.tbl-shell > .hz-dark, .tbl-shell > .hz-tint, .tbl-shell > .hz-scare { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+.tbl-card { z-index: 3; }
+.tbl-abil { position: relative; }
+.hz-dark { transition: background .4s; }
+/* One dip in the light twice a second: far under the limit of three flashes a second. Off with the No flash switch or reduce motion. */
+.hz-dark.is-flicker { animation: hz-flicker .5s ease-in-out infinite; }
+@keyframes hz-flicker { 0%, 100% { opacity: 1; } 55% { opacity: .72; } 68% { opacity: 1; } }
+.hz-tint { background: rgba(46, 120, 72, .2); }
+.hz-scare { display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 45%, rgba(40,0,4,.55), rgba(0,0,0,.95)); animation: hz-scare 1.1s ease-out both; }
+.hz-scare.is-calm { animation: hz-scare-calm 1.1s ease-in-out both; }
+.hz-scare-face { width: min(100vw, 520px); height: auto; filter: contrast(1.1); }
+.hz-scare-edge { position: absolute; inset: 0; box-shadow: inset 0 0 120px 30px rgba(180, 10, 20, .7); }
+@keyframes hz-scare { 0% { opacity: 0; transform: scale(.7); } 8% { opacity: 1; transform: scale(1.12); } 70% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
+@keyframes hz-scare-calm { 0% { opacity: 0; } 35% { opacity: .9; } 70% { opacity: .9; } 100% { opacity: 0; } }
+.hz-lunge { position: absolute; left: 50%; bottom: 8px; width: 240px; margin-left: -120px; z-index: 2; pointer-events: none; animation: hz-lunge .7s ease-out both; }
+.hz-lunge.is-calm { animation: hz-lunge-calm 1s ease-in-out both; }
+.hz-lunge-face { width: 100%; height: auto; }
+@keyframes hz-lunge { 0% { opacity: 0; transform: translateY(70px) scale(.5); } 40% { opacity: 1; transform: translateY(-50px) scale(1.25); } 100% { opacity: 0; transform: translateY(-70px) scale(1.4); } }
+@keyframes hz-lunge-calm { 0% { opacity: 0; } 40%, 70% { opacity: .85; } 100% { opacity: 0; } }
+.hz-hatch { position: absolute; bottom: 0; width: 110px; height: 64px; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; z-index: 4; }
+.hz-hatch-left { left: 16px; } .hz-hatch-right { right: 16px; }
+.hz-hatch-art { display: block; width: 110px; height: 64px; overflow: visible; }
+.hz-hatch:focus-visible { outline: 3px solid #ff6b6b; outline-offset: 2px; }
+.hz-hatch.is-rising:not(.is-calm) .hz-hatch-art { animation: hz-rattle .25s linear infinite; }
+@keyframes hz-rattle { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-1.5px, 0.5px); } 75% { transform: translate(1.5px, -0.5px); } }
+.hz-hatch.is-off { opacity: .55; filter: grayscale(.5); cursor: default; }
+.hz-corner { position: absolute; left: 10px; top: 10px; width: 30px; height: 30px; z-index: 4; pointer-events: none; }
+.hz-face { width: 30px; height: 30px; display: block; }
+.hz-lantern { display: flex; align-items: center; gap: 3px; min-width: 46px; color: #f1e7cc; }
+.hz-lantern-art { width: 24px; height: 31px; flex: none; }
+.hz-oil { display: flex; flex-direction: column; line-height: 1.05; font-size: 12px; }
+.hz-oil i { font-style: normal; font-weight: 700; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: #a8e6b4; }
+[data-skin="horror"] .tbl-col-main { padding-bottom: 24px; }
+[data-skin="horror"] .tbl-status { min-height: 64px; padding: 0 128px; align-content: center; }
+
+[data-skin="horror"] .home-title { text-shadow: 2px 1px 0 #3a0306; }

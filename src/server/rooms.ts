@@ -215,6 +215,8 @@ type Stored = {
   /** Stage 3: the Killer Bot (appears once per game on card 3, multiplayer only). It is not a player. */
   killer?: K.Killer | null;
   killerSpawned?: boolean;
+  /** Horror: when oil last drained for a held hatch. */
+  lastPeekTickAt?: number | undefined;
   /** Prompt 1/6: turn-by-turn financial ledger. */
   matchLedger?: Array<{ round: number; playerId: string; playerName?: string; label: string; delta: number }>;
   /** v2 Random-Spin Fate: secret perk forced on rivals' spin #1..#4 next card. */
@@ -761,9 +763,14 @@ function catchUp(r: Room, fx: Effect[]) {
         r.nextMonsterAt = now + esc.minSpawnMs + Math.floor(Math.random() * Math.max(200, esc.maxSpawnMs - esc.minSpawnMs));
       }
     }
+    // Oil drains while a hatch is held, by the time that really passed (not once per request).
     if (r.activePeekSide) {
-      (logic as any).updateHorrorLantern(r, { action: 'TICK', deltaMs: 1000 });
-    }
+      if (r.lastPeekTickAt === undefined) r.lastPeekTickAt = now;
+      else if (now - r.lastPeekTickAt >= 500) {
+        (logic as any).updateHorrorLantern(r, { action: 'TICK', deltaMs: Math.min(2000, now - r.lastPeekTickAt) });
+        r.lastPeekTickAt = now;
+      }
+    } else r.lastPeekTickAt = undefined;
   }
   if (r.horrorMode && r.phase === 'reveal') {
     (logic as any).updateHorrorLantern(r, { action: 'PEEK_END' });

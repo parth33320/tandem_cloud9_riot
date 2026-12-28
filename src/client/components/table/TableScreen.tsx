@@ -11,6 +11,10 @@ import {
 import { HINT_COST, ITEM_COST, pointsFor, streakBonus, type HintKind } from "@/lib/hints";
 import { PERK_INFO, VOTE_PERKS, FATE_PERKS, perkInfo } from "./perks";
 import { playHeartbeat } from "@/utils/soundEffects.js";
+import { HorrorLayer } from "@/components/horror/HorrorLayer";
+import { HatchBand, LanternHud } from "@/components/horror/HatchBand";
+import { ThreatFace } from "@/components/horror/art";
+import { useHorror, type Horror } from "@/components/horror/useHorror";
 import { bombX, bombProgress, RING_MAX_SPEED, MAGNET_PULL } from "../../../shared/bombs";
 
 type Hex = "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null;
@@ -29,6 +33,8 @@ export type TableProps = {
   onRevealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void;
   onUsePerk: () => void; onToggleVow2: (a: boolean) => void; onAssignFate: (perk: string) => void; onRespondLetItHit: (a: boolean) => void;
   onSendChat: (t: string) => void; onReact: (k: string) => void;
+  /** Horror Mode: press and hold a hatch (side) or let go (null). */
+  onPeek?: (side: "left" | "right" | null) => void;
   /** Spectators watch: no answer rows, no abilities. */
   spectator?: boolean;
 };
@@ -54,6 +60,7 @@ export function TableScreen(props: TableProps) {
   const reveal = state.phase === "reveal";
   const ranked = useRanked(state);
   const { s, set } = useSettings();
+  const h = useHorror(state, s.noFlash);
   const [sheet, setSheet] = useState<null | "chat" | "react" | "full" | "bomb" | "lock" | "votes" | "fate" | "settings">(null);
   const close = useCallback(() => setSheet(null), []);
   const now = useTick(500);
@@ -73,12 +80,14 @@ export function TableScreen(props: TableProps) {
 
   return (
     <div className="tbl-shell" data-testid="table-screen">
+      {h.on && <HorrorLayer h={h} muted={s.muted} />}
       <aside className="tbl-side tbl-side-l" aria-label="Table chat">
         <ChatBody chat={state.chat} onSend={props.onSendChat} disabled={!!state.daily} />
       </aside>
 
       <div className={`tbl-col-main ${hunted ? "is-hunted" : ""}`}>
         <header className="tbl-bar">
+          {h.on && <LanternHud h={h} />}
           <div className="tbl-id">
             <b>{state.daily ? `Daily ${state.daily}` : state.code}</b>
             <span>{state.round}/{total}</span>
@@ -95,11 +104,11 @@ export function TableScreen(props: TableProps) {
         <RankStrip state={state} meId={meId} ranked={ranked} onOpen={() => setSheet("full")} reveal={reveal} fx={props.fx} />
 
         <div className="tbl-main">
-          <Card {...props} hex={hex} meP={meP} posRef={posRef} />
+          <Card {...props} hex={hex} meP={meP} posRef={posRef} h={h} />
           {!spectator && meP && (reveal ? (
             <RevealPanel {...props} meP={meP} ranked={ranked} open={setSheet} />
           ) : (
-            <Abilities {...props} meP={meP} open={setSheet} />
+            <Abilities {...props} meP={meP} open={setSheet} h={h} />
           ))}
           {spectator && <p className="tbl-small tbl-center">Watching. You will play next card.</p>}
         </div>
@@ -233,7 +242,7 @@ function topPlusMe(ranked: Player[], meId: string, n: number) {
 
 /* ---------------- the card: word on top, thin line, four rows ---------------- */
 
-function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: React.MutableRefObject<number> }) {
+function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: React.MutableRefObject<number>; h: Horror }) {
   const { state, meId, meP, ink, spectator, posRef } = props;
   const reveal = state.phase === "reveal";
   const cardRef = useRef<HTMLElement | null>(null);
@@ -299,6 +308,7 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
       onPointerDownCapture={(e) => { drag.current = { down: true, x: e.clientX, y: e.clientY, moved: false }; }}
       onClickCapture={(e) => { if (drag.current.moved) { drag.current.moved = false; e.stopPropagation(); e.preventDefault(); } }}
     >
+      {props.h.on && !reveal && <div className="hz-corner" data-testid="hz-corner"><ThreatFace look={props.h.threat} alarmed={!!props.h.threat} /></div>}
       <div className="tbl-top" data-testid="card-top">
         {props.cardTop}
         {/* Bombs and the ring are in a front layer: above the word, stopping at the thin line, never over the answer rows. */}
@@ -478,7 +488,7 @@ function ResultRows({ state, meP }: { state: RoomState; meP: Player | undefined 
 
 /* ---------------- abilities (question) ---------------- */
 
-function Abilities(props: TableProps & { meP: Player; open: (s: any) => void }) {
+function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h: Horror }) {
   const { state, meP, used, onHint, open } = props;
   const answered = meP.choice !== null;
   const recall = !!state.recallAssembly?.enabled;
@@ -554,12 +564,12 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void }) 
         {killer && <TeamUp killer={killer} joined={joined} onJoin={props.onJoinKiller} />}
         {letItHit && <KitButton variant="plank" name="Let it hit" className="tbl-mini" onClick={() => props.onRespondLetItHit(true)}>Let it hit +{letItHit.netGain}</KitButton>}
       </div>
+      {props.h.on && !solo && <HatchBand h={props.h} onPeek={props.onPeek ?? (() => {})} />}
     </div>
   );
 }
 
 /* ---------------- reveal ---------------- */
-
 function RevealPanel(props: TableProps & { meP: Player; ranked: Player[]; open: (s: any) => void }) {
   const { state, meP, meId, ranked, open } = props;
   const now = useTick(500);

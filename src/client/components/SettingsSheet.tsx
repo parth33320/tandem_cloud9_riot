@@ -5,6 +5,7 @@ import { LANGS, LINES, EDGE_TTS_ENABLED, failedVoices, speak, voicesFor, type La
 import { EDGE_VOICES } from "@/lib/edge-voices";
 import { THEMES, useSettings } from "@/lib/settings";
 import { useAuth } from "@/lib/auth";
+import { KitSwitch } from "@/components/kit/controls";
 
 /** Minimal slide-out settings panel. */
 export function SettingsSheet({ className = "", open, onOpenChange, hideTrigger }: { className?: string; open?: boolean; onOpenChange?: (o: boolean) => void; hideTrigger?: boolean }) {
@@ -53,7 +54,16 @@ export function SettingsSheet({ className = "", open, onOpenChange, hideTrigger 
             </div>
           </Group>
 
-          <Group label="Theme">
+          <Group label="Horror mode">
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span>Flashing lights</span>
+              <KitSwitch on={!s.noFlash} onChange={(v) => set({ noFlash: !v })} name="Flashing lights" />
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-3 text-sm">
+              <span>Scary sounds</span>
+              <KitSwitch on={!s.muted} onChange={(v) => set({ muted: !v })} name="Scary sounds" />
+            </div>
+          </Group>          <Group label="Theme">
             <div className="grid grid-cols-2 gap-2">
               {THEMES.map((t) => (
                 <Chip key={t.id} active={s.theme === t.id} onClick={() => set({ theme: t.id })}>
