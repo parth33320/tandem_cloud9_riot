@@ -92,7 +92,7 @@ function MyPage() {
               </div>
               <button onClick={practice} disabled={starting || data.missed.length === 0}
                 className="rounded-xl bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-40">
-                {starting ? <Spinner label="Dealing…" /> : "🎴 Practice my traps"}
+                {starting ? <Spinner label="Dealing…" /> : "Practice my traps"}
               </button>
             </div>
             <TrapList words={data.missed} onOpen={setOpen} />

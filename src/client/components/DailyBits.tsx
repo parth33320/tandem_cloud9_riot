@@ -1,8 +1,9 @@
 // Small pieces shared by every daily screen (feed card, lobby, start screen, results), so they all look alike
 // and follow the colour theme chosen in Settings.
 import { useEffect, useState } from "react";
+import { Icon } from "@/components/kit/icons";
 
-/** 🟩🟥 marks drawn as theme-coloured tiles that pop in one after another. */
+/** Right and wrong marks (stored as green and red squares) drawn as tiles that pop in one after another. A right mark is a square with a tick, a wrong one a diamond with a cross, so colour is never the only sign. */
 export function Marks({ marks, size = "md", animate = true }: { marks: string; size?: "sm" | "md" | "lg"; animate?: boolean }) {
   const list = Array.from(marks).filter((m) => m === "🟩" || m === "🟥");
   if (!list.length) return null;
@@ -12,18 +13,20 @@ export function Marks({ marks, size = "md", animate = true }: { marks: string; s
     <span className={`inline-flex items-center align-middle ${gap}`} role="img" aria-label={list.map((m) => (m === "🟩" ? "right" : "wrong")).join(", ")}>
       {list.map((m, i) => (
         <span key={i} style={animate ? { animationDelay: `${0.15 + i * 0.12}s` } : undefined}
-          className={`${box} ${animate ? "mark-pop" : ""} ${m === "🟩" ? "mark-right" : "mark-wrong"}`} />
+          className={`${box} inline-flex items-center justify-center ${animate ? "mark-pop" : ""} ${m === "🟩" ? "mark-right" : "mark-wrong [clip-path:polygon(50%_0,100%_50%,50%_100%,0_50%)]"}`}>
+          {size !== "sm" && <Icon name={m === "🟩" ? "check" : "close"} size={size === "lg" ? 20 : 12} className="text-white" />}
+        </span>
       ))}
     </span>
   );
 }
 
-/** 🔥 with a gentle flicker while the streak is alive. */
+/** Streak flame (drawn icon) with a gentle flicker while the streak is alive. */
 /** `label`: true → "2 days", "streak" → "2-day streak", false → just the number. */
 export function Flame({ n, label = true, className = "" }: { n: number; label?: boolean | "streak"; className?: string }) {
   return (
     <span className={`inline-flex items-center gap-1 ${className}`}>
-      <span className={n > 0 ? "flame" : "opacity-40 grayscale"} aria-hidden>🔥</span>
+      <span className={n > 0 ? "flame" : "opacity-40 grayscale"} aria-hidden><Icon name="fire" size={16} /></span>
       {label === "streak" ? <b className="tabular-nums">{n}-day streak</b> : <b className="tabular-nums">{n}</b>}
       {label === true && <span>{n === 1 ? "day" : "days"}</span>}
     </span>

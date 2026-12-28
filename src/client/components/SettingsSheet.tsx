@@ -7,7 +7,7 @@ import { THEMES, useSettings } from "@/lib/settings";
 import { useAuth } from "@/lib/auth";
 
 /** Minimal slide-out settings panel. */
-export function SettingsSheet({ className = "" }: { className?: string }) {
+export function SettingsSheet({ className = "", open, onOpenChange, hideTrigger }: { className?: string; open?: boolean; onOpenChange?: (o: boolean) => void; hideTrigger?: boolean }) {
   const { s, set } = useSettings();
   const { me } = useAuth();
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -32,14 +32,14 @@ export function SettingsSheet({ className = "" }: { className?: string }) {
   };
 
   return (
-    <Sheet>
-      <SheetTrigger
+    <Sheet {...(open !== undefined ? { open, onOpenChange } : {})}>
+      {!hideTrigger && <SheetTrigger
         aria-label="Settings"
         className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground ${className}`}
       >
         <Settings className="h-4 w-4" aria-hidden="true" />
         <span>Settings</span>
-      </SheetTrigger>
+      </SheetTrigger>}
       <SheetContent className="overflow-y-auto">
         <SheetHeader>
           <SheetTitle className="font-display text-3xl">Settings</SheetTitle>

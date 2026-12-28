@@ -135,6 +135,8 @@ export type RoomState = {
   mugshotState?: { side: "left" | "right" | null; active: boolean; caught: boolean } | null | undefined;
   /** Prompt 6: Reveal chaos vote per seat (0-5). */
   revealVotes?: Record<string, number> | undefined;
+  /** What the table voted for last Reveal, summed per perk (same for everyone). */
+  revealTally?: Record<string, number> | undefined;
   /** Prompt 1/6: turn-by-turn financial ledger. */
   matchLedger?: Array<{ round: number; playerId: string; playerName?: string; label: string; delta: number }> | undefined;
   /** Prompt 1: PARALLEL_FUTURE 3s private preview of next card. */
@@ -169,7 +171,7 @@ export type LedgerEntry = Record<string, unknown>;
 
 /** A floating emoji someone at the table sent. */
 export type Reaction = { id: string; name: string; emoji: string };
-export const REACTIONS = ["😂", "😱", "🔥", "👏", "😭", "🤯"] as const; // must match server/room-logic.js
+export const REACTIONS = ["laugh", "shock", "fire", "clap", "cry", "mind"] as const; // must match server/room-logic.js
 
 export { API_URL, hasServer };
 
@@ -285,16 +287,16 @@ export function useRoom(code: string, me: Player) {
     let alive = true;
     const onItem = (e: ItemEvent) => {
       // Everyone at the table sees who attacked whom; the player who gets hit gets ink over their answers.
-      if (e.kind === "shield") { playShieldUp(); toast(`🛡 ${e.fromId === me.id ? "You" : e.from} raised a shield.`); return; }
+      if (e.kind === "shield") { playShieldUp(); toast(`${e.fromId === me.id ? "You" : e.from} raised a shield.`); return; }
       const bounced = e.blocked && e.hitId === e.fromId;
       if (e.blocked) playBlock();
       if (e.hitId) playSplat(e.hitId === me.id);
       if (e.hitId === me.id) {
-        toast.error(bounced ? `🛡 ${e.to}'s shield bounced your ink bomb back at you!` : `💣 ${e.from} threw an ink bomb at you!`);
+        toast.error(bounced ? `${e.to}'s shield bounced your ink bomb back at you!` : `${e.from} threw an ink bomb at you!`);
         setInk({ by: bounced ? e.to : e.from, bounced, key: Date.now() });
         clearTimeout(inkTimer); inkTimer = setTimeout(() => setInk(null), e.ms);
-      } else if (e.blocked) toast(`🛡 ${e.to}'s shield blocked ${e.from}'s ink bomb${bounced ? " and bounced it back!" : "!"}`);
-      else toast(`💣 ${e.from} threw an ink bomb at ${e.toId === me.id ? "you" : e.to}!`);
+      } else if (e.blocked) toast(`${e.to}'s shield blocked ${e.from}'s ink bomb${bounced ? " and bounced it back!" : "!"}`);
+      else toast(`${e.from} threw an ink bomb at ${e.toId === me.id ? "you" : e.to}!`);
     };
     const table = tableChannel(code), seat = seatChannel(code, me.id);
     connectRealtime({
@@ -327,7 +329,7 @@ export function useRoom(code: string, me: Player) {
         // Practice games: each right answer on a trap word counts toward mastering it.
         else if (msg.t === "trap") {
           if (msg.mastered) {
-            toast.success(`${msg.form} mastered! It's off your trap list. 🎉`);
+            toast.success(`${msg.form} mastered! It's off your trap list.`);
             setState((prev) => ({ ...prev, mastered: [...new Set([...(prev.mastered ?? []), msg.form])] }));
           } else toast(`${msg.form}: ${msg.needed - msg.streak} more right answer${msg.needed - msg.streak === 1 ? "" : "s"} to master it.`);
         }
@@ -428,7 +430,7 @@ export function useRoom(code: string, me: Player) {
               res.stolen ? ` (+${res.stolen} pts)` :
               res.refundedOnCard10 && res.bonusPts ? ` (+${res.bonusPts} pts)` :
               "";
-            toast(`🎰 ${label}${extra}`);
+            toast(`${label}${extra}`);
           }
         })
         .catch(() => {});
@@ -467,7 +469,7 @@ export function useRoom(code: string, me: Player) {
           };
           if (data.state) apply(data.state);
           if (data.heatResult?.overheated) toast.error("OVERHEATED! Hazard bomb incoming!");
-          else if (data.spinResult?.perk) toast(`⚡ Overclock: ${data.spinResult.perk.replace(/_/g, " ")}`);
+          else if (data.spinResult?.perk) toast(`Overclock: ${data.spinResult.perk.replace(/_/g, " ")}`);
         })
         .catch(() => {});
     },
@@ -476,7 +478,7 @@ export function useRoom(code: string, me: Player) {
     toggleVow3: (active: boolean) => void send("vow3", { active }),
     assignFate: (perk: string) => void send("fate", { perk }),
     // Prompt 5: Reveal chaos vote (0-5).
-    castRevealVote: (vote: number) => void send("reveal-vote", { vote }),
+    castRevealVote: (perk: string, delta: 1 | -1) => void send("reveal-vote", { perk, delta }),
     // Prompt 5: Level 2 Immunity toggle.
     toggleImmunity: () => void send("immunity/toggle"),
     // Prompt 5: [Let It Hit] intercept accept/reject.

@@ -46,7 +46,7 @@ export function WordCard({ w, onChange }: { w: CommunityWord; onChange: (w: Comm
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/50 pt-3 text-xs text-muted-foreground">
         <span className="flex min-w-0 items-center gap-2 truncate">
           {w.author ? <>{w.author.avatar_url && <img src={w.author.avatar_url} alt="" className="h-5 w-5 rounded-full" />}@{w.author.username}</> : "Built-in"}
-          {w.misses > 0 && <span title="Times players fell for it">· 🪤 {w.misses}</span>}
+          {w.misses > 0 && <span title="Times players fell for it">· fooled {w.misses}</span>}
         </span>
         {w.source === "community" && <VoteButtons w={w} onChange={onChange} />}
       </div>
@@ -64,7 +64,7 @@ export function VoteButtons({ w, onChange }: { w: CommunityWord; onChange: (w: C
       const next = w.my_vote === v ? 0 : v; // clicking your vote again takes it back
       const updated = await api<CommunityWord>(`/words/${w.id}/vote`, { method: "PUT", body: { value: next } });
       onChange(updated);
-      if (updated.in_deck && !w.in_deck) toast.success(`${w.form} has joined the game deck! 🎴`);
+      if (updated.in_deck && !w.in_deck) toast.success(`${w.form} has joined the game deck!`);
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -109,8 +109,8 @@ export function WordForm({ initial, submitLabel, onSubmit, onCancel }: {
       });
       toast.success(
         f.form.trim()
-          ? `Verified via ☁️ Cloud Gemini in ${ms}ms!`
-          : `Discovered "${data.form}" via ☁️ Cloud Gemini in ${ms}ms!`
+          ? `Verified via Cloud Gemini in ${ms}ms!`
+          : `Discovered "${data.form}" via Cloud Gemini in ${ms}ms!`
       );
     } catch (err) {
       const msg = (err as { message?: string })?.message;
@@ -157,7 +157,7 @@ export function WordForm({ initial, submitLabel, onSubmit, onCancel }: {
                 disabled={aiFilling}
                 className="rounded-lg border border-primary px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10 disabled:opacity-40"
               >
-                {aiFilling ? "Generating in Cloud…" : "☁️ Auto-Fill & Verify with AI"}
+                {aiFilling ? "Generating in Cloud…" : "Auto-Fill & Verify with AI"}
               </button>
               <p className="text-xs text-muted-foreground">
                 {f.form.trim()

@@ -200,7 +200,10 @@ type Stored = {
   nextBotBombAt?: number | undefined;
   parallelFuturePreview?: { word: string; isGuaranteedRecall?: boolean; cue?: string | undefined; expiresAt: number } | null | undefined;
   /** Prompt 6: Reveal chaos vote per seat (0-5). */
-  revealVotes?: Record<string, number>;
+  /** Reveal votes: playerId -> perk -> votes. Each player only ever receives their own. */
+  revealVotes?: Record<string, Record<string, number>>;
+  /** Votes from the last Reveal, summed per perk. Adds that many extra entries to this card's slot-spin pool. */
+  revealTally?: Record<string, number>;
   /** Prompt 1: active predatory / margin loans. */
   predatoryLoans?: Array<{ lenderId: string; borrowerId: string; principal: number }>;
   /** Prompt 6: active Raid Boss. */
@@ -311,7 +314,9 @@ function publicState(r: Room, viewerId: string | null = null) {
     silenceUntil: r.horrorMode ? (viewer?.silenceUntil ?? 0) : undefined,
     horrorBlackoutUntil: r.horrorMode ? (viewer?.horrorBlackoutUntil ?? 0) : undefined,
     fateBroadcastMsg: r.fateBroadcastMsg ?? null,
-    revealVotes: r.revealVotes ?? undefined,
+    // Only your own votes; everyone sees the same tally of what the table voted for.
+    revealVotes: viewerId ? (r.revealVotes?.[viewerId] ?? {}) : undefined,
+    revealTally: r.revealTally && Object.keys(r.revealTally).length ? r.revealTally : undefined,
     matchLedger: r.matchLedger?.length ? r.matchLedger : undefined,
     parallelFuturePreview: r.parallelFuturePreview && r.parallelFuturePreview.expiresAt > Date.now() ? r.parallelFuturePreview : null,
     // The daily result screen lists every card of the game, even if this browser joined partway through.
@@ -346,6 +351,10 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   const content = pick && !r.seenIds.includes(pick.id) ? dealWord(pick, pool, n) : dealRound(n, r.seenIds, pool);
   r.seenIds.push(content.word.id);
   // The clock waits for the hosts to finish reading (at most READ_CAP_MS, long enough to read four long answers aloud).
+  // Votes cast in the Reveal steer this card's spin pool, then reset.
+  const tally: Record<string, number> = {};
+  for (const mine of Object.values(r.revealVotes ?? {})) for (const [perk, n] of Object.entries(mine)) tally[perk] = (tally[perk] ?? 0) + n;
+  r.revealTally = tally; r.revealVotes = {};
   Object.assign(r, { round, phase: 'question', content, correct: content.correct, deadline: 0, reading: true, readUntil: Date.now() + lead + READ_CAP_MS, done: new Set() });
   if (round === tot(r)) {
     const snap: Record<string, number> = {};
@@ -962,6 +971,8 @@ export function executeSlotSpin(
     'SPIN_ALL',
     'RANDOM_SPIN_FATE',
   ];
+  // Reveal votes add extra entries for the voted perks (small, public, same rule for everyone).
+  for (const [perk, n] of Object.entries((room.revealTally ?? {}) as Record<string, number>)) { if (pool.includes(perk)) for (let i = 0; i < n; i++) pool.push(perk); }
   // Prompt 5: 3-miss pity guarantee for last place in slot spins.
   const isStrictLastPlace = () => {
     const scores = players.map((p) => p.score ?? 0);
@@ -1546,7 +1557,8 @@ rooms.post('/:code/shield', async (c) => {
 // One chat for the whole table; a message carries its channel so the client can mark watchers. Watchers' messages wait for the reveal.
 rooms.post('/:code/chat', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  const clean = String(b['text'] ?? '').trim().slice(0, 300);
+  // No emoji in table chat (typed ones are dropped).
+  const clean = String(b['text'] ?? '').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').trim().slice(0, 300);
   if (!clean) return c.json({ ok: true });
   let msg: Msg | null = null, held = false;
   await withRoom(code, id, (r) => {
@@ -1823,21 +1835,31 @@ rooms.post('/:code/fate', async (c) => {
     const rivals = [...r.players.values()].filter((pp) => pp.id !== id && pp.role === 'player');
     const fate = (logic as any).buildRandomSpinFate(id, perk, rivals);
     r.activeFate = { ownerId: id, ownerName: p.name, perk, targets: fate.targets, round: (r.round ?? 1) + 1 };
-    r.fateBroadcastMsg = `👁️ ${p.name} has sealed everyone's fate for the next card…`;
+    r.fateBroadcastMsg = `${p.name} has sealed everyone's fate for the next card…`;
     p.fatePendingOwner = false;
     return true;
   })).state });
 });
 
+/** Perks players can vote on in the Reveal. Must match PERK_INFO on the client. */
+const VOTE_PERKS = ['MICRO_STEAL', 'TIME_STEAL', 'SHORT_BET', 'GAMBLERS_LINK', 'DISARM', 'MIND_PEEK', 'SWAP', 'HEAVY_CURSOR', 'INVERTED_CONTROLS'];
 // Prompt 5: Reveal vote (POST /:code/reveal-vote).
 rooms.post('/:code/reveal-vote', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  const vote = Number(b['vote']);
   return c.json({ state: (await withRoom(code, id, (r) => {
     const p = r.players.get(id);
-    if (!p || p.role !== 'player' || !Number.isFinite(vote) || vote < 0 || vote > 5) return false;
+    const perk = String(b['perk'] ?? ''), delta = Number(b['delta']);
+    if (!p || p.role !== 'player' || r.phase !== 'reveal' || !VOTE_PERKS.includes(perk) || (delta !== 1 && delta !== -1)) return false;
+    const tier = getRoomBellCurve(r)?.byId?.[id];
+    const budget = Number(tier?.revealVotes ?? 0), perPerk = Number(tier?.revealVoteMaxPerk ?? 0);
     r.revealVotes = r.revealVotes ?? {};
-    r.revealVotes[id] = vote;
+    const mine = (r.revealVotes[id] = r.revealVotes[id] ?? {});
+    const used = Object.values(mine).reduce((s, n) => s + n, 0);
+    const now = mine[perk] ?? 0;
+    if (delta === 1 && (used >= budget || now >= perPerk)) return false;
+    if (delta === -1 && now <= 0) return false;
+    mine[perk] = now + delta;
+    if (mine[perk] === 0) delete mine[perk];
     return true;
   })).state });
 });

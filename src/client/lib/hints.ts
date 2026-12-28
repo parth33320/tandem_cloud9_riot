@@ -30,7 +30,7 @@ export function eliminated(code: string, round: number, correct: number): number
 }
 
 export const HINT_LABEL: Record<HintKind, { icon: string; title: string; what: string }> = {
-  eliminate: { icon: "✂", title: "Eliminate", what: "removes two wrong answers" },
-  ai: { icon: "✨", title: "AI Hint", what: "writes an example sentence with the word left blank (Gemini, on your device when it can)" },
-  category: { icon: "◈", title: "Category", what: "tells you if it's a true, false or half friend" },
+  eliminate: { icon: "eliminate", title: "Eliminate", what: "removes two wrong answers" },
+  ai: { icon: "", title: "AI Hint", what: "writes an example sentence with the word left blank (Gemini, on your device when it can)" },
+  category: { icon: "category", title: "Category", what: "tells you if it's a true, false or half friend" },
 };

@@ -15,8 +15,8 @@ export function playerView(p, viewerId, hidden) {
   for (const k of SECRET) if (k !== 'score') delete q[k];
   return q;
 }
-/** Emoji reactions anyone at the table can send. */
-export const REACTIONS = ['😂', '😱', '🔥', '👏', '😭', '🤯'];
+/** Reactions anyone at the table can send (keys of the drawn icons; no emoji). */
+export const REACTIONS = ['laugh', 'shock', 'fire', 'clap', 'cry', 'mind'];
 
 // Items bought with your own points. Must match src/lib/hints.ts.
 export const ITEM_COST = { bomb: 40, shield: 20 };

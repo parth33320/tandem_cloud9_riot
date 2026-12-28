@@ -140,7 +140,7 @@ async function setFlair(username: string, streak: number) {
   const subredditName = context.subredditName;
   if (!subredditName) return;
   await reddit.setUserFlair({
-    subredditName, username, text: streak >= 2 ? `🔥 ${streak}-day Tandem streak` : '🎴 Tandem player',
+    subredditName, username, text: streak >= 2 ? `Tandem: ${streak}-day streak` : 'Tandem player',
     backgroundColor: '#e3b14b', textColor: 'dark',
   });
 }
@@ -185,7 +185,7 @@ async function topStreaks(today: number, limit = 10) {
 
 /** The comment a player shares: built here from the saved result, so nobody can post made-up scores. */
 const shareText = (n: number, r: DailyResult, streak: number) =>
-  `Tandem Daily #${n} · ${r.correct}/${r.total} · ${r.score} pts\n\n${r.marks}${streak >= 2 ? ` · 🔥 ${streak}-day streak` : ''}`;
+  `Tandem Daily #${n} · ${r.correct}/${r.total} · ${r.score} pts\n\n${r.marks.replace(/🟩/g, '+').replace(/🟥/g, '-')}${streak >= 2 ? ` · ${streak}-day streak` : ''}`;
 
 // ---- The daily post -------------------------------------------------------------------
 

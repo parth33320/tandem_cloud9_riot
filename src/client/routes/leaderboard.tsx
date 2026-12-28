@@ -62,13 +62,12 @@ function Leaderboard() {
 /** Presenter: the ranked table. */
 function Board({ rows, meId }: { rows: LeaderRow[]; meId: string | undefined }) {
   if (!rows.length) return <div className="glass rounded-2xl p-10 text-center text-muted-foreground">No games on this board yet. <Link to="/" className="text-primary underline">Be the first high roller.</Link></div>;
-  const medal = ["🥇", "🥈", "🥉"];
   return (
     <ol className="glass divide-y divide-border/40 overflow-hidden rounded-2xl">
       {rows.map((r, i) => (
         <motion.li key={r.player_id} initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.05 }}
           className={`grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 sm:grid-cols-[3rem_minmax(0,1fr)_6rem_6rem_7rem] ${r.player_id === meId ? "bg-primary/15" : ""}`}>
-          <span className="font-display text-2xl font-bold">{medal[i] ?? i + 1}</span>
+          <span className="font-display text-2xl font-bold">{i + 1}</span>
           <span className="flex min-w-0 items-center gap-2 truncate">
             {r.avatar_url && <img src={r.avatar_url} alt="" className="h-8 w-8 rounded-full" />}
             <span className="truncate font-semibold">{r.username}</span>
