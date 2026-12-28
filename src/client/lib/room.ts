@@ -149,8 +149,8 @@ export type RoomState = {
   fillBlankPrompt?: string | null;
   /** Prompt 5: [Let It Hit] intercept prompt. */
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;
-  /** Prompt 6: active Raid Boss. */
-  raidBoss?: { active: boolean; targetId: string; targetName: string; hp: number; maxHp: number; spawnRound: number; attackers: string[] } | null | undefined;
+  /** Stage 3: the Killer Bot. Public to everyone at the table. */
+  killer?: KillerView | null | undefined;
   /** v2 Horror compact mugshot integer (0..4) & fate broadcast */
   mugshotStateCode?: number | undefined;
   silenceUntil?: number | undefined;
@@ -173,6 +173,8 @@ export type Mine = {
   defaultTarget: { id: string; name: string } | null;
   perkPlan: { perk: string; target: { id: string; name: string } | null; reason?: string } | null;
 };
+/** The Killer Bot as every client sees it (it is not a player). */
+export type KillerView = { active: boolean; score: number; pool: number; huntedId: string | null; huntedName: string | null; helpers: string[]; hits: number; need: number; spawnRound: number; gone: null | "defeated" | "top" | "time" };
 /** A small animation on a player's name: who did what to whom. Gone after two seconds. */
 export type Fx = { id: string; kind: string; fromId: string | null; toId: string | null; amount?: number; hex?: string; hazard?: boolean; at: number };
 /** A round economy ledger entry (Pass 4). */
@@ -497,8 +499,8 @@ export function useRoom(code: string, me: Player) {
     respondLetItHit: (accept: boolean) => void send("immunity/let-it-hit", { accept }),
     // Prompt 2: Submit assembled Recall word.
     submitRecallAssembly: (assembledWord: string) => void send("answer", { assembledWord, lang: view }),
-    // Prompt 6: Hit the active Raid Boss.
-    hitRaidBoss: () => void send("raid-hit"),
+    /** One tap on Team Up joins the fight against the Killer Bot. */
+    joinKiller: () => void send("killer/join"),
   };
 }
 

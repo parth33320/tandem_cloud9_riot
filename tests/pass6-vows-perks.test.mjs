@@ -22,7 +22,6 @@
  * - TARGET_BELL_CURVE_POP: number (20)
  * - reconcileBotRoster(room, rng?)
  * - evaluateGameDirector(room, pool?, rng?)
- * - hitRaidBoss(room, attackerId)
  */
 
 import test from 'node:test';
@@ -48,7 +47,6 @@ import {
   TARGET_BELL_CURVE_POP,
   reconcileBotRoster,
   evaluateGameDirector,
-  hitRaidBoss,
 } from '../src/server/bot-ai.js';
 import {
   computeUtteranceProsody,
@@ -356,7 +354,7 @@ test('Prompt 5: Overclock heat escalation, Level 2 Immunity [Let It Hit], and IN
 
 // --- Prompt 6: AI Game Director & Auto-Scaling Bots ---
 
-test('Prompt 6: Auto-scaling Bell-Curve bots (pop 20), human join eviction + loan refund, and Raid Boss scatter', () => {
+test('Prompt 6: Auto-scaling Bell-Curve bots (pop 20), human join eviction + loan refund', () => {
   const room = {
     round: 3,
     players: new Map([
@@ -381,15 +379,6 @@ test('Prompt 6: Auto-scaling Bell-Curve bots (pop 20), human join eviction + loa
 
   const director = evaluateGameDirector(room, [{ id: 999, relation: 'false', form: '手紙' }], () => 0.5);
   assert.equal(director.steerRelation, 'false');
-  assert.equal(director.raidBoss.targetId, 'human1');
-
-  hitRaidBoss(room, 'human2');
-  hitRaidBoss(room, 'human2');
-  const takedown = hitRaidBoss(room, 'human2');
-  assert.equal(takedown.defeated, true);
-  assert.equal(takedown.scatterTotal, 150);
-  assert.equal(room.players.get('human1').score, 450);
-  assert.equal(room.players.get('human2').score, 350);
 });
 
 // --- Prompt 4: Voice Host Prosody & Clean/Spicy Check ---

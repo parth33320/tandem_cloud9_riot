@@ -5,7 +5,6 @@
  * 2. Predatory Lender loan creation -> human join evicts bot & refunds active loan cleanly
  * 3. Game Director card steering (False Friends at >70% accuracy, True Friends at >70% chaos)
  * 4. 3-whiff pity guarantee for trailing players
- * 5. Raid Boss spawn on Cards 3–7 (>250 pt lead) & 25% score scatter on takedown
  * 6. Spin-All, Random-Spin Fate (target spin #1–#4), & Cooling Hazard 2-round Stage 2 breakdown
  * 7. Auto-Vows (honored vs. broken) & Card 10 TIME_SKIP refund
  * 8. Final telemetry persistence via telemetry-dao.ts (recordMatchLog)
@@ -25,7 +24,6 @@ import {
   reconcileBotRoster,
   tickBotsQuestion,
   evaluateGameDirector,
-  hitRaidBoss,
 } from '../src/server/bot-ai.js';
 import {
   configureTelemetryDao,
@@ -33,7 +31,7 @@ import {
   getFairnessReport,
 } from '../src/server/db/telemetry-dao.ts';
 
-test('Full 10-Card Match Simulation: Bots, Loans, Director, Raid Boss, Breakdown, & Telemetry', async () => {
+test('Full 10-Card Match Simulation: Bots, Loans, Director, Breakdown, & Telemetry', async () => {
   configureTelemetryDao({ executor: null, resetMemory: true });
 
   const room = {
@@ -115,7 +113,7 @@ test('Full 10-Card Match Simulation: Bots, Loans, Director, Raid Boss, Breakdown
   assert.equal(room.players.size, TARGET_BELL_CURVE_POP);
   assert.equal(room.players.get('human1').marginDebt, 0);
 
-  // --- ROUND 3: High accuracy (>70%) + >250 pt lead -> Director steers False Friend & spawns Raid Boss ---
+  // --- ROUND 3: High accuracy (>70%) + >250 pt lead -> Director steers False Friend ---
   room.round = 3;
   const alice = room.players.get('human1');
   const bob = room.players.get('human2');
@@ -130,19 +128,13 @@ test('Full 10-Card Match Simulation: Bots, Loans, Director, Raid Boss, Breakdown
   const dirR3 = evaluateGameDirector(room, samplePool, () => 0.1);
   assert.equal(dirR3.steerRelation, 'false');
   assert.equal(room.queue['4']?.relation, 'false');
-  assert.equal(dirR3.raidBoss?.active, true);
-  assert.equal(dirR3.raidBoss?.targetId, 'human1');
 
-  // --- ROUND 4: Raid Boss takedown scatters 25% of Alice's 600 pts (150 pts) to Bob ---
+  // --- ROUND 4: (the Killer Bot has its own tests in tests/killer.test.ts) ---
   room.round = 4;
-  hitRaidBoss(room, 'human2');
-  hitRaidBoss(room, 'human2');
-  const raidKill = hitRaidBoss(room, 'human2');
-  assert.equal(raidKill.defeated, true);
-  assert.equal(raidKill.scatterTotal, 150);
+  alice.score = 450;
+  bob.score = 350;
   assert.equal(alice.score, 450);
   assert.equal(bob.score, 350);
-
   // --- ROUND 5: Random-Spin Fate & Cooling Hazard 2-Round Stage 2 Breakdown ---
   room.round = 5;
   // Alice sets Random-Spin Fate for Bob on spin #2

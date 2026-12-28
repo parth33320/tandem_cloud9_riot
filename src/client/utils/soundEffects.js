@@ -215,3 +215,10 @@ export function playHorrorHatchCue(side = "left", kind = "creak") {
     }
   }
 }
+
+/** A slow heartbeat (lub-dub) that warns the player the Killer Bot is hunting. Counted on window for tests. */
+export function playHeartbeat() {
+  if (typeof window !== "undefined") window.__tandemHeartbeats = (window.__tandemHeartbeats || 0) + 1;
+  tone(62, 0, 0.14, { gain: 0.34, to: 40 });
+  tone(54, 0.2, 0.16, { gain: 0.26, to: 36 });
+}

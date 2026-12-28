@@ -65,7 +65,7 @@ const state = {
   fillBlankPrompt: scene === "recall" ? "Fill in: ___ means bonsai" : null,
   revealVotes: { MICRO_STEAL: 1 }, revealTally: { SWAP: 2 }, stickyLockOn: {},
   revealStartedAt: now - revealAge * 1000, timedReveal: true, revealDeadline: now - revealAge * 1000 + 15000,
-  raidBoss: scene === "boss" ? { active: true, targetId: "p2", targetName: "Bob", hp: 2, maxHp: 3, spawnRound: 3, attackers: [] } : null,
+  killer: scene.includes("boss") ? { active: true, score: 35, pool: 14, huntedId: scene === "boss-hunted" ? "me" : "p4", huntedName: scene === "boss-hunted" ? "Alice" : "Tanuki", helpers: scene === "boss-joined" ? ["me", "p2"] : ["p2"], hits: scene === "boss-joined" ? 2 : 1, need: 3, spawnRound: 3, gone: null } : null,
   horrorMode: horror,
   mine: {
     wide: scene === "wide", magnet: false, shortBet: scene === "shortbet", defaultTarget: { id: "p2", name: "Bob" },
@@ -90,7 +90,7 @@ createRoot(document.getElementById("root")!).render(
         used={scene === "eliminate" ? ["eliminate"] : []} gone={scene === "eliminate" ? [0, 2] : []} reactions={[]}
         cardTop={<CardTop state={state} meId="me" meName="Alice" />}
         onChoose={rec("choose")} onHint={rec("hint")} onBomb={rec("bomb")} onShield={rec("shield")} onSpin={rec("spin")}
-        onMoveRing={rec("ring")} onHover={rec("hover")} fx={(window as unknown as { __fx?: never[] }).__fx ?? fxFor(scene)} onSubmitRecall={rec("recall")} onHitBoss={rec("boss")} onOverclockSpin={rec("overclock")}
+        onMoveRing={rec("ring")} onHover={rec("hover")} fx={(window as unknown as { __fx?: never[] }).__fx ?? fxFor(scene)} onSubmitRecall={rec("recall")} onJoinKiller={rec("killer")} onOverclockSpin={rec("overclock")}
         onToggleVow3={rec("vow3")} onVote={rec("vote")} onNext={rec("next")} onRevealAction={rec("lock")} onUsePerk={rec("perk")}
         onToggleVow2={rec("vow2")} onAssignFate={rec("fate")} onRespondLetItHit={rec("letithit")} onSendChat={rec("chat")} onReact={rec("react")}
       />

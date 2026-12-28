@@ -101,9 +101,8 @@ test('Inverted controls reorder the four rows (a column, not a 2x2 grid)', async
   const sorted = [...ys].sort((a, b) => a - b);
   expect(sorted.every((y, i) => i === 0 || y > sorted[i - 1]! + 40)).toBe(true);
   const first = await page.getByTestId('answer-rows').locator('[data-choice-idx]').first().getAttribute('data-choice-idx');
-  await page.waitForTimeout(1700);
-  const second = await page.getByTestId('answer-rows').locator('[data-choice-idx]').first().getAttribute('data-choice-idx');
-  expect(first).not.toBe(second);
+  // it flips about every 1.5 s: wait for the flip rather than guessing the moment
+  await expect.poll(async () => page.getByTestId('answer-rows').locator('[data-choice-idx]').first().getAttribute('data-choice-idx'), { timeout: 6000 }).not.toBe(first);
 });
 
 test('Bomb targets list everyone in rank order and grey the ones that cannot be picked, with the reason', async ({ page }) => {
@@ -210,4 +209,50 @@ test('The bomb target sheet starts with the default target', async ({ page }) =>
   await expect(page.getByTestId('target-default')).toContainText('Default: Bob');
   await page.getByTestId('target-default').click();
   expect((await calls(page)).some((c) => c[0] === 'bomb' && c[1] === '')).toBe(true);
+});
+test('Killer Bot: one Team Up button only while it is there, no dropdown, one tap joins', async ({ page }) => {
+  await open(page, 'normal');
+  await expect(page.getByTestId('team-up')).toHaveCount(0);
+  await expect(page.getByTestId('killer-chip')).toHaveCount(0);
+  await open(page, 'boss');
+  const chip = page.getByTestId('killer-chip');
+  await expect(chip).toBeVisible();
+  await expect(chip).toContainText('Killer Bot');
+  await expect(chip).toContainText('14');
+  await expect(page.getByTestId('team-up')).toHaveCount(1);
+  await expect(page.getByTestId('team-up')).toContainText('1/3');
+  expect(await page.locator('select').count(), 'no dropdown').toBe(0);
+  await page.getByTestId('team-up').click();
+  expect((await calls(page)).filter((c) => c[0] === 'killer').length, 'one tap joins').toBe(1);
+  // the bot sits just below the player it hunts and above the players beneath it
+  const names = await page.getByTestId('rank-strip').locator('.tbl-chip-name').allInnerTexts();
+  expect(names.indexOf('Killer Bot')).toBe(names.indexOf('Tanuki') + 1);
+  await open(page, 'boss-joined');
+  await expect(page.getByTestId('team-up')).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('team-up')).toContainText('2/3');
+});
+
+test('Killer Bot: the hunted player gets a heartbeat and a mark that does not need sound; others do not', async ({ page }) => {
+  await open(page, 'boss-hunted');
+  await expect(page.locator('.tbl-chip.is-hunted .tbl-hunt')).toBeVisible();
+  await page.waitForTimeout(2500);
+  const beats = await page.evaluate(() => (window as unknown as { __tandemHeartbeats?: number }).__tandemHeartbeats ?? 0);
+  expect(beats, 'a heartbeat about every 1.1 s').toBeGreaterThanOrEqual(2);
+  await open(page, 'boss');
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => (window as unknown as { __tandemHeartbeats?: number }).__tandemHeartbeats ?? 0)).toBe(0);
+});
+
+test('Killer Bot: the Team Up button also shows in the Reveal, as the boss button (not as a reveal feature)', async ({ page }) => {
+  await open(page, 'reveal-boss', '&rs=8');
+  await expect(page.getByTestId('team-up')).toHaveCount(1);
+  await open(page, 'reveal', '&rs=8');
+  await expect(page.getByTestId('team-up')).toHaveCount(0);
+});
+
+test('Killer Bot: chips and buttons still fit with the bot on the table', async ({ page }) => {
+  await open(page, 'boss-hunted');
+  const r = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, ih: innerHeight }));
+  expect(r.sh).toBeLessThanOrEqual(r.ih);
+  for (const el of await page.locator('button').all()) { const b = await el.boundingBox(); if (b) { expect(b.height).toBeGreaterThanOrEqual(43.5); } }
 });

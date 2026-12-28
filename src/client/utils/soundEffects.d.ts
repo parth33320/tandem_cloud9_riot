@@ -14,3 +14,4 @@ export declare function playDark(): void;
 export declare function playFinale(won: boolean): void;
 export declare function playDeadAirStatic(durationSec?: number): void;
 export declare function playHorrorHatchCue(side: "left" | "right", kind?: "creak" | "rattle"): void;
+export declare function playHeartbeat(): void;

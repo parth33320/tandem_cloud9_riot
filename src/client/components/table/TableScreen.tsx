@@ -10,6 +10,7 @@ import {
 } from "@/lib/room";
 import { HINT_COST, ITEM_COST, pointsFor, streakBonus, type HintKind } from "@/lib/hints";
 import { PERK_INFO, VOTE_PERKS, FATE_PERKS, perkInfo } from "./perks";
+import { playHeartbeat } from "@/utils/soundEffects.js";
 import { bombX, bombProgress, RING_MAX_SPEED, MAGNET_PULL } from "../../../shared/bombs";
 
 type Hex = "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null;
@@ -23,7 +24,7 @@ export type TableProps = {
   reactions: Reaction[]; fx: Fx[];
   onChoose: (i: number) => void; onHint: (k: HintKind) => void; onBomb: (id: string) => void; onShield: () => void;
   onSpin: () => void; onMoveRing: (x: number) => void; onHover: (choice: number | null) => void;
-  onSubmitRecall: (w: string) => void; onHitBoss: () => void; onOverclockSpin: () => void; onToggleVow3: (a: boolean) => void;
+  onSubmitRecall: (w: string) => void; onJoinKiller: () => void; onOverclockSpin: () => void; onToggleVow3: (a: boolean) => void;
   onVote: (perk: string, delta: 1 | -1) => void; onNext: () => void;
   onRevealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void;
   onUsePerk: () => void; onToggleVow2: (a: boolean) => void; onAssignFate: (perk: string) => void; onRespondLetItHit: (a: boolean) => void;
@@ -61,6 +62,13 @@ export function TableScreen(props: TableProps) {
   const [seen, setSeen] = useState(0);
   useEffect(() => { if (sheet === "chat") setSeen(state.chat.length); }, [sheet, state.chat.length]);
   const unread = Math.max(0, state.chat.length - seen);
+  const hunted = !!state.killer?.active && state.killer.huntedId === meId && state.phase === "question" && !state.reading;
+  useEffect(() => {
+    if (!hunted) return;
+    playHeartbeat();
+    const id = setInterval(playHeartbeat, 1100);
+    return () => clearInterval(id);
+  }, [hunted]);
   const hex: Hex = state.phase === "question" && meP?.choice === null && meP.cursorHex && now < meP.cursorHex.until ? meP.cursorHex.type : null;
 
   return (
@@ -69,7 +77,7 @@ export function TableScreen(props: TableProps) {
         <ChatBody chat={state.chat} onSend={props.onSendChat} disabled={!!state.daily} />
       </aside>
 
-      <div className="tbl-col-main">
+      <div className={`tbl-col-main ${hunted ? "is-hunted" : ""}`}>
         <header className="tbl-bar">
           <div className="tbl-id">
             <b>{state.daily ? `Daily ${state.daily}` : state.code}</b>
@@ -145,27 +153,51 @@ function TimerPlate({ left, reveal, reading, flash }: { left: number; reveal: bo
 /** Top players plus me, one chip each. The whole strip opens the full list. */
 function RankStrip({ state, meId, ranked, onOpen, reveal, fx }: { state: RoomState; meId: string; ranked: Player[]; onOpen: () => void; reveal: boolean; fx: Fx[] }) {
   if (reveal) return null; // the Reveal shows its own list
-  const top = ranked.slice(0, 4);
+  const killer = state.killer?.active ? state.killer : null;
   const me = ranked.find((p) => p.id === meId);
-  const chips = me && !top.some((p) => p.id === me.id) ? [...top.slice(0, 3), me] : top;
+  let chips: Player[];
+  if (killer) {
+    // With the bot around: the leader, the player it hunts, the bot itself just below them, and me.
+    const want = new Set<string>([ranked[0]?.id ?? "", killer.huntedId ?? "", meId]);
+    chips = ranked.filter((p) => want.has(p.id)).slice(0, 3);
+  } else {
+    const top = ranked.slice(0, 4);
+    chips = me && !top.some((p) => p.id === me.id) ? [...top.slice(0, 3), me] : top;
+  }
   if (!chips.length) return null;
+  const nodes: React.ReactNode[] = [];
+  let bossDone = !killer;
+  const bossChip = killer ? (
+    <span key="killer" data-testid="killer-chip" className="tbl-chip is-boss" title="Killer Bot: it hunts the player just above it" aria-label={`Killer Bot, holding ${killer.pool} points`}>
+      <Icon name="boss" size={14} />
+      <span className="tbl-chip-name">Killer Bot</span>
+      <b>{killer.pool}</b>
+      <FxMarks fx={fx} id="killer" players={state.players} />
+    </span>
+  ) : null;
+  for (const p of chips) {
+    // the bot sits above everyone with a lower score than its own
+    if (!bossDone && killer && p.score < killer.score) { nodes.push(bossChip); bossDone = true; }
+    const rank = ranked.indexOf(p) + 1;
+    const isHunted = !!killer && killer.huntedId === p.id;
+    nodes.push(
+      <span key={p.id} className={`tbl-chip ${p.id === meId ? "is-me" : ""} ${p.online === false ? "is-off" : ""} ${isHunted ? "is-hunted" : ""}`}>
+        <span className="tbl-chip-rank">{rank === 1 ? <Icon name="crown" size={14} /> : rank}</span>
+        <span className="tbl-chip-name">{p.name}</span>
+        <b>{p.scoreHidden && p.id !== meId ? "?" : p.score}</b>
+        {isHunted && <span className="tbl-hunt" title="Hunted by the Killer Bot"><Icon name="boss" size={12} /></span>}
+        {p.choice !== null && state.phase === "question" && <Icon name="check" size={12} />}
+        {p.shield && <Icon name="shield" size={12} />}
+        {p.cursorHex && Date.now() < p.cursorHex.until && <Icon name="cursor" size={12} />}
+        {p.bombHitRound === state.round && <span className="tbl-splat" title="Hit by a bomb"><Icon name="bomb" size={11} /></span>}
+        <FxMarks fx={fx} id={p.id} players={state.players} />
+      </span>,
+    );
+  }
+  if (!bossDone) nodes.push(bossChip);
   return (
     <button type="button" className="tbl-strip" onClick={onOpen} aria-label="Open all standings" data-testid="rank-strip">
-      {chips.map((p) => {
-        const rank = ranked.indexOf(p) + 1;
-        return (
-          <span key={p.id} className={`tbl-chip ${p.id === meId ? "is-me" : ""} ${p.online === false ? "is-off" : ""}`}>
-            <span className="tbl-chip-rank">{rank === 1 ? <Icon name="crown" size={14} /> : rank}</span>
-            <span className="tbl-chip-name">{p.name}</span>
-            <b>{p.scoreHidden && p.id !== meId ? "?" : p.score}</b>
-            {p.choice !== null && state.phase === "question" && <Icon name="check" size={12} />}
-            {p.shield && <Icon name="shield" size={12} />}
-            {p.cursorHex && Date.now() < p.cursorHex.until && <Icon name="cursor" size={12} />}
-            {p.bombHitRound === state.round && <span className="tbl-splat" title="Hit by a bomb"><Icon name="bomb" size={11} /></span>}
-            <FxMarks fx={fx} id={p.id} players={state.players} />
-          </span>
-        );
-      })}
+      {nodes}
     </button>
   );
 }
@@ -478,7 +510,8 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void }) 
   const isRecall = (state.recallIndices ?? []).includes((state.round ?? 0) - 1);
   const mindPeek = meP.mindPeekFlash && meP.mindPeekFlash.expiresAt > Date.now() ? meP.mindPeekFlash : null;
   const letItHit = meP.letItHitPrompt && meP.letItHitPrompt.expiresAt > Date.now() ? meP.letItHitPrompt : null;
-  const boss = state.raidBoss?.active ? state.raidBoss : null;
+  const killer = state.killer?.active ? state.killer : null;
+  const joined = !!killer?.helpers.includes(meP.id);
 
   return (
     <div className="tbl-abil">
@@ -518,12 +551,7 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void }) 
         )}
         {isRecall && !answered && <KitButton variant="plank" name="Double down" className="tbl-mini" on={!!meP.hasVow2Active} onClick={() => props.onToggleVow2(!meP.hasVow2Active)}>{meP.hasVow2Active ? "Vow on" : "Double down"}</KitButton>}
         {!solo && !ocLocked && <KitButton variant="plank" name="All in" className="tbl-mini" on={!!meP.hasVow3AllIn} onClick={() => props.onToggleVow3(!meP.hasVow3AllIn)}>{meP.hasVow3AllIn ? "All in on" : "All in"}</KitButton>}
-        {boss && (
-          <span className="tbl-boss"><Icon name="boss" size={16} />
-            <span className="tbl-hp"><i style={{ width: `${Math.max(0, boss.hp / boss.maxHp) * 100}%` }} /></span>
-            <KitButton icon="teamup" name="Hit the boss" size={44} disabled={answered} reason="Already answered" onClick={props.onHitBoss} />
-          </span>
-        )}
+        {killer && <TeamUp killer={killer} joined={joined} onJoin={props.onJoinKiller} />}
         {letItHit && <KitButton variant="plank" name="Let it hit" className="tbl-mini" onClick={() => props.onRespondLetItHit(true)}>Let it hit +{letItHit.netGain}</KitButton>}
       </div>
     </div>
@@ -561,6 +589,7 @@ function RevealPanel(props: TableProps & { meP: Player; ranked: Player[]; open: 
       <div className="tbl-actions">
         <KitButton testId="full-list-btn" icon="list" name="Full standings" size={44} onClick={() => open("full")} />
         {!solo && beat2 && <KitButton testId="votes-btn" icon="spin" name="Reveal votes" size={44} badge={voteLeft} onClick={() => open("votes")} />}
+        {state.killer?.active && <TeamUp killer={state.killer} joined={state.killer.helpers.includes(meId)} onJoin={props.onJoinKiller} />}
         {!solo && beat2 && <KitButton testId="lock-btn" icon="cursor" name={lockName ? `Lock on: ${lockName}` : "Lock on"} size={44} on={!!lock} onClick={() => open("lock")} />}
         {meP.fatePendingOwner && <KitButton testId="fate-btn" icon="peek" name="Seal fate" size={44} onClick={() => open("fate")} />}
       </div>
@@ -713,6 +742,7 @@ export function LobbyTools({ state, reactions, onSend, onReact }: { state: RoomS
 const FX_ICON: Record<string, IconName> = {
   stealpts: "stealpts", stealtime: "stealtime", cursor: "cursor", link: "link", disarm: "disarm", swap: "swap",
   "bomb-hit": "bomb", "bomb-catch": "bomb", "shield-crack": "shield", "shield-up": "shield",
+  "boss-take": "boss", "boss-join": "teamup", "boss-pay": "stealpts", "boss-defeat": "boss", "boss-leave": "boss",
 };
 function FxMarks({ fx, id, players }: { fx: Fx[]; id: string; players: Player[] }) {
   const mine = fx.filter((f) => f.toId === id || f.fromId === id);
@@ -732,5 +762,13 @@ function FxMarks({ fx, id, players }: { fx: Fx[]; id: string; players: Player[] 
         );
       })}
     </>
+  );
+}
+
+/** The one Team Up button. It exists only while the Killer Bot is at the table. One tap joins; three helpers defeat it. */
+function TeamUp({ killer, joined, onJoin }: { killer: NonNullable<RoomState["killer"]>; joined: boolean; onJoin: () => void }) {
+  return (
+    <KitButton testId="team-up" icon="teamup" name="Team up against the Killer Bot" size={44} badge={`${killer.hits}/${killer.need}`}
+      on={joined} disabled={joined} reason="You are on the team" onClick={onJoin} />
   );
 }

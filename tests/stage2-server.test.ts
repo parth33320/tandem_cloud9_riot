@@ -204,3 +204,9 @@ test('each seat gets only its own private view: bombs aimed at it, its perk targ
   assert.equal(forB.mine?.perkPlan, null);
   assert.equal(redactForViewer({ id: 'b', choice: 1 }, 'b', null, null, 'question').choice, -1, 'the shared broadcast never carries anyone\'s pick during a card');
 });
+test('bots are real targets even though their seats are stored as offline', () => {
+  const r = room([seat('a', 'Ann', 100), seat('bot1', 'Kit', 500, { isBot: true, online: false }), seat('c', 'Cy', 50)]);
+  const b = launchBomb(r, NOW, { throwerId: 'a', source: 'shop' })!;
+  assert.equal(b.targetId, 'bot1', 'the highest ranked player who can be hit is a bot');
+  assert.equal(B.whyNotTargetable({ id: 'x', role: 'player', online: false, score: 1, choice: null }, 'a'), 'Offline', 'a person who left is still offline');
+});

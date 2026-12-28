@@ -119,14 +119,16 @@ export function isCaught(b: Pick<Bomb, 'x0' | 'vx' | 'spawnedAt' | 'landAt'>, ri
   return Math.abs(bx - ringX) <= radius;
 }
 
-export type Targetable = { id: string; role?: string; online?: boolean; score: number; choice: number | null; bombHitRound?: number | undefined };
+/** Bots are always at the table, even though their seats are stored as offline. */
+export const here = (p: { online?: boolean; isBot?: boolean }) => p.online !== false || !!p.isBot;
+export type Targetable = { id: string; role?: string; online?: boolean; isBot?: boolean; score: number; choice: number | null; bombHitRound?: number | undefined };
 
 /**
  * The player a bomb goes to when nobody is chosen: the highest ranked player who can be hit, never the thrower.
  * Players who were already hit this card are skipped until the next card.
  */
 export function defaultTarget<T extends Targetable>(players: T[], attackerId: string, round: number): T | null {
-  const ranked = players.filter((p) => p.role === 'player' && p.online !== false).sort((a, b) => b.score - a.score);
+  const ranked = players.filter((p) => p.role === 'player' && here(p)).sort((a, b) => b.score - a.score);
   return ranked.find((p) => p.id !== attackerId && p.choice === null && p.bombHitRound !== round) ?? null;
 }
 
@@ -134,7 +136,7 @@ export function defaultTarget<T extends Targetable>(players: T[], attackerId: st
 export function whyNotTargetable(p: Targetable, attackerId: string): string | null {
   if (p.id === attackerId) return 'That is you';
   if (p.role !== 'player') return 'Watching';
-  if (p.online === false) return 'Offline';
+  if (!here(p)) return 'Offline';
   if (p.choice !== null) return 'Already answered';
   return null;
 }

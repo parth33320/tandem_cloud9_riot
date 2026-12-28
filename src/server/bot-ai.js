@@ -209,11 +209,10 @@ export function tickBotsBombs(room, now = Date.now(), enqueueFn, rng = Math.rand
  * - Steers upcoming cards toward 'false' / Recall when top accuracy > 70%
  * - Steers upcoming cards toward 'true' friends when chaos points > 70%
  * - Checks 3-whiff pity guarantee for trailing players
- * - Spawns Raid Boss on Cards 3–7 (round 3..7) if 1st place leads by > 250 pts
  */
 export function evaluateGameDirector(room, pool = [], rng = Math.random) {
   const players = [...room.players.values()].filter((p) => p.role === 'player');
-  if (!players.length) return { steerRelation: null, raidBoss: null };
+  if (!players.length) return { steerRelation: null };
 
   const sorted = [...players].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
   const leader = sorted[0];
@@ -245,56 +244,5 @@ export function evaluateGameDirector(room, pool = [], rng = Math.random) {
     }
   }
 
-  // Raid Boss spawn on Cards 3–7 (nextRound 3..7) if 1st place leads by > 250 pts
-  let raidBoss = room.raidBoss ?? null;
-  const leadGap = (leader?.score ?? 0) - (second?.score ?? 0);
-  if (!raidBoss && nextRound >= 3 && nextRound <= 7 && leadGap > 250) {
-    raidBoss = {
-      active: true,
-      targetId: leader.id,
-      targetName: leader.name,
-      hp: 3,
-      maxHp: 3,
-      spawnRound: nextRound,
-      attackers: [],
-    };
-    room.raidBoss = raidBoss;
-  }
-
-  return { steerRelation, topAccuracy, chaosRatio, raidBoss };
-}
-
-/**
- * Applies a hit to an active Raid Boss; on takedown (hp <= 0), scatters 25% of target's score
- * across participating attackers and records ledger entries.
- */
-export function hitRaidBoss(room, attackerId) {
-  const boss = room.raidBoss;
-  if (!boss || !boss.active || boss.targetId === attackerId) return { hit: false, defeated: false };
-
-  boss.hp = Math.max(0, boss.hp - 1);
-  if (!boss.attackers.includes(attackerId)) boss.attackers.push(attackerId);
-
-  if (boss.hp > 0) {
-    return { hit: true, defeated: false, hp: boss.hp };
-  }
-
-  boss.active = false;
-  const target = room.players.get(boss.targetId);
-  const scatterTotal = target ? Math.round(Math.max(0, target.score) * 0.25) : 0;
-  const payouts = [];
-
-  if (target && scatterTotal > 0 && boss.attackers.length > 0) {
-    target.score -= scatterTotal;
-    const share = Math.max(1, Math.floor(scatterTotal / boss.attackers.length));
-    for (const id of boss.attackers) {
-      const att = room.players.get(id);
-      if (att) {
-        att.score += share;
-        payouts.push({ to: id, amount: share });
-      }
-    }
-  }
-
-  return { hit: true, defeated: true, scatterTotal, payouts };
+  return { steerRelation, topAccuracy, chaosRatio };
 }

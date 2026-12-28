@@ -15,6 +15,7 @@ import { getHintsBatch, type WordHint } from './db/hints-dao.js';
 import { recordMatchLog, type PlayerMatchSummary } from './db/telemetry-dao.js';
 import * as botAi from './bot-ai.js';
 import * as B from '../shared/bombs.js';
+import * as K from '../shared/killer.js';
 import { getDeterministicHintForWord } from './ai.js';
 import {
   HttpError, approvedWords, currentAccount, recordMiss, recordPracticeRight, saveScore, trapWords, accountsById, DIRS, type Direction,
@@ -211,8 +212,9 @@ type Stored = {
   revealTally?: Record<string, number>;
   /** Prompt 1: active predatory / margin loans. */
   predatoryLoans?: Array<{ lenderId: string; borrowerId: string; principal: number }>;
-  /** Prompt 6: active Raid Boss. */
-  raidBoss?: { active: boolean; targetId: string; targetName: string; hp: number; maxHp: number; spawnRound: number; attackers: string[] } | null;
+  /** Stage 3: the Killer Bot (appears once per game on card 3, multiplayer only). It is not a player. */
+  killer?: K.Killer | null;
+  killerSpawned?: boolean;
   /** Prompt 1/6: turn-by-turn financial ledger. */
   matchLedger?: Array<{ round: number; playerId: string; playerName?: string; label: string; delta: number }>;
   /** v2 Random-Spin Fate: secret perk forced on rivals' spin #1..#4 next card. */
@@ -246,7 +248,7 @@ function newRoom(code: string): Stored {
     heldChat: [], games: 1, v: 1,
     recallIndices: [], timedReveal: false, revealStartedAt: null, revealDeadline: null, stickyLockOn: {}, stickyTeamUp: {},
     overtimeMs: 0, bombs: [], rings: {}, shortBets: [], gamblersLinks: [], lastRoundLedger: [], card10StartScores: {},
-    horrorMode: false, lanternPct: 100, activePeekSide: null, mugshotState: null, revealVotes: {}, predatoryLoans: [], raidBoss: null, matchLedger: [],
+    horrorMode: false, lanternPct: 100, activePeekSide: null, mugshotState: null, revealVotes: {}, predatoryLoans: [], killer: null, killerSpawned: false, matchLedger: [],
   };
 }
 const hydrate = (s: Stored): Room => ({ ...s, players: new Map(s.players.map((p) => [p.id, { ...p, socketId: p.online ? 'live' : null }])), done: new Set(s.done) });
@@ -335,7 +337,8 @@ function publicState(r: Room, viewerId: string | null = null) {
     content: r.content ? buildServedCard(r) : undefined,
     correct: r.phase === 'question' ? -1 : r.correct,
     correctZh: r.phase === 'question' || !r.content ? -1 : r.content.zh.correct,
-    raidBoss: r.raidBoss ?? undefined,
+    // The Killer Bot is public: everyone sees where it stands, who it hunts and how many have teamed up.
+    killer: K.view(r.killer, [...r.players.values()] as any[]),
     hiddenFrom: r.daily ? undefined : tot(r) - R.HIDE_LAST + 1,
     players: [...r.players.values()].map(({ socketId: _s, accountId, seen: _seen, online, lastReact: _l, ...p }) => {
       const viewed = R.playerView({ ...p, signedIn: !!accountId, online }, viewerId, hidden) as Record<string, any>;
@@ -366,7 +369,12 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   for (const mine of Object.values(r.revealVotes ?? {})) for (const [perk, n] of Object.entries(mine)) tally[perk] = (tally[perk] ?? 0) + n;
   r.revealTally = tally; r.revealVotes = {};
   r.bombs = [];
+  if (round === 1) { r.killer = null; r.killerSpawned = false; }
   Object.assign(r, { round, phase: 'question', content, correct: content.correct, deadline: 0, reading: true, readUntil: Date.now() + lead + READ_CAP_MS, done: new Set() });
+  if (K.shouldSpawn({ round, spawned: !!r.killerSpawned, daily: !!r.daily, practice: !!r.practiceFor, players: [...r.players.values()] as any[] })) {
+    r.killer = K.spawnKiller(round, [...r.players.values()] as any[], Date.now());
+    r.killerSpawned = true;
+  }
   if (round === tot(r)) {
     const snap: Record<string, number> = {};
     for (const p of r.players.values()) {
@@ -559,7 +567,9 @@ function endRound(r: Room, fx: Effect[]) {
     }
   }
 
-  // Prompt 6: AI Game Director - steer upcoming cards and spawn Raid Bosses
+  // Stage 3: the Killer Bot takes its share from the player it hunts, then moves above them.
+  if (r.killer?.active) killerAtReveal(r, fx);
+  // AI Game Director: steer upcoming cards.
   botAi.evaluateGameDirector(r, [...WORDS]);
 }
 function finish(r: Room, fx: Effect[]) {
@@ -678,6 +688,7 @@ function catchUp(r: Room, fx: Effect[]) {
       const b = launchBomb(r, now, { throwerId: String(bomb['throwerId']), source: 'bot' });
       if (b) r.nextBotBombAt = now + 4500 + Math.floor(Math.random() * 3500);
     });
+    if (r.killer?.active) for (const id of K.botsReadyToJoin(r.killer, now)) killerJoin(r, fx, id);
     const isRecallNow = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
     (botAi as any).tickBotsVowsAndHorror(r, now, isRecallNow, getRoomBellCurve(r));
   }
@@ -1229,6 +1240,32 @@ export function redactForViewer(view: Record<string, any>, seatId: string, viewe
 export function privateView(r: Room, id: string) {
   return { v: r.v, bombs: bombsFor(r, id), mine: mineView(r, id), fateChosen: fateChosenFor(r, id) };
 }
+function ledgerPush(r: Room, p: { id: string; name: string } | undefined, label: string, delta: number) {
+  (r.matchLedger ??= []).push({ round: r.round, playerId: p?.id ?? 'killer', playerName: p?.name ?? 'Killer Bot', label, delta });
+}
+/** At the Reveal the Killer Bot takes 10 percent from the player it hunts and moves above them (or leaves). */
+export function killerAtReveal(r: Room, fx: Effect[]) {
+  const res = K.atReveal(r.killer!, r.round, [...r.players.values()] as any[]);
+  if (res.took && res.took.amount > 0) {
+    fxPush(r, fx, 'boss-take', 'killer', res.took.victimId, { amount: res.took.amount });
+    ledgerPush(r, r.players.get(res.took.victimId), 'Killer Bot took 10 percent', -res.took.amount);
+  }
+  if (res.left) fxPush(r, fx, 'boss-leave', 'killer', null, { reason: res.left });
+}
+/** One tap on Team Up (a person or a bot). Three helpers defeat the bot and share the points it took. */
+export function killerJoin(r: Room, fx: Effect[], id: string): boolean {
+  if (!r.killer?.active || (r.phase !== 'question' && r.phase !== 'reveal')) return false;
+  const res = K.join(r.killer, id, [...r.players.values()] as any[]);
+  if (!res.joined) return false;
+  fxPush(r, fx, 'boss-join', id, 'killer', { hits: res.hits });
+  if (res.defeated) {
+    fxPush(r, fx, 'boss-defeat', null, 'killer');
+    for (const [hid, amount] of Object.entries(res.payouts)) {
+      if (amount > 0) { fxPush(r, fx, 'boss-pay', 'killer', hid, { amount }); ledgerPush(r, r.players.get(hid), 'Killer Bot defeated: shared points', amount); }
+    }
+  }
+  return true;
+}
 /** Seal Fate: the chosen perk is known only to the player who sealed it. Everyone else only gets the warning message. */
 export function fateChosenFor(r: Pick<Room, 'activeFate'>, viewerId: string | null): string | undefined {
   return viewerId && r.activeFate?.ownerId === viewerId ? String(r.activeFate.perk) : undefined;
@@ -1251,7 +1288,7 @@ export function perkPlan(r: Room, me: Seat): PerkPlan | null {
   if (!perk || (perk !== R.PERKS.DISARM && perk !== R.PERKS.MIND_PEEK && perk !== 'SWAP')) return null;
   const now = Date.now();
   const works = (t: Seat): boolean => {
-    if (t.id === me.id || t.role !== 'player' || t.online === false) return false;
+    if (t.id === me.id || t.role !== 'player' || !B.here(t as any)) return false;
     if (perk === R.PERKS.DISARM) return !!t.shield || !!t.hasShield || (t.inkBombCount ?? 0) > 0 || (r.bombs ?? []).some((b) => b.throwerId === t.id && !b.returned);
     if (perk === 'SWAP') return t.choice === null && ((!!me.cursorHex && me.cursorHex.until > now) || (me.inkUntil ?? 0) > now);
     // Peek: same guess language needs their pick (or the answer they are pressing); another language removes a wrong answer from my own card.
@@ -1323,7 +1360,7 @@ export function resolveBombs(r: Room, fx: Effect[], now: number) {
         fxPush(r, fx, 'bomb-catch', bomb.throwerId, t.id);
         if (r.horrorMode && t.hasHorrorVow) { const h = (logic as any).applyHorrorEvent(t, { phase: r.phase, event: 'PADDLE_PARRY', now }); if (!t.isBot) r.lanternPct = h.lanternPct; }
         // The catch sends it back to the thrower, once. A hazard bomb is just stopped.
-        if (!hazard && !bomb.returned && thrower && thrower.role === 'player' && thrower.online !== false && thrower.id !== t.id) {
+        if (!hazard && !bomb.returned && thrower && thrower.role === 'player' && B.here(thrower as any) && thrower.id !== t.id) {
           const back = B.spawnBomb({ id: `${bomb.id}_back`, throwerId: t.id, targetId: thrower.id, source: 'return', returned: true, now,
             fallSec: curve?.byId?.[thrower.id]?.bombFallSec ?? 2.4, fromX: B.bombX(bomb, bomb.landAt), dir: bomb.vx > 0 ? -1 : 1 });
           (r.bombs ??= []).push(back);
@@ -1948,22 +1985,11 @@ rooms.post('/:code/immunity/let-it-hit', async (c) => {
   })).state });
 });
 
-// Prompt 6: Raid Boss hit (POST /:code/raid-hit).
-rooms.post('/:code/raid-hit', async (c) => {
+// Team Up against the Killer Bot (POST /:code/killer/join). One tap joins; no choosing anyone.
+rooms.post('/:code/killer/join', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  return c.json({ state: (await withRoom(code, id, (r) => {
-    const p = r.players.get(id);
-    if (!p || p.role !== 'player') return false;
-    const res = botAi.hitRaidBoss(r, id);
-    if (!res.hit) return false;
-    if (res.defeated && (res.scatterTotal ?? 0) > 0 && res.payouts) {
-      r.matchLedger = r.matchLedger ?? [];
-      r.matchLedger.push({ round: r.round, playerId: p.id, playerName: p.name, label: 'Raid Boss takedown scatter', delta: 0 });
-    }
-    return true;
-  })).state });
+  return c.json({ state: (await withRoom(code, id, (r, fx) => killerJoin(r, fx, id))).state });
 });
-
 export { Conflict };
 
 // ---- Phase 1 / deterministic DB hint & Recall card helpers -------------------------------
