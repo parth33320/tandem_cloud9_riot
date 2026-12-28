@@ -1,0 +1,79 @@
+import "../styles.css";
+import { createRoot } from "react-dom/client";
+import { SettingsProvider } from "../lib/settings";
+import { KitDefs } from "../components/kit/controls";
+import { TableScreen } from "../components/table/TableScreen";
+import { CardTop } from "../components/table/CardTop";
+import { WORDS } from "../lib/words";
+import type { RoomState, Player } from "../lib/room";
+
+/**
+ * TESTS ONLY. Renders the real table screen from fixed state so Playwright can check UI states
+ * that a normal two-player game reaches only rarely (Recall, perks, reveal beats, ink, targets).
+ * It is not part of the app build (vite builds index.html only) and sends nothing to any server.
+ * Game rules are tested against the real server in tests/e2e/stage1.real.spec.ts and tests/*.test.mjs.
+ * Calls made by the screen are recorded in window.__calls.
+ *
+ * Query: s = scene, h = 1 for the horror skin, rs = seconds since the Reveal began.
+ */
+const q = new URLSearchParams(location.search);
+const scene = q.get("s") ?? "normal";
+const horror = q.get("h") === "1";
+const revealAge = Number(q.get("rs") ?? 8);
+const now = Date.now();
+const calls: unknown[][] = [];
+(window as unknown as { __calls: unknown[][] }).__calls = calls;
+const rec = (name: string) => (...a: unknown[]) => { calls.push([name, ...a]); };
+
+const mk = (id: string, name: string, score: number, extra: Partial<Player> = {}): Player => ({ id, name, role: "player", score, choice: null, online: true, ...extra } as Player);
+const tierInfo = (id: string) => ({ id, score: 120, zScore: 0, ratio: 1, intraMod: 1, tier: "average", maxTierMultiplier: 1, shopPriceFactor: 1, stealWeight: 0.05, underdogInterest: 0, revealVotes: 3, revealVoteMaxPerk: 3, bombFallSec: 2.4, paddleWidthPct: 30 });
+
+const me: Record<string, Partial<Player>> = {
+  "perk-disarm": { activePerk: "DISARM" },
+  "perk-peek": { activePerk: null, mindPeekFlash: { targetId: "p2", peekedChoice: 2, expiresAt: now + 2000 } },
+  "perk-bodydouble": { activePerk: "BODY_DOUBLE" },
+  "perk-luckybreak": { activePerk: "LUCKY_BREAK" },
+  vow: { activeVow: { category: "OFFENSIVE", rule: "NO_LIFELINE", bonusPts: 155, honored: true, targetRound: 3 } },
+  inverted: { cursorHex: { type: "INVERTED_CONTROLS", until: now + 60000 } },
+  heavy: { cursorHex: { type: "HEAVY_CURSOR", until: now + 60000 } },
+};
+const players: Player[] = [
+  mk("me", "Alice", scene === "bomb" ? 150 : 120, me[scene] ?? {}),
+  mk("p2", "Bob", 300, { choice: scene === "bomb" ? 1 : null }),
+  mk("p3", "Kitsune", 90, { online: scene !== "bomb" }),
+  mk("p4", "Tanuki", 40), mk("p5", "Neko", 30), mk("p6", "Shiba", 10),
+];
+const byId: Record<string, ReturnType<typeof tierInfo>> = {};
+for (const p of players) byId[p.id] = tierInfo(p.id);
+const reveal = scene.startsWith("reveal");
+const state = {
+  code: "TEST1", phase: reveal ? "reveal" : "question", round: scene === "recall" ? 4 : 3, total: 10,
+  options: ["guidance/tour or invitation", "casting a ballot / voting", "immediate household family", "bonsai / potted dwarf tree"],
+  correct: reveal ? 2 : -1, deadline: now + 17000, players, chat: [], word: WORDS[Number(q.get("w") ?? 4)]!, creatorId: "me", view: "ja",
+  bellCurve: { mean: 100, stdDev: 50, spread: 300, spreadFactor: 1, byId },
+  bombState: { active: [], queue: [] }, paddlePositions: { me: 50 },
+  recallIndices: scene === "recall" ? [3] : [],
+  recallAssembly: scene === "recall" ? { enabled: true, targetLength: 3, tiles: ["盆", "栽", "手", "紙", "大", "家", "水", "火", "木", "土"] } : null,
+  fillBlankPrompt: scene === "recall" ? "Fill in: ___ means bonsai" : null,
+  revealVotes: { MICRO_STEAL: 1 }, revealTally: { SWAP: 2 }, stickyLockOn: {},
+  revealStartedAt: now - revealAge * 1000, timedReveal: true, revealDeadline: now - revealAge * 1000 + 15000,
+  raidBoss: scene === "boss" ? { active: true, targetId: "p2", targetName: "Bob", hp: 2, maxHp: 3, spawnRound: 3, attackers: [] } : null,
+  horrorMode: horror,
+} as unknown as RoomState;
+
+createRoot(document.getElementById("root")!).render(
+  <SettingsProvider>
+    <main data-skin={horror ? "horror" : "parlor"} style={{ height: "100dvh", background: horror ? "#000" : "#143022" }}>
+      <KitDefs />
+      <TableScreen
+        state={state} meId="me" ink={scene === "ink" ? { by: "Bob", bounced: false, key: 1 } : null}
+        used={scene === "eliminate" ? ["eliminate"] : []} gone={scene === "eliminate" ? [0, 2] : []} reactions={[]}
+        cardTop={<CardTop state={state} meId="me" meName="Alice" />}
+        onChoose={rec("choose")} onHint={rec("hint")} onBomb={rec("bomb")} onShield={rec("shield")} onSpin={rec("spin")}
+        onFireBomb={rec("fire")} onMovePaddle={() => {}} onSubmitRecall={rec("recall")} onHitBoss={rec("boss")} onOverclockSpin={rec("overclock")}
+        onToggleVow3={rec("vow3")} onVote={rec("vote")} onNext={rec("next")} onRevealAction={rec("lock")} onUsePerk={rec("perk")}
+        onToggleVow2={rec("vow2")} onAssignFate={rec("fate")} onRespondLetItHit={rec("letithit")} onSendChat={rec("chat")} onReact={rec("react")}
+      />
+    </main>
+  </SettingsProvider>,
+);
