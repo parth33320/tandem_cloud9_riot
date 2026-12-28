@@ -111,7 +111,7 @@ test('Bomb targets list everyone in rank order and grey the ones that cannot be 
   await page.getByTestId('ability-bomb').click();
   const sheet = page.getByTestId('bomb-sheet');
   await expect(sheet).toBeVisible();
-  const names = await sheet.locator('.kb-text').allInnerTexts();
+  const names = await sheet.locator('.kb-tag .kb-text').allInnerTexts();
   expect(names.map((n) => n.split(/\s+/)[0])).toEqual(['Bob', 'Alice', 'Kitsune', 'Tanuki', 'Neko', 'Shiba']);
   await expect(sheet.getByTestId('target-p2')).toHaveAttribute('aria-disabled', 'true');
   await expect(sheet).toContainText('Already answered');
@@ -126,4 +126,88 @@ test('Horror skin keeps the same layout and still fits', async ({ page }) => {
   const r = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, ih: innerHeight }));
   expect(r.sh).toBeLessThanOrEqual(r.ih);
   await expect(page.getByTestId('answer-row-3')).toBeInViewport();
+});
+
+test('Disarm greyed with a reason when nobody holds anything, and the perk stays', async ({ page }) => {
+  await open(page, 'perk-none');
+  await expect(page.getByTestId('perk-chip')).toContainText('Disarm');
+  await expect(page.getByTestId('use-perk')).toHaveAttribute('aria-disabled', 'true');
+  await page.getByTestId('use-perk').click({ force: true });
+  await expect(page.locator('.kb-tip')).toContainText('Nobody holds a shield or a bomb');
+  expect((await calls(page)).some((c) => c[0] === 'perk')).toBe(false);
+});
+
+test('Disarm and Peek name the player they will go to', async ({ page }) => {
+  await open(page, 'perk-disarm');
+  await expect(page.getByTestId('perk-target')).toContainText('Bob');
+  await open(page, 'perk-peek-plan');
+  await expect(page.getByTestId('perk-target')).toContainText('Bob');
+});
+
+test('Bombs fall in the front layer, stop at the thin line, never cover the answer rows, and show who threw them', async ({ page }) => {
+  await open(page, 'bombs');
+  const bombs = page.getByTestId('falling-bomb');
+  await expect(bombs).toHaveCount(2);
+  await expect(bombs.nth(1)).toHaveAttribute('data-returned', 'true');
+  await expect(bombs.first()).toContainText('Bob');
+  const line = (await page.locator('.tbl-line').boundingBox())!;
+  const rows = (await page.getByTestId('answer-rows').boundingBox())!;
+  for (let i = 0; i < 12; i++) {
+    for (const b of await bombs.all()) {
+      const bb = (await b.boundingBox())!;
+      expect(bb.y + bb.height / 2, 'a bomb never goes below the thin line').toBeLessThanOrEqual(line.y + line.height / 2 + 2);
+      expect(bb.y, 'and never into the rows').toBeLessThan(rows.y);
+    }
+    await page.waitForTimeout(150);
+  }
+});
+
+test('The catch ring follows the pointer no faster than one card width in half a second', async ({ page }) => {
+  await open(page, 'normal');
+  await page.waitForTimeout(300);
+  const card = (await page.getByTestId('card').boundingBox())!;
+  const ring = page.getByTestId('catch-ring');
+  const x0 = (await ring.boundingBox())!;
+  await page.mouse.move(card.x + 4, card.y + 40);
+  await page.waitForTimeout(100);
+  await page.mouse.move(card.x + card.width - 4, card.y + 40);
+  await page.waitForTimeout(250);
+  const mid = (await ring.boundingBox())!;
+  const moved = Math.abs(mid.x + mid.width / 2 - (x0.x + x0.width / 2)) / card.width;
+  expect(moved, 'after about 0.35 s the ring has moved at most about 0.7 of the card').toBeLessThan(0.85);
+  await page.waitForTimeout(900);
+  const end = (await ring.boundingBox())!;
+  expect(end.x + end.width / 2, 'and then it gets there').toBeGreaterThan(card.x + card.width * 0.7);
+  expect((await calls(page)).filter((c) => c[0] === 'ring').length).toBeGreaterThan(2);
+});
+
+test('Wide catch, a short bet and a Seal Fate warning each show as a small icon, only to the right player', async ({ page }) => {
+  await open(page, 'wide');
+  await expect(page.getByTestId('status-row').getByTitle('Wide catch: a bigger ring this card')).toBeVisible();
+  await open(page, 'shortbet');
+  await expect(page.getByTestId('status-row').getByTitle('You have a short bet open')).toBeVisible();
+  await open(page, 'fate-owner');
+  await expect(page.getByTestId('status-row')).toContainText('Fate: Steal time');
+  await open(page, 'fate-other');
+  const row = page.getByTestId('status-row');
+  await expect(row).toContainText('Fate sealed');
+  await expect(row).not.toContainText('Steal time');
+});
+
+test('Abilities are small animations on the player affected, with who did it, and there are no toasts', async ({ page }) => {
+  await open(page, 'fx-steal');
+  await expect(page.getByTestId('fx-stealpts').first()).toBeVisible();
+  await open(page, 'fx-hit');
+  await expect(page.locator('.tbl-fx-bomb-hit.is-to').first()).toContainText('Bob');
+  await open(page, 'fx-time');
+  await expect(page.locator('.tbl-timer.is-stolen')).toBeVisible();
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+});
+
+test('The bomb target sheet starts with the default target', async ({ page }) => {
+  await open(page, 'bomb');
+  await page.getByTestId('ability-bomb').click();
+  await expect(page.getByTestId('target-default')).toContainText('Default: Bob');
+  await page.getByTestId('target-default').click();
+  expect((await calls(page)).some((c) => c[0] === 'bomb' && c[1] === '')).toBe(true);
 });

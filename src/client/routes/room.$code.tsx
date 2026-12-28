@@ -18,7 +18,7 @@ import { PageCard } from "@/components/PageCard";
 import { Deck } from "@/components/Deck";
 import { LINES, speak, SPICY_EN, CLEAN_OUTRO_REMATCH, type SpeakDelivery, type SpeakResult } from "@/lib/host";
 import { useSettings } from "@/lib/settings";
-import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, REVEAL_BEAT1_SECONDS, SLOT_PERK, SLOT_COOLDOWN_MS, type Ink, type Player, type Reaction, type RoomState, type BellCurve, type BombState } from "@/lib/room";
+import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, REVEAL_BEAT1_SECONDS, SLOT_PERK, SLOT_COOLDOWN_MS, type Ink, type Player, type Reaction, type RoomState, type Fx, type BellCurve } from "@/lib/room";
 import type { Word } from "@/lib/words";
 import { playClue, playCorrect, playDark, playFinale, playStreak, playSwoosh, playTick, playWrong, setSfxMuted, playHorrorHatchCue } from "@/utils/soundEffects.js";
 import { RELATION_LABEL, personalFact } from "@/lib/words";
@@ -357,7 +357,7 @@ function RoomPage() {
   const seat = useSeat(code, s.name);
   const name = seat.name || "Guest";
   const me = useMemo(() => ({ id: seat.id, name, dir: s.dir, role: "player" as const, score: 0, choice: null }), [name, seat.id, s.dir]);
-  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealAction, usePerk, spinSlot, fireBomb, movePaddle, horrorPeek, submitRecallAssembly, hitRaidBoss, overclockSpin, castRevealVote, toggleVow2, toggleVow3, assignFate, respondLetItHit } = useRoom(code, me);
+  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealAction, usePerk, spinSlot, moveRing, hover, fx, horrorPeek, submitRecallAssembly, hitRaidBoss, overclockSpin, castRevealVote, toggleVow2, toggleVow3, assignFate, respondLetItHit } = useRoom(code, me);
   const meP = state.players.find((p) => p.id === me.id);
   const isSpectator = meP?.role === "spectator";
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -377,7 +377,7 @@ function RoomPage() {
 
       {inTable ? (
         <PlayerTable state={state} meId={me.id} meName={name} spectator={isSpectator} reactions={reactions} ink={ink}
-          handlers={{ choose, takeHint, throwBomb, buyShield, spinSlot, fireBomb, movePaddle, submitRecallAssembly, hitRaidBoss, overclockSpin, toggleVow3, castRevealVote, next, revealAction, usePerk, toggleVow2, assignFate, respondLetItHit, sendChat, react }}
+          fx={fx} handlers={{ choose, takeHint, throwBomb, buyShield, spinSlot, moveRing, hover, submitRecallAssembly, hitRaidBoss, overclockSpin, toggleVow3, castRevealVote, next, revealAction, usePerk, toggleVow2, assignFate, respondLetItHit, sendChat, react }}
           extra={state.phase === "reveal" && state.daily && !state.archive ? <DailyCardStat day={state.daily} round={state.round} relation={state.word?.relation} /> : null} />
       ) : (
         <div className="relative z-10 h-dvh overflow-y-auto">
@@ -412,11 +412,11 @@ function RoomPage() {
 }
 
 /** The one-screen table for players and for spectators. */
-function PlayerTable({ state, meId, meName, spectator, reactions, ink, handlers, extra }: {
-  state: RoomState; meId: string; meName: string; spectator: boolean; reactions: Reaction[]; ink: Ink; extra: React.ReactNode;
+function PlayerTable({ state, meId, meName, spectator, reactions, ink, handlers, extra, fx }: {
+  state: RoomState; meId: string; meName: string; spectator: boolean; reactions: Reaction[]; ink: Ink; extra: React.ReactNode; fx: Fx[];
   handlers: {
     choose: (i: number) => void; takeHint: (k: HintKind) => void; throwBomb: (id: string) => void; buyShield: () => void; spinSlot: () => void;
-    fireBomb: (lanePct: number) => void; movePaddle: (pct: number) => void; submitRecallAssembly: (w: string) => void; hitRaidBoss: () => void;
+    moveRing: (x: number) => void; hover: (choice: number | null) => void; submitRecallAssembly: (w: string) => void; hitRaidBoss: () => void;
     overclockSpin: () => void; toggleVow3: (a: boolean) => void; castRevealVote: (perk: string, delta: 1 | -1) => void; next: () => void;
     revealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void; usePerk: () => void; toggleVow2: (a: boolean) => void;
     assignFate: (perk: string) => void; respondLetItHit: (a: boolean) => void; sendChat: (t: string) => void; react: (k: string) => void;
@@ -435,7 +435,7 @@ function PlayerTable({ state, meId, meName, spectator, reactions, ink, handlers,
       state={state} meId={meId} spectator={spectator} ink={ink} used={used} gone={gone} reactions={reactions} extra={extra}
       cardTop={<CardTop state={state} meId={meId} meName={meName} aiRound={aiRound} />}
       onChoose={handlers.choose} onHint={hint} onBomb={handlers.throwBomb} onShield={handlers.buyShield} onSpin={handlers.spinSlot}
-      onFireBomb={handlers.fireBomb} onMovePaddle={handlers.movePaddle} onSubmitRecall={handlers.submitRecallAssembly} onHitBoss={handlers.hitRaidBoss}
+      onMoveRing={handlers.moveRing} onHover={handlers.hover} fx={fx} onSubmitRecall={handlers.submitRecallAssembly} onHitBoss={handlers.hitRaidBoss}
       onOverclockSpin={handlers.overclockSpin} onToggleVow3={handlers.toggleVow3} onVote={handlers.castRevealVote} onNext={handlers.next}
       onRevealAction={handlers.revealAction} onUsePerk={handlers.usePerk} onToggleVow2={handlers.toggleVow2} onAssignFate={handlers.assignFate}
       onRespondLetItHit={handlers.respondLetItHit} onSendChat={handlers.sendChat} onReact={handlers.react}

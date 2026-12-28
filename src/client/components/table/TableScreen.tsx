@@ -6,10 +6,11 @@ import { SettingsSheet } from "@/components/SettingsSheet";
 import { useSettings } from "@/lib/settings";
 import {
   SLOT_COOLDOWN_MS, TOTAL_ROUNDS, REVEAL_BEAT1_SECONDS,
-  type Ink, type Player, type Reaction, type RoomState,
+  type Ink, type Player, type Reaction, type RoomState, type Fx,
 } from "@/lib/room";
 import { HINT_COST, ITEM_COST, pointsFor, streakBonus, type HintKind } from "@/lib/hints";
 import { PERK_INFO, VOTE_PERKS, FATE_PERKS, perkInfo } from "./perks";
+import { bombX, bombProgress, RING_MAX_SPEED, MAGNET_PULL } from "../../../shared/bombs";
 
 type Hex = "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null;
 const LETTERS = ["A", "B", "C", "D"];
@@ -19,9 +20,9 @@ const HEX_SWAP_MS = 1500;
 export type TableProps = {
   state: RoomState; meId: string; cardTop: ReactNode; ink: Ink;
   used: HintKind[]; gone: number[]; extra?: ReactNode;
-  reactions: Reaction[];
+  reactions: Reaction[]; fx: Fx[];
   onChoose: (i: number) => void; onHint: (k: HintKind) => void; onBomb: (id: string) => void; onShield: () => void;
-  onSpin: () => void; onFireBomb: (lanePct: number) => void; onMovePaddle: (pct: number) => void;
+  onSpin: () => void; onMoveRing: (x: number) => void; onHover: (choice: number | null) => void;
   onSubmitRecall: (w: string) => void; onHitBoss: () => void; onOverclockSpin: () => void; onToggleVow3: (a: boolean) => void;
   onVote: (perk: string, delta: 1 | -1) => void; onNext: () => void;
   onRevealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void;
@@ -37,6 +38,8 @@ const useTick = (ms: number) => {
   return n;
 };
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+/** The drawn lane is inset 4% from each side so a bomb at the rail is never cut off. Bombs and the ring use the same mapping. */
+const lane = (x: number) => `${4 + x * 92}%`;
 
 /** Who is on the table, best score first. */
 function useRanked(state: RoomState) {
@@ -45,7 +48,7 @@ function useRanked(state: RoomState) {
 
 export function TableScreen(props: TableProps) {
   const { state, meId, spectator } = props;
-  const posRef = useRef(state.paddlePositions?.[meId] ?? 50);
+  const posRef = useRef(0.5);
   const meP = state.players.find((p) => p.id === meId);
   const reveal = state.phase === "reveal";
   const ranked = useRanked(state);
@@ -72,7 +75,7 @@ export function TableScreen(props: TableProps) {
             <b>{state.daily ? `Daily ${state.daily}` : state.code}</b>
             <span>{state.round}/{total}</span>
           </div>
-          <TimerPlate left={left} reveal={reveal} reading={!!state.reading} />
+          <TimerPlate left={left} reveal={reveal} reading={!!state.reading} flash={props.fx.some((f) => f.kind === "stealtime" && f.toId === meId)} />
           <div className="tbl-tools">
             {!state.daily && <span className="tbl-only-small"><KitButton testId="chat-btn" icon="chat" name="Chat" size={44} badge={unread > 0 ? unread : undefined} onClick={() => setSheet("chat")} /></span>}
             {!state.daily && <KitButton testId="react-btn" icon="react" name="Reactions" size={44} onClick={() => setSheet("react")} />}
@@ -81,14 +84,14 @@ export function TableScreen(props: TableProps) {
           </div>
         </header>
 
-        <RankStrip state={state} meId={meId} ranked={ranked} onOpen={() => setSheet("full")} reveal={reveal} />
+        <RankStrip state={state} meId={meId} ranked={ranked} onOpen={() => setSheet("full")} reveal={reveal} fx={props.fx} />
 
         <div className="tbl-main">
           <Card {...props} hex={hex} meP={meP} posRef={posRef} />
           {!spectator && meP && (reveal ? (
             <RevealPanel {...props} meP={meP} ranked={ranked} open={setSheet} />
           ) : (
-            <Abilities {...props} meP={meP} open={setSheet} posRef={posRef} />
+            <Abilities {...props} meP={meP} open={setSheet} />
           ))}
           {spectator && <p className="tbl-small tbl-center">Watching. You will play next card.</p>}
         </div>
@@ -96,7 +99,7 @@ export function TableScreen(props: TableProps) {
 
       <aside className="tbl-side tbl-side-r" aria-label="Standings">
         <h3 className="tbl-h">Standings</h3>
-        <StandList state={state} meId={meId} ranked={ranked} />
+        <StandList state={state} meId={meId} ranked={ranked} fx={props.fx} />
       </aside>
 
       <FloatingReactions reactions={props.reactions} />
@@ -112,7 +115,7 @@ export function TableScreen(props: TableProps) {
         </div>
       </Sheet>
       <Sheet open={sheet === "full"} onClose={close} title="Standings" testId="full-list">
-        <StandList state={state} meId={meId} ranked={ranked} />
+        <StandList state={state} meId={meId} ranked={ranked} fx={props.fx} />
       </Sheet>
       <SettingsSheet open={sheet === "settings"} onOpenChange={(o) => setSheet(o ? "settings" : null)} hideTrigger />
       {!spectator && meP && (
@@ -127,12 +130,12 @@ export function TableScreen(props: TableProps) {
   );
 }
 
-function TimerPlate({ left, reveal, reading }: { left: number; reveal: boolean; reading: boolean }) {
+function TimerPlate({ left, reveal, reading, flash }: { left: number; reveal: boolean; reading: boolean; flash: boolean }) {
   if (reveal) return <div className="tbl-timer" aria-label="Reveal"><Icon name="peek" size={22} /></div>;
   if (reading) return <div className="tbl-timer" aria-label="The host is reading"><Icon name="sound" size={22} /></div>;
   const low = left <= 5;
   return (
-    <div className={`tbl-timer ${low ? "is-low" : ""}`} role="timer" aria-label={`${left} seconds left`} data-testid="timer">
+    <div className={`tbl-timer ${low ? "is-low" : ""} ${flash ? "is-stolen" : ""}`} role="timer" aria-label={`${left} seconds left`} data-testid="timer">
       {low && <Icon name="stealtime" size={16} />}
       <b>{left}</b>
     </div>
@@ -140,7 +143,7 @@ function TimerPlate({ left, reveal, reading }: { left: number; reveal: boolean; 
 }
 
 /** Top players plus me, one chip each. The whole strip opens the full list. */
-function RankStrip({ state, meId, ranked, onOpen, reveal }: { state: RoomState; meId: string; ranked: Player[]; onOpen: () => void; reveal: boolean }) {
+function RankStrip({ state, meId, ranked, onOpen, reveal, fx }: { state: RoomState; meId: string; ranked: Player[]; onOpen: () => void; reveal: boolean; fx: Fx[] }) {
   if (reveal) return null; // the Reveal shows its own list
   const top = ranked.slice(0, 4);
   const me = ranked.find((p) => p.id === meId);
@@ -158,6 +161,8 @@ function RankStrip({ state, meId, ranked, onOpen, reveal }: { state: RoomState; 
             {p.choice !== null && state.phase === "question" && <Icon name="check" size={12} />}
             {p.shield && <Icon name="shield" size={12} />}
             {p.cursorHex && Date.now() < p.cursorHex.until && <Icon name="cursor" size={12} />}
+            {p.bombHitRound === state.round && <span className="tbl-splat" title="Hit by a bomb"><Icon name="bomb" size={11} /></span>}
+            <FxMarks fx={fx} id={p.id} players={state.players} />
           </span>
         );
       })}
@@ -165,7 +170,7 @@ function RankStrip({ state, meId, ranked, onOpen, reveal }: { state: RoomState; 
   );
 }
 
-function StandList({ state, meId, ranked, limit }: { state: RoomState; meId: string; ranked: Player[]; limit?: number }) {
+function StandList({ state, meId, ranked, limit, fx = [] }: { state: RoomState; meId: string; ranked: Player[]; limit?: number; fx?: Fx[] }) {
   const hidden = ranked.some((p) => p.scoreHidden);
   const list = limit ? topPlusMe(ranked, meId, limit) : ranked;
   return (
@@ -180,6 +185,8 @@ function StandList({ state, meId, ranked, limit }: { state: RoomState; meId: str
             {p.shield && <Icon name="shield" size={14} />}
             {(p.gain ?? 0) > 0 && <span className="tbl-gain">+{p.gain}</span>}
             <b>{hidden && p.id !== meId ? "?" : p.score}</b>
+            {p.bombHitRound === state.round && <span className="tbl-splat" title="Hit by a bomb"><Icon name="bomb" size={12} /></span>}
+            <FxMarks fx={fx} id={p.id} players={state.players} />
           </li>
         );
       })}
@@ -199,34 +206,43 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
   const reveal = state.phase === "reveal";
   const cardRef = useRef<HTMLElement | null>(null);
   const ringRef = useRef<HTMLDivElement | null>(null);
-  const serverPos = state.paddlePositions?.[meId] ?? 50;
-  const sent = useRef({ t: 0, pct: serverPos });
-  const moveRef = useRef(props.onMovePaddle);
-  moveRef.current = props.onMovePaddle;
+  const aimRef = useRef(posRef.current);
+  const sent = useRef({ t: 0, x: posRef.current });
+  const moveRef = useRef(props.onMoveRing);
+  moveRef.current = props.onMoveRing;
   const tier = state.bellCurve?.byId?.[meId];
-  const ringPct = tier?.paddleWidthPct ?? 30;
+  // Players who are behind get a bigger ring; Wide Catch makes it 1.6 times wider (the server uses the same numbers).
+  const ringPct = Math.min(90, (tier?.paddleWidthPct ?? 30) * (state.mine?.wide ? 1.6 : 1));
   const live = state.phase === "question" && !state.reading;
 
-  // The catch ring follows the finger or the mouse. It only ever moves sideways, along the thin line.
+  // The finger or mouse sets where the ring wants to be. The ring follows at most one card width per half second.
   useEffect(() => {
     if (!live) return;
     const on = (e: PointerEvent) => {
       const r = cardRef.current?.getBoundingClientRect();
       if (!r || r.width <= 0) return;
-      const pct = clamp(((e.clientX - r.left) / r.width) * 100, 0, 100);
-      posRef.current = pct;
-      if (ringRef.current) ringRef.current.style.left = `${pct}%`;
-      const t = Date.now(), rounded = Math.round(pct);
-      if (t - sent.current.t >= 120 && Math.abs(rounded - sent.current.pct) >= 2) {
-        sent.current = { t, pct: rounded };
-        moveRef.current(rounded);
-      }
+      aimRef.current = clamp(((e.clientX - r.left) / r.width - 0.04) / 0.92, 0, 1);
     };
     window.addEventListener("pointermove", on, { passive: true });
-    return () => window.removeEventListener("pointermove", on);
-  }, [live]);
+    let raf = 0, last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const step = RING_MAX_SPEED * dt;
+      posRef.current += clamp(aimRef.current - posRef.current, -step, step);
+      if (ringRef.current) ringRef.current.style.left = lane(posRef.current);
+      const t = Date.now();
+      if (t - sent.current.t >= 100 && Math.abs(posRef.current - sent.current.x) >= 0.008) {
+        sent.current = { t, x: posRef.current };
+        moveRef.current(Math.round(posRef.current * 1000) / 1000);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { window.removeEventListener("pointermove", on); cancelAnimationFrame(raf); };
+  }, [live, posRef]);
 
-  // A tap and lift picks an answer. A drag (finger moved) only moves the ring and never picks.
+  // A tap and lift picks an answer. A drag (finger moved) only moves the ring and never picks an answer.
   const drag = useRef({ down: false, x: 0, y: 0, moved: false });
   useEffect(() => {
     const move = (e: PointerEvent) => {
@@ -240,8 +256,8 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
     return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
   }, []);
 
-  const active = (state.bombState?.active ?? []).slice(0, 3);
-  const frame = useRaf(active.length > 0 && !reveal);
+  const bombs = state.bombs ?? [];
+  const frame = useRaf(bombs.length > 0 && !reveal);
 
   return (
     <section
@@ -253,20 +269,24 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
     >
       <div className="tbl-top" data-testid="card-top">
         {props.cardTop}
-        {!reveal && !spectator && active.map((b) => {
-          const spawnedAt = b.spawnedAt ?? frame - 500;
-          const landAt = b.landAt ?? spawnedAt + 2400;
-          const progress = clamp((frame - spawnedAt) / Math.max(400, landAt - spawnedAt), 0, 1);
+        {/* Bombs and the ring are in a front layer: above the word, stopping at the thin line, never over the answer rows. */}
+        {!reveal && !spectator && bombs.map((b) => {
+          const prog = bombProgress(b, frame);
+          let x = bombX(b, frame);
+          // Bomb Magnet: in the last part of the fall the bomb bends toward the ring (the server applies the same small pull).
+          if (state.mine?.magnet && prog > 0.6) x += clamp(posRef.current - x, -MAGNET_PULL, MAGNET_PULL) * ((prog - 0.6) / 0.4);
           return (
-            <span key={b.id} data-testid="falling-bomb" className="tbl-bomb" style={{ left: `${b.lanePct ?? 50}%`, top: `${progress * 100}%` }}>
+            <span key={b.id} data-testid="falling-bomb" data-bomb-id={b.id} data-returned={b.returned || undefined} data-hazard={b.hazard || undefined}
+              className={`tbl-bomb ${b.hazard ? "is-hazard" : ""} ${b.returned ? "is-returned" : ""}`} style={{ left: lane(x), top: `${prog * 100}%` }}>
               <Icon name="bomb" size={30} />
+              <small>{b.hazard ? "Overclock" : b.fromName}</small>
             </span>
           );
         })}
       </div>
       <div className="tbl-line" aria-hidden="true">
         {!reveal && !spectator && live && (
-          <div ref={ringRef} data-testid="catch-ring" className="tbl-ring" style={{ left: `${posRef.current}%`, width: `${clamp(ringPct, 18, 46)}%` }} />
+          <div ref={ringRef} data-testid="catch-ring" className={`tbl-ring ${state.mine?.wide ? "is-wide" : ""}`} style={{ left: lane(posRef.current), width: `${clamp(ringPct, 16, 70)}%` }} />
         )}
       </div>
       {ink && !reveal && <InkSplat ink={ink} />}
@@ -354,6 +374,7 @@ function Answers(props: TableProps & { hex: Hex; meP: Player | undefined; drag: 
               holdTimer.current = setTimeout(() => { holdTimer.current = null; setHold(null); if (!props.drag.current.moved) onChoose(i); }, HEX_HOLD_MS);
             }}
             onPointerUp={cancelHold} onPointerLeave={cancelHold} onPointerCancel={cancelHold}
+            onPointerDownCapture={() => { if (mine === null && !out) props.onHover(i); }}
           >
             <KitButton
               variant="tag" letter={LETTERS[i]} name={`Answer ${LETTERS[i]}`} testId={`answer-row-${i}`}
@@ -425,7 +446,7 @@ function ResultRows({ state, meP }: { state: RoomState; meP: Player | undefined 
 
 /* ---------------- abilities (question) ---------------- */
 
-function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; posRef: React.MutableRefObject<number> }) {
+function Abilities(props: TableProps & { meP: Player; open: (s: any) => void }) {
   const { state, meP, used, onHint, open } = props;
   const answered = meP.choice !== null;
   const recall = !!state.recallAssembly?.enabled;
@@ -451,9 +472,9 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; po
   const spinReason = answered ? "Already answered" : card10 ? "Not on the final card" : overtime ? "Time is up" : spinCool ? "Wait a second" : undefined;
   const ocLocked = answered || !!meP.slotLockedCard || broken;
   const ocReason = answered ? "Already answered" : broken ? `Broken for ${meP.breakdownRoundsLeft} cards` : meP.slotLockedCard ? "Overheated" : undefined;
-  const canDrop = !state.daily && !state.practice && !state.reading && !answered && ((meP.inkBombCount ?? 0) > 0 || (meP.score >= bombCost && (meP.bombRound ?? 0) !== state.round));
   const activePerk = meP.activePerk ?? null;
-  const usable = activePerk === "DISARM" || activePerk === "MIND_PEEK" || activePerk === "SWAP";
+  const plan = state.mine?.perkPlan ?? null;
+  const usable = !!plan;
   const isRecall = (state.recallIndices ?? []).includes((state.round ?? 0) - 1);
   const mindPeek = meP.mindPeekFlash && meP.mindPeekFlash.expiresAt > Date.now() ? meP.mindPeekFlash : null;
   const letItHit = meP.letItHitPrompt && meP.letItHitPrompt.expiresAt > Date.now() ? meP.letItHitPrompt : null;
@@ -481,14 +502,22 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; po
         {(meP.nextCardOverclockBoost ?? 0) > 0 && <span className="tbl-info"><Icon name="overclock" size={14} />+{meP.nextCardOverclockBoost}</span>}
         {meP.activeVow?.honored && <span className="tbl-info">HOLD +{meP.activeVow.bonusPts}</span>}
         {mindPeek && <span className="tbl-info is-alert"><Icon name="peek" size={14} />{LETTERS[mindPeek.peekedChoice]}</span>}
+        {state.mine?.shortBet && <span className="tbl-info" title="You have a short bet open"><Icon name="shortbet" size={14} /></span>}
+        {state.mine?.wide && <span className="tbl-info" title="Wide catch: a bigger ring this card"><Icon name="wide" size={14} /></span>}
+        {state.mine?.magnet && <span className="tbl-info" title="Bomb magnet: bombs bend toward your ring this card"><Icon name="magnet" size={14} /></span>}
+        {state.fateChosen && <span className="tbl-info is-alert" title="You sealed a fate"><Icon name={perkInfo(state.fateChosen).icon} size={14} />Fate: {perkInfo(state.fateChosen).name}</span>}
+        {!state.fateChosen && state.fateBroadcastMsg && <span className="tbl-info is-alert" title={state.fateBroadcastMsg}><Icon name="peek" size={14} />Fate sealed</span>}
         {activePerk && !solo && (
-          <span className="tbl-perk"><Icon name={perkInfo(activePerk).icon} size={16} />{perkInfo(activePerk).name}
-            {usable && <KitButton testId="use-perk" icon={perkInfo(activePerk).icon} name={`Use ${perkInfo(activePerk).name}`} size={44} onClick={props.onUsePerk} />}
+          <span className="tbl-perk" data-testid="perk-chip"><Icon name={perkInfo(activePerk).icon} size={16} />{perkInfo(activePerk).name}
+            {plan?.target ? <span className="tbl-small" data-testid="perk-target"> to {plan.target.name}</span> : null}
+            {plan && (
+              <KitButton testId="use-perk" icon={perkInfo(activePerk).icon} name={`Use ${perkInfo(activePerk).name}`} size={44}
+                disabled={!plan.target} reason={plan.reason ?? "Nobody to use it on"} onClick={props.onUsePerk} />
+            )}
           </span>
         )}
         {isRecall && !answered && <KitButton variant="plank" name="Double down" className="tbl-mini" on={!!meP.hasVow2Active} onClick={() => props.onToggleVow2(!meP.hasVow2Active)}>{meP.hasVow2Active ? "Vow on" : "Double down"}</KitButton>}
         {!solo && !ocLocked && <KitButton variant="plank" name="All in" className="tbl-mini" on={!!meP.hasVow3AllIn} onClick={() => props.onToggleVow3(!meP.hasVow3AllIn)}>{meP.hasVow3AllIn ? "All in on" : "All in"}</KitButton>}
-        {canDrop && <KitButton testId="drop-bomb" icon="bomb" name="Drop bomb at ring" size={44} onClick={() => props.onFireBomb(Math.round(props.posRef.current))} />}
         {boss && (
           <span className="tbl-boss"><Icon name="boss" size={16} />
             <span className="tbl-hp"><i style={{ width: `${Math.max(0, boss.hp / boss.maxHp) * 100}%` }} /></span>
@@ -527,7 +556,7 @@ function RevealPanel(props: TableProps & { meP: Player; ranked: Player[]; open: 
         {gain > 0 ? <b className="tbl-gain-big" data-testid="gain">+{gain}</b> : <span className="tbl-small"><Icon name="close" size={14} /> No points</span>}
         {streak >= 2 && <span className="tbl-info"><Icon name="overclock" size={14} />{streak}</span>}
       </div>
-      <StandList state={state} meId={meId} ranked={ranked} limit={4} />
+      <StandList state={state} meId={meId} ranked={ranked} limit={4} fx={props.fx} />
       {props.extra}
       <div className="tbl-actions">
         <KitButton testId="full-list-btn" icon="list" name="Full standings" size={44} onClick={() => open("full")} />
@@ -564,6 +593,11 @@ function TargetSheet({ open, onClose, title, state, meP, ranked, mode, onPick }:
   return (
     <Sheet open={open} onClose={onClose} title={title} testId={`${mode}-sheet`}>
       <div className="tbl-targets">
+        {mode === "bomb" && (
+          <KitButton variant="plank" icon="bomb" name="Default target" testId="target-default" disabled={!state.mine?.defaultTarget} reason="Nobody can be hit" onClick={() => onPick("")}>
+            {state.mine?.defaultTarget ? `Default: ${state.mine.defaultTarget.name}` : "Default: nobody"}
+          </KitButton>
+        )}
         {rows.map(({ p, rank, reason }) => (
           <KitButton key={p.id} variant="tag" letter={String(rank)} name={p.name} testId={`target-${p.id}`}
             disabled={!!reason} reason={reason} on={mode === "lock" && state.stickyLockOn?.[meP.id] === p.id}
@@ -672,6 +706,31 @@ export function LobbyTools({ state, reactions, onSend, onReact }: { state: RoomS
           {REACTION_ICONS.map((k) => <KitButton key={k} icon={k} name={REACTION_LABEL[k]} size={56} onClick={() => { onReact(k); setSheet(null); }} />)}
         </div>
       </Sheet>
+    </>
+  );
+}
+/** What a perk or bomb just did, drawn on the affected player's name with who did it. Gone after two seconds. */
+const FX_ICON: Record<string, IconName> = {
+  stealpts: "stealpts", stealtime: "stealtime", cursor: "cursor", link: "link", disarm: "disarm", swap: "swap",
+  "bomb-hit": "bomb", "bomb-catch": "bomb", "shield-crack": "shield", "shield-up": "shield",
+};
+function FxMarks({ fx, id, players }: { fx: Fx[]; id: string; players: Player[] }) {
+  const mine = fx.filter((f) => f.toId === id || f.fromId === id);
+  if (!mine.length) return null;
+  const nameOf = (pid: string | null) => players.find((p) => p.id === pid)?.name.slice(0, 7) ?? "";
+  return (
+    <>
+      {mine.map((f) => {
+        const to = f.toId === id;
+        const self = f.fromId === f.toId;
+        return (
+          <span key={f.id} data-testid={`fx-${f.kind}`} className={`tbl-fx tbl-fx-${f.kind} ${to ? "is-to" : "is-from"}`} aria-hidden="true">
+            <Icon name={FX_ICON[f.kind] ?? "spin"} size={14} />
+            {f.amount ? <small>{to ? "-" : "+"}{f.amount}</small> : null}
+            {to && !self && f.fromId ? <small>{nameOf(f.fromId)}</small> : null}
+          </span>
+        );
+      })}
     </>
   );
 }

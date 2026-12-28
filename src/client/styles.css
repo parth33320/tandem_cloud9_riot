@@ -604,3 +604,37 @@
 [data-skin="horror"] .home-panel { background: #070404; }
 @media (min-width: 1024px) { .tbl-side .tbl-chat-log { max-height: none; } .tbl-side .tbl-chat { min-height: 0; } }
 .tbl-tally { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; padding: 2px 5px; background: rgba(0,0,0,.45); color: #f4ead0; border-radius: 2px; }
+
+/* ---- Stage 2: bombs, ring and ability animations (shown on the affected player's name) ---- */
+.tbl-chip, .tbl-stand-row { position: relative; }
+.tbl-bomb { display: flex; flex-direction: column; align-items: center; }
+.tbl-bomb small { font-size: 9px; line-height: 1; margin-top: -2px; white-space: nowrap; font-weight: 700; }
+.tbl-bomb.is-hazard { color: #8a1f24; }
+.tbl-bomb.is-returned { filter: drop-shadow(0 0 5px #8a1f24); }
+.tbl-bomb.is-returned small::before { content: "back "; }
+.tbl-splat { display: inline-flex; color: #8a1f24; margin-left: 2px; }
+.tbl-ring.is-wide { border-style: double; border-width: 5px; }
+.tbl-timer.is-stolen { background: #f0b8b0; color: #8a1f24; box-shadow: inset 0 0 0 3px #8a1f24, 0 3px 0 #3d2410; animation: tbl-flash .4s steps(2) 5; }
+@keyframes tbl-flash { 50% { background: #8a1f24; color: #fff; } }
+.tbl-fx { position: absolute; top: -9px; left: 50%; translate: -50% 0; display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px; background: #000d; color: #fff; font-size: 10px; font-weight: 700; border-radius: 2px; pointer-events: none; z-index: 5; white-space: nowrap; animation: tbl-fx-pop 2s ease both; }
+.tbl-fx small { font-size: 10px; }
+.tbl-fx-stealpts.is-from { animation: tbl-fx-out 2s ease both; }
+.tbl-fx-stealpts.is-to { animation: tbl-fx-in 2s ease both; }
+.tbl-fx-bomb-hit { background: #1c1a24; animation: tbl-fx-splat 2s ease both; }
+.tbl-fx-bomb-catch { background: #1f6b3a; animation: tbl-fx-ring 2s ease both; }
+.tbl-fx-shield-crack { animation: tbl-fx-crack 2s ease both; }
+.tbl-fx-disarm { animation: tbl-fx-break 2s ease both; }
+.tbl-fx-swap.is-from { animation: tbl-fx-out 2s ease both; }
+.tbl-fx-swap.is-to { animation: tbl-fx-in 2s ease both; }
+.tbl-fx-stealtime { background: #8a1f24; animation: tbl-fx-shake 2s ease both; }
+.tbl-fx-cursor { animation: tbl-fx-shake 2s ease both; }
+.tbl-fx-link { animation: tbl-fx-pop 2s ease both; outline: 2px dashed #fff; }
+@keyframes tbl-fx-pop { 0% { opacity: 0; transform: scale(.6); } 15%, 80% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
+@keyframes tbl-fx-out { 0% { opacity: 0; transform: translateX(-10px); } 15% { opacity: 1; } 80% { opacity: 1; transform: translateX(34px); } 100% { opacity: 0; transform: translateX(44px); } }
+@keyframes tbl-fx-in { 0% { opacity: 0; transform: translateX(-44px); } 40% { opacity: 1; } 80% { opacity: 1; transform: translateX(0); } 100% { opacity: 0; } }
+@keyframes tbl-fx-splat { 0% { opacity: 0; transform: scale(2.2); } 15% { opacity: 1; transform: scale(.9); } 25%, 80% { transform: scale(1); opacity: 1; } 100% { opacity: 0; } }
+@keyframes tbl-fx-ring { 0% { opacity: 0; box-shadow: 0 0 0 0 #1f6b3a; } 20%, 80% { opacity: 1; box-shadow: 0 0 0 8px #1f6b3a44; } 100% { opacity: 0; } }
+@keyframes tbl-fx-crack { 0%, 30% { opacity: 1; transform: scale(1); } 45% { transform: rotate(-12deg) scale(1.1); } 60%, 85% { transform: rotate(10deg) scale(.9); opacity: .7; } 100% { opacity: 0; transform: scale(.7); } }
+@keyframes tbl-fx-break { 0% { opacity: 0; } 15%, 40% { opacity: 1; } 60%, 100% { opacity: 0; transform: translateY(14px) rotate(25deg); } }
+@keyframes tbl-fx-shake { 0%, 100% { transform: translateX(0); } 10%, 30%, 50% { transform: translateX(-4px); } 20%, 40%, 60% { transform: translateX(4px); } 85% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tbl-fx, .tbl-timer.is-stolen { animation: none !important; } }

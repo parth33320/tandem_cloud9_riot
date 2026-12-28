@@ -24,6 +24,8 @@ export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | 
   lastSpinAt?: number | undefined;
   /** Pass 5: stacked slot ink bombs (fired for free before the shop cost). */
   inkBombCount?: number | undefined;
+  /** Stage 2: the card where a bomb last hit this player (shown as a small splat by their name). */
+  bombHitRound?: number | undefined;
   /** Bug #5: free hint/eliminate flags from slot perks. */
   freeHintAvailable?: boolean | undefined;
   freeEliminateAvailable?: boolean | undefined;
@@ -122,10 +124,10 @@ export type RoomState = {
   daily?: number | undefined;
   /** Pass 3/4: live Bell-Curve (null in Daily/solo rooms). */
   bellCurve?: BellCurve | null | undefined;
-  /** Pass 5: global falling bombs (active, capped at 3) and the overflow queue. */
-  bombState?: BombState | null | undefined;
-  /** Pass 5: each seat's paddle lane position (0-100). */
-  paddlePositions?: Record<string, number> | null | undefined;
+  /** Stage 2: bombs aimed at me, my own private view of perks, and the perk I sealed with Seal Fate. */
+  bombs?: ClientBomb[] | undefined;
+  mine?: Mine | undefined;
+  fateChosen?: string | undefined;
   /** Pass 4: the last round's economy ledger. */
   lastRoundLedger?: LedgerEntry[] | null | undefined;
   /** Prompt 3: Horror Mode toggles. */
@@ -163,9 +165,16 @@ export type BellTierInfo = {
 };
 /** The live lobby Bell-Curve for a normal (non-Daily/solo) room. */
 export type BellCurve = { mean: number; stdDev: number; spread: number; spreadFactor: number; byId: Record<string, BellTierInfo> };
-/** A falling bomb (Pass 5). */
-export type Bomb = { id: string; throwerId: string; lanePct: number; bounceCount?: number; fallSec?: number; spawnedAt?: number; landAt?: number };
-export type BombState = { active: Bomb[]; queue: Bomb[] };
+/** A bomb aimed at me (or the Overclock hazard, which falls on everyone). The path is computed from x0 and vx, see src/shared/bombs.ts. */
+export type ClientBomb = { id: string; fromId: string; fromName: string; source: string; returned: boolean; hazard: boolean; spawnedAt: number; landAt: number; x0: number; vx: number };
+/** Things only this player is told: who a bomb or perk would go to, catch bonuses, a short bet. */
+export type Mine = {
+  wide: boolean; magnet: boolean; shortBet: boolean;
+  defaultTarget: { id: string; name: string } | null;
+  perkPlan: { perk: string; target: { id: string; name: string } | null; reason?: string } | null;
+};
+/** A small animation on a player's name: who did what to whom. Gone after two seconds. */
+export type Fx = { id: string; kind: string; fromId: string | null; toId: string | null; amount?: number; hex?: string; hazard?: boolean; at: number };
 /** A round economy ledger entry (Pass 4). */
 export type LedgerEntry = Record<string, unknown>;
 
@@ -219,12 +228,15 @@ type ServerState = Omit<RoomState, "chat" | "word" | "options" | "drop" | "zh" |
   readUntil?: number;
 };
 type TableMessage =
+  | { t: "fx"; f: Omit<Fx, "at"> }
   | { t: "state"; s: ServerState }
   | { t: "sync" }
   | { t: "chat"; m: Chat }
   | { t: "react"; r: Reaction }
   | { t: "item"; e: ItemEvent };
 type SeatMessage =
+  | { t: "mine"; m: { v: number; bombs: ClientBomb[]; mine: Mine | undefined; fateChosen: string | undefined } }
+  | { t: "state"; s: ServerState }
   | { t: "trap"; form: string; streak: number; mastered: boolean; needed: number }
   | { t: "saved"; score: number }
   | { t: "daily" };
@@ -240,6 +252,7 @@ export function useRoom(code: string, me: Player) {
   });
   const [ink, setInk] = useState<Ink>(null);
   const [reactions, setReactions] = useState<Reaction[]>([]);
+  const [fx, setFx] = useState<Fx[]>([]);
   const version = useRef(0);
   const timing = useRef<{ readUntil: number; deadline: number }>({ readUntil: 0, deadline: 0 });
   const [tickAt, setTickAt] = useState(0);
@@ -285,18 +298,14 @@ export function useRoom(code: string, me: Player) {
     if (!hasServer) return;
     let inkTimer: ReturnType<typeof setTimeout> | undefined;
     let alive = true;
+    // A hit is shown as ink on the card of the player who was hit (4 seconds, taps pass through) and a splat by their name. No toasts.
     const onItem = (e: ItemEvent) => {
-      // Everyone at the table sees who attacked whom; the player who gets hit gets ink over their answers.
-      if (e.kind === "shield") { playShieldUp(); toast(`${e.fromId === me.id ? "You" : e.from} raised a shield.`); return; }
-      const bounced = e.blocked && e.hitId === e.fromId;
-      if (e.blocked) playBlock();
-      if (e.hitId) playSplat(e.hitId === me.id);
+      if (e.kind !== "bomb" || !e.hitId) return;
+      playSplat(e.hitId === me.id);
       if (e.hitId === me.id) {
-        toast.error(bounced ? `${e.to}'s shield bounced your ink bomb back at you!` : `${e.from} threw an ink bomb at you!`);
-        setInk({ by: bounced ? e.to : e.from, bounced, key: Date.now() });
+        setInk({ by: e.from, bounced: false, key: Date.now() });
         clearTimeout(inkTimer); inkTimer = setTimeout(() => setInk(null), e.ms);
-      } else if (e.blocked) toast(`${e.to}'s shield blocked ${e.from}'s ink bomb${bounced ? " and bounced it back!" : "!"}`);
-      else toast(`${e.from} threw an ink bomb at ${e.toId === me.id ? "you" : e.to}!`);
+      }
     };
     const table = tableChannel(code), seat = seatChannel(code, me.id);
     connectRealtime({
@@ -306,7 +315,14 @@ export function useRoom(code: string, me: Player) {
         if (msg.t === "state") {
           const incoming = msg.s;
           const myPersonal = incoming.personalDeadlines?.[me.id];
-          apply(myPersonal ? { ...incoming, deadline: myPersonal } : incoming);
+          // The shared copy never carries anything private (bombs, perk targets, Seal Fate): those arrive on my own channel.
+          const { bombs: _b, mine: _m, fateChosen: _f, ...shared } = incoming as ServerState & { bombs?: unknown; mine?: unknown; fateChosen?: unknown };
+          apply(myPersonal ? { ...shared, deadline: myPersonal } : shared);
+        }
+        else if (msg.t === "fx") {
+          const f: Fx = { ...msg.f, at: Date.now() };
+          setFx((prev) => [...prev, f].slice(-14));
+          setTimeout(() => setFx((prev) => prev.filter((x) => x.id !== f.id)), 2200);
         }
         else if (msg.t === "sync") void refresh(); // scores are hidden: fetch this seat's own copy
         else if (msg.t === "chat") addChat(msg.m);
@@ -323,7 +339,10 @@ export function useRoom(code: string, me: Player) {
       channel: seat,
       onMessage: (raw) => {
         const msg = raw as unknown as SeatMessage;
-        if (msg.t === "saved") toast.success(`Score saved to the leaderboard: ${msg.score} points`);
+        if (msg.t === "mine") {
+          if (msg.m.v >= version.current) setState((prev) => ({ ...prev, bombs: msg.m.bombs, mine: msg.m.mine, fateChosen: msg.m.fateChosen }));
+        } else if (msg.t === "state") apply(msg.s); // watchers get live picks
+        else if (msg.t === "saved") toast.success(`Score saved to the leaderboard: ${msg.score} points`);
         // Daily challenge: the result, streak and today's board are saved; the result card reloads them.
         else if (msg.t === "daily") window.dispatchEvent(new Event("tandem-daily-saved"));
         // Practice games: each right answer on a trap word counts toward mastering it.
@@ -422,30 +441,25 @@ export function useRoom(code: string, me: Player) {
             return;
           }
           if (data.state) setState((prev) => ({ ...prev, ...data.state! }));
-          const res = data.spinResult;
-          if (res?.perk) {
-            const label = res.perk.replace(/_/g, " ");
-            const extra =
-              res.newMult ? ` (${res.newMult.toFixed(1)}x)` :
-              res.stolen ? ` (+${res.stolen} pts)` :
-              res.refundedOnCard10 && res.bonusPts ? ` (+${res.bonusPts} pts)` :
-              "";
-            toast(`${label}${extra}`);
-          }
+          // No toast: what a perk did shows as a small animation on the affected player's name.
         })
         .catch(() => {});
     },
-    fireBomb: (lanePct: number) => void send("bomb/fire", { lanePct }),
-    movePaddle: (lanePct: number) => {
-      void fetch(`${API_URL}/api/rooms/${encodeURIComponent(code.toUpperCase())}/paddle`, {
+    /** Catch ring position as a fraction of the card width (0..1). The server limits its speed. */
+    moveRing: (x: number) => {
+      void fetch(`${API_URL}/api/rooms/${encodeURIComponent(code.toUpperCase())}/ring`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ playerId: me.id, lanePct }),
+        body: JSON.stringify({ playerId: me.id, x }),
       }).catch(() => {});
     },
+    /** The answer I am pressing, so Peek can read it before I lock in. Other players never receive it. */
+    hover: (choice: number | null) => void send("hover", { choice }),
+    fx,
     // Ink washes off when the card changes.
     ink: state.phase === "question" ? ink : null,
+    /** Empty target = the default target (highest ranked player who can be hit). */
     throwBomb: (targetId: string) => void send("bomb", { targetId }),
     buyShield: () => void send("shield"),
     rematch: () => void send("rematch"),
@@ -468,8 +482,6 @@ export function useRoom(code: string, me: Player) {
             heatResult?: { heatPct?: number; overheated?: boolean };
           };
           if (data.state) apply(data.state);
-          if (data.heatResult?.overheated) toast.error("OVERHEATED! Hazard bomb incoming!");
-          else if (data.spinResult?.perk) toast(`Overclock: ${data.spinResult.perk.replace(/_/g, " ")}`);
         })
         .catch(() => {});
     },

@@ -14,6 +14,7 @@ import { getJSON, mutateJSON, Conflict } from './store';
 import { getHintsBatch, type WordHint } from './db/hints-dao.js';
 import { recordMatchLog, type PlayerMatchSummary } from './db/telemetry-dao.js';
 import * as botAi from './bot-ai.js';
+import * as B from '../shared/bombs.js';
 import { getDeterministicHintForWord } from './ai.js';
 import {
   HttpError, approvedWords, currentAccount, recordMiss, recordPracticeRight, saveScore, trapWords, accountsById, DIRS, type Direction,
@@ -23,11 +24,10 @@ import { DAILY_CARDS, countCard, countGuestPlay, dailyDeck, dailySeed, dayNumber
 
 // The room-logic.js exports are untyped (plain JS); pull the Pass 4/5 helpers off the module.
 const {
-  EXTENDED_PERKS, ROUND_MS, SLOT_COOLDOWN_MS, MAX_ACTIVE_BOMBS,
+  EXTENDED_PERKS, ROUND_MS, SLOT_COOLDOWN_MS,
   computeLobbyBellCurve, getScaledShopPrice, computeSpeedMultiplier, computeBellCurveCardPoints,
   resolveCumulativeMultiplier, resolveMicroScoreSteal, resolveTimeSteal,
   resolveShortBet, resolveGamblersLink, resolveMarginLeverage, settleRoundEconomy,
-  enqueueFallingBomb, promoteQueuedBombs, resolveBombWave,
 } = logic as any;
 // Short local aliases for the Map/array shaped helpers.
 const microScoreSteal = resolveMicroScoreSteal;
@@ -37,9 +37,6 @@ const gamblersLink = resolveGamblersLink;
 const marginLeverage = resolveMarginLeverage;
 const cumulativeMultiplier = resolveCumulativeMultiplier;
 const settleRoundEconomyLoose = settleRoundEconomy;
-const resolveBombWaveLoose = resolveBombWave;
-const enqueueFallingBombLoose = enqueueFallingBomb;
-const promoteQueuedBombsLoose = promoteQueuedBombs;
 
 type L = {
   ITEM_COST: { bomb: number; shield: number }; INK_MS: number; HIDE_LAST: number; REACTIONS: string[]; HINT_COST: Record<string, number>; MASTER_AFTER: number;
@@ -103,6 +100,13 @@ type Seat = {
   /** Pass 5: ink (4s click-through) until when this seat was hit by a falling bomb. */
   inkUntil?: number;
   inkBombCount?: number;
+  /** Stage 2: the card where a bomb last hit this seat (default bombs skip it until the next card). */
+  bombHitRound?: number | undefined;
+  /** Stage 2: Wide Catch and Bomb Magnet last for one card. */
+  wideCatchRound?: number | undefined;
+  magnetRound?: number | undefined;
+  /** Stage 2: the answer this seat is pressing (Peek can read it before they lock in). */
+  hoveredChoice?: number | null | undefined;
   freeHintAvailable?: boolean;
   freeEliminateAvailable?: boolean;
   freeHints?: string[];
@@ -177,10 +181,11 @@ type Stored = {
   stickyTeamUp?: Record<string, string | null>;
   /** Pass 4: overtime gained from Time Steal slot perks (ms). */
   overtimeMs?: number;
-  /** Pass 4/5: global falling bombs (active, capped at MAX_ACTIVE_BOMBS) and the overflow queue. */
-  bombState?: { active: Array<Record<string, any>>; queue: Array<Record<string, any>> };
-  /** Pass 5: each seat's paddle lane position (0-100). */
-  paddlePositions?: Record<string, number>;
+  /** Stage 2: bombs in the air. Each is aimed at one player (or the Overclock hazard at everyone). */
+  bombs?: B.Bomb[];
+  /** Stage 2: each seat's catch ring (card width fraction), speed limited by the server. */
+  rings?: Record<string, B.Ring>;
+  /** Votes from the last Reveal are in revealTally; the chosen Seal Fate perk is in activeFate (owner only). */
   /** Pass 4: open short bets (cascading puts). */
   shortBets?: Array<Record<string, any>>;
   /** Pass 4: open gambler links. */
@@ -240,7 +245,7 @@ function newRoom(code: string): Stored {
     deadline: 0, readUntil: 0, reading: false, correct: -1, content: null, done: [], seenIds: [], queue: {}, practiceFor: null,
     heldChat: [], games: 1, v: 1,
     recallIndices: [], timedReveal: false, revealStartedAt: null, revealDeadline: null, stickyLockOn: {}, stickyTeamUp: {},
-    overtimeMs: 0, bombState: { active: [], queue: [] }, paddlePositions: {}, shortBets: [], gamblersLinks: [], lastRoundLedger: [], card10StartScores: {},
+    overtimeMs: 0, bombs: [], rings: {}, shortBets: [], gamblersLinks: [], lastRoundLedger: [], card10StartScores: {},
     horrorMode: false, lanternPct: 100, activePeekSide: null, mugshotState: null, revealVotes: {}, predatoryLoans: [], raidBoss: null, matchLedger: [],
   };
 }
@@ -295,8 +300,12 @@ function publicState(r: Room, viewerId: string | null = null) {
     readUntil: r.readUntil, creatorId: r.creatorId ?? undefined, practice: !!r.practiceFor, total: tot(r), daily: r.daily,
     // Pass 3/4/5: live Bell-Curve, falling bombs, paddle positions and the round economy ledger.
     bellCurve: getRoomBellCurve(r) ?? null,
-    bombState: r.bombState ?? { active: [], queue: [] },
-    paddlePositions: r.paddlePositions ?? {},
+    // Only the player a bomb is aimed at (or everyone, for the Overclock hazard) is told about it.
+    bombs: viewerId ? bombsFor(r, viewerId) : [],
+    ring: viewerId ? (r.rings?.[viewerId]?.x ?? null) : null,
+    mine: viewerId ? mineView(r, viewerId) : undefined,
+    // Seal Fate: only the owner learns the perk. Everyone else only gets the warning in fateBroadcastMsg.
+    fateChosen: fateChosenFor(r, viewerId),
     lastRoundLedger: r.lastRoundLedger ?? [],
     // Phase 1: Recall cards, timed Reveal, sticky lock-on / team-up.
     recallIndices: r.recallIndices ?? undefined,
@@ -332,6 +341,7 @@ function publicState(r: Room, viewerId: string | null = null) {
       const viewed = R.playerView({ ...p, signedIn: !!accountId, online }, viewerId, hidden) as Record<string, any>;
       // v2 Section 13.4: never leak opponent cleanKnowledgeTotal on dark-score cards (Cards 8-10).
       if (hidden && p.id !== viewerId) delete viewed['cleanKnowledgeTotal'];
+      redactForViewer(viewed, p.id, viewerId, viewer?.role ?? null, r.phase);
       return Object.assign(viewed, {
         freeHintAvailable: Boolean(p.freeHintAvailable),
         freeEliminateAvailable: Boolean(p.freeEliminateAvailable),
@@ -355,6 +365,7 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   const tally: Record<string, number> = {};
   for (const mine of Object.values(r.revealVotes ?? {})) for (const [perk, n] of Object.entries(mine)) tally[perk] = (tally[perk] ?? 0) + n;
   r.revealTally = tally; r.revealVotes = {};
+  r.bombs = [];
   Object.assign(r, { round, phase: 'question', content, correct: content.correct, deadline: 0, reading: true, readUntil: Date.now() + lead + READ_CAP_MS, done: new Set() });
   if (round === tot(r)) {
     const snap: Record<string, number> = {};
@@ -373,7 +384,7 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
     p.freeHints = [];
     p.answeredAt = undefined;
     p.personalDeadline = undefined;
-    p.disabledChoices = []; p.mindPeekFlash = null;
+    p.disabledChoices = []; p.mindPeekFlash = null; p.hoveredChoice = null;
     p.shieldCooldownUntilCard = undefined; p.inkBombCooldownUntilCard = undefined;
     p.slotLockedCard = false; p.overclockHeat = 40; p.cursorHex = null; p.assembledWord = null; p.consecutiveSlotWhiffs = 0; p.hasVow2Active = false; p.hasVow3AllIn = false; p.horrorBonusCanceled = false; p.spinCountRound = 0; p.lastHesitationTickAt = undefined;
     if (p.role === 'spectator') p.role = 'player';
@@ -454,7 +465,7 @@ function endRound(r: Room, fx: Effect[]) {
   }
   finalizeLiveRoundEconomy(r, roundEarningsById, correctById);
   r.phase = 'reveal'; r.reading = false; r.deadline = 0; r.baseDeadline = 0; r.readUntil = 0;
-  r.bombState = { active: [], queue: [] };
+  r.bombs = [];
   r.nextBotBombAt = undefined;
   for (const p of r.players.values()) {
     p.personalDeadline = undefined; p.cursorHex = null;
@@ -664,7 +675,8 @@ function catchUp(r: Room, fx: Effect[]) {
   if (r.phase === 'question') {
     botAi.tickBotsQuestion(r, now, R.rightFor);
     botAi.tickBotsBombs(r, now, (bomb: Record<string, unknown>) => {
-      r.bombState = enqueueFallingBombLoose(r.bombState ?? { active: [], queue: [] }, bomb, now);
+      const b = launchBomb(r, now, { throwerId: String(bomb['throwerId']), source: 'bot' });
+      if (b) r.nextBotBombAt = now + 4500 + Math.floor(Math.random() * 3500);
     });
     const isRecallNow = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
     (botAi as any).tickBotsVowsAndHorror(r, now, isRecallNow, getRoomBellCurve(r));
@@ -754,7 +766,7 @@ function catchUp(r: Room, fx: Effect[]) {
   }
   // Pass 5: resolve falling bombs only during active question phase.
   if (r.phase === 'question') {
-    resolveFallingBombs(r, fx, now);
+    resolveBombs(r, fx, now);
   }
 }
 
@@ -788,6 +800,12 @@ async function withRoom(code: string, playerId: string | null, act: (r: Room, fx
     // While scores are hidden each seat must get its own copy: ask everyone to fetch theirs.
     const msg = hiddenNow(r) ? { t: 'sync' } : { t: 'state', s: publicState(r) };
     fx.unshift(() => push(tableChannel(code), msg));
+    // Bombs, perk targets and Seal Fate are private: each seat gets only its own on its own channel.
+    for (const p of r.players.values()) {
+      if (p.isBot || p.online === false) continue;
+      if (p.role === 'spectator') fx.push(() => push(seatChannel(code, p.id), { t: 'state', s: publicState(r, p.id) }));
+      else fx.push(() => push(seatChannel(code, p.id), { t: 'mine', m: privateView(r, p.id) }));
+    }
   }
   await Promise.allSettled(fx.map((f) => f().catch((e: unknown) => console.error('Room follow-up failed:', e))));
   return { room: r, state: publicState(r, playerId) };
@@ -970,6 +988,9 @@ export function executeSlotSpin(
     'TIME_SKIP',
     'SPIN_ALL',
     'RANDOM_SPIN_FATE',
+    'INK_BOMB',
+    'WIDE_CATCH',
+    'BOMB_MAGNET',
   ];
   // Reveal votes add extra entries for the voted perks (small, public, same rule for everyone).
   for (const [perk, n] of Object.entries((room.revealTally ?? {}) as Record<string, number>)) { if (pool.includes(perk)) for (let i = 0; i < n; i++) pool.push(perk); }
@@ -1101,6 +1122,13 @@ export function executeSlotSpin(
     return { perk: rolled, ...res };
   }
 
+  // Stage 2: the slot bomb is the same bomb as the shop bomb, and it fires on its own at the default target.
+  if (rolled === 'INK_BOMB') {
+    const b = launchBomb(room as Room, now, { throwerId: playerId, source: 'slot' });
+    return { perk: rolled, fired: !!b, targetId: b?.targetId ?? null };
+  }
+  if (rolled === 'WIDE_CATCH') { player.wideCatchRound = room.round; return { perk: rolled, active: true }; }
+  if (rolled === 'BOMB_MAGNET') { player.magnetRound = room.round; return { perk: rolled, active: true }; }
   // v2 SPIN_ALL (Table Roulette): instant cooldown-free spin for every unanswered rival
   if (rolled === 'SPIN_ALL') {
     const targets = (logic as any).getSpinAllTargets(players, playerId);
@@ -1188,80 +1216,133 @@ export function finalizeLiveRoundEconomy(
   return ledger;
 }
 
-/** Resolve falling bombs whose landing time has passed, per the Pass 5 wave rules. */
-function resolveFallingBombs(r: Room, fx: Effect[], now: number) {
-  const bombState = r.bombState ?? { active: [], queue: [] };
-  const due = (bombState.active ?? []).filter((b) => now >= (b?.landAt ?? 0));
-  if (due.length === 0) return;
-
-  const players = Array.from(r.players.values()) as Array<Record<string, any>>;
-  const curve = getRoomBellCurve(r);
-  const paddlePositions = r.paddlePositions ?? {};
-
-  // Bombs that have not landed yet stay active; the resolved ones are dropped.
-  let state: { active: Array<Record<string, any>>; queue: Array<Record<string, any>> } = {
-    active: (bombState.active ?? []).filter((b) => now < (b?.landAt ?? 0)),
-    queue: [...(bombState.queue ?? [])],
+/** Fields other players must never receive: what someone is pressing, their held perk, their Peek result. */
+const PRIVATE_FIELDS = ['hoveredChoice', 'mindPeekFlash', 'activePerk', 'disabledChoices', 'letItHitPrompt', 'activeVow', 'bookmarkedPerk', 'hints'];
+/** During a card, other players only show as answered or not (-1 = answered); spectators watch live picks as before. */
+export function redactForViewer(view: Record<string, any>, seatId: string, viewerId: string | null, viewerRole: string | null, phase: string) {
+  if (seatId === viewerId) return view;
+  for (const k of PRIVATE_FIELDS) delete view[k];
+  if (phase === 'question' && (viewerRole === 'player' || viewerId === null) && view['choice'] !== null && view['choice'] !== undefined) view['choice'] = -1;
+  return view;
+}
+/** Everything a seat may know that other seats may not. Sent on that seat's own channel. */
+export function privateView(r: Room, id: string) {
+  return { v: r.v, bombs: bombsFor(r, id), mine: mineView(r, id), fateChosen: fateChosenFor(r, id) };
+}
+/** Seal Fate: the chosen perk is known only to the player who sealed it. Everyone else only gets the warning message. */
+export function fateChosenFor(r: Pick<Room, 'activeFate'>, viewerId: string | null): string | undefined {
+  return viewerId && r.activeFate?.ownerId === viewerId ? String(r.activeFate.perk) : undefined;
+}
+/** What a seat can see: only bombs aimed at it (or the hazard, which falls on everyone). */
+export function bombsFor(r: Room, viewerId: string) {
+  return (r.bombs ?? []).filter((b) => b.targetId === viewerId || b.targetId === null).map((b) => ({
+    id: b.id, fromId: b.throwerId, fromName: r.players.get(b.throwerId)?.name ?? 'Overclock', source: b.source, returned: b.returned,
+    hazard: b.targetId === null, spawnedAt: b.spawnedAt, landAt: b.landAt, x0: b.x0, vx: b.vx,
+  }));
+}
+/** Which language a seat is guessing this card. */
+function guessLang(p: Seat): 'ja' | 'zh' { return p.dir === 'ja2zh' ? 'zh' : p.dir === 'zh2ja' ? 'ja' : (p.lang ?? 'ja'); }
+/** The right option index on this seat's own card. */
+function correctFor(r: Room, p: Seat): number { return guessLang(p) === 'zh' ? (r.content?.zh?.correct ?? r.correct) : r.correct; }
+type PerkPlan = { perk: string; target: { id: string; name: string } | null; reason?: string };
+/** Which player a Peek / Disarm / Swap would go to right now: a chosen lock-on wins, else the highest ranked player it works on. */
+export function perkPlan(r: Room, me: Seat): PerkPlan | null {
+  const perk = me.activePerk;
+  if (!perk || (perk !== R.PERKS.DISARM && perk !== R.PERKS.MIND_PEEK && perk !== 'SWAP')) return null;
+  const now = Date.now();
+  const works = (t: Seat): boolean => {
+    if (t.id === me.id || t.role !== 'player' || t.online === false) return false;
+    if (perk === R.PERKS.DISARM) return !!t.shield || !!t.hasShield || (t.inkBombCount ?? 0) > 0 || (r.bombs ?? []).some((b) => b.throwerId === t.id && !b.returned);
+    if (perk === 'SWAP') return t.choice === null && ((!!me.cursorHex && me.cursorHex.until > now) || (me.inkUntil ?? 0) > now);
+    // Peek: same guess language needs their pick (or the answer they are pressing); another language removes a wrong answer from my own card.
+    if (guessLang(t) === guessLang(me)) return t.choice !== null || (t.hoveredChoice ?? null) !== null;
+    return me.choice === null;
   };
-
+  const ranked = [...r.players.values()].sort((a, b) => b.score - a.score);
+  const locked = r.stickyLockOn?.[me.id] ? r.players.get(r.stickyLockOn[me.id]!) : undefined;
+  const target = locked && works(locked) ? locked : ranked.find(works);
+  if (target) return { perk, target: { id: target.id, name: target.name } };
+  const reason = perk === R.PERKS.DISARM ? 'Nobody holds a shield or a bomb'
+    : perk === 'SWAP' ? (((!!me.cursorHex && me.cursorHex.until > now) || (me.inkUntil ?? 0) > now) ? 'Nobody to swap with' : 'You have nothing to swap')
+    : 'Nobody has picked yet';
+  return { perk, target: null, reason };
+}
+/** Things only this seat should know: its perk target, its catch bonuses, its short bet and who a bomb would go to. */
+export function mineView(r: Room, viewerId: string) {
+  const me = r.players.get(viewerId);
+  if (!me) return undefined;
+  const def = B.defaultTarget([...r.players.values()] as any[], viewerId, r.round);
+  return {
+    wide: me.wideCatchRound === r.round, magnet: me.magnetRound === r.round,
+    shortBet: (r.shortBets ?? []).some((s) => s.bettorId === viewerId),
+    defaultTarget: def ? { id: def.id, name: def.name } : null,
+    perkPlan: perkPlan(r, me),
+  };
+}
+function fxPush(r: Room, fx: Effect[], kind: string, fromId: string | null, toId: string | null, extra: Record<string, unknown> = {}) {
+  const f = { id: `${kind}_${Date.now()}_${Math.floor(Math.random() * 1e5)}`, kind, fromId, toId, ...extra };
+  fx.push(() => push(tableChannel(r.code), { t: 'fx', f }));
+}
+/** Animations for slot perks, shown on the affected player's chip with who did it. */
+function spinFx(r: Room, fx: Effect[], id: string, res: Record<string, any> | null) {
+  const perk = res?.['perk'];
+  if (!perk || !res) return;
+  if (perk === 'MICRO_STEAL' && res['victimId'] && res['stolen'] > 0) fxPush(r, fx, 'stealpts', id, res['victimId'], { amount: res['stolen'] });
+  else if (perk === 'TIME_STEAL' && res['applied'] && res['targetId']) fxPush(r, fx, 'stealtime', id, res['targetId']);
+  else if ((perk === 'HEAVY_CURSOR' || perk === 'INVERTED_CONTROLS') && res['applied'] && res['targetId']) fxPush(r, fx, 'cursor', id, res['targetId'], { hex: perk });
+  else if (perk === 'GAMBLERS_LINK' && res['applied']) { const t = res['link']?.targetId ?? res['targetId']; if (t) fxPush(r, fx, 'link', id, t); }
+}
+/** Throw one bomb. The same bomb for the shop, the slot machine and bots. Returns null if nobody can be hit. */
+export function launchBomb(r: Room, now: number, o: { throwerId: string; targetId?: string | undefined; source: B.BombSource }): B.Bomb | null {
+  const seats = [...r.players.values()];
+  const target = o.targetId ? r.players.get(o.targetId) : B.defaultTarget(seats as any[], o.throwerId, r.round);
+  if (!target || B.whyNotTargetable(target as any, o.throwerId)) return null;
+  const curve = getRoomBellCurve(r);
+  const fallSec = curve?.byId?.[target.id]?.bombFallSec ?? 2.4;
+  const bomb = B.spawnBomb({ id: `bomb_${now}_${Math.floor(Math.random() * 1e6)}`, throwerId: o.throwerId, targetId: target.id, source: o.source, now, fallSec });
+  (r.bombs ??= []).push(bomb);
+  return bomb;
+}
+/** Bombs that reached the thin line: catch, shield, or hit. A catch sends the bomb back to the thrower once. */
+export function resolveBombs(r: Room, fx: Effect[], now: number) {
+  const all = r.bombs ?? [];
+  const due = all.filter((b) => now >= b.landAt);
+  if (!due.length) return;
+  r.bombs = all.filter((b) => now < b.landAt);
+  const curve = getRoomBellCurve(r);
   for (const bomb of due) {
-    const res = resolveBombWaveLoose({ bomb, players, bellCurve: curve, paddlePositions, isCard10: isCard10Room(r), now });
-    if (res.outcome === 'HIT_CARDS') {
-      const isHazard = String(bomb.id ?? '').startsWith('hazard_');
-      for (const id of res.inkedIds) {
-        const p = r.players.get(id);
-        if (p) {
-          p.inkUntil = now + logic.INK_DURATION_MS;
-          if (r.horrorMode && p.hasHorrorVow) {
-            const hRes = (logic as any).applyHorrorEvent(p, { phase: r.phase, event: 'BOMB_HIT', now });
-            if (!p.isBot) r.lanternPct = hRes.lanternPct;
-          }
-          if (isHazard) {
-            (logic as any).triggerStage2Breakdown(p, now);
-          }
+    const hazard = bomb.targetId === null;
+    const thrower = r.players.get(bomb.throwerId);
+    const victims = hazard ? [...r.players.values()].filter((p) => p.role === 'player') : [r.players.get(bomb.targetId!)].filter((p): p is Seat => !!p);
+    for (const t of victims) {
+      const tier = curve?.byId?.[t.id];
+      const radius = B.ringRadius(tier?.paddleWidthPct ?? 30, t.wideCatchRound === r.round);
+      const botCatches = t.isBot ? Math.random() < 0.3 + ((tier?.paddleWidthPct ?? 24) - 14) / 100 : undefined;
+      const out = B.judge({ bomb, target: t, ring: r.rings?.[t.id], radius, magnet: t.magnetRound === r.round, botCatches });
+      if (out === 'caught') {
+        fxPush(r, fx, 'bomb-catch', bomb.throwerId, t.id);
+        if (r.horrorMode && t.hasHorrorVow) { const h = (logic as any).applyHorrorEvent(t, { phase: r.phase, event: 'PADDLE_PARRY', now }); if (!t.isBot) r.lanternPct = h.lanternPct; }
+        // The catch sends it back to the thrower, once. A hazard bomb is just stopped.
+        if (!hazard && !bomb.returned && thrower && thrower.role === 'player' && thrower.online !== false && thrower.id !== t.id) {
+          const back = B.spawnBomb({ id: `${bomb.id}_back`, throwerId: t.id, targetId: thrower.id, source: 'return', returned: true, now,
+            fallSec: curve?.byId?.[thrower.id]?.bombFallSec ?? 2.4, fromX: B.bombX(bomb, bomb.landAt), dir: bomb.vx > 0 ? -1 : 1 });
+          (r.bombs ??= []).push(back);
         }
-        const victim = r.players.get(id);
-        const thrower = r.players.get(bomb.throwerId);
-        fx.push(() => push(tableChannel(r.code), {
-          t: 'item',
-          e: { kind: 'bomb', from: isHazard ? 'Overclock Hazard' : (thrower?.name ?? bomb.throwerId), fromId: bomb.throwerId, to: victim?.name ?? id, toId: id, blocked: false, hitId: id, ms: logic.INK_DURATION_MS },
-        }));
-      }
-      for (const id of res.brokenShieldIds) {
-        const p = r.players.get(id);
-        if (p) p.hasShield = false;
-      }
-    } else if (res.outcome === 'SHIELD_BLOCK') {
-      for (const id of res.brokenShieldIds) {
-        const p = r.players.get(id);
-        if (p) p.hasShield = false;
-      }
-    } else if (res.outcome === 'PADDLE_PARRY') {
-      if (r.horrorMode && Array.isArray(res.parrierIds)) {
-        for (const pid of res.parrierIds) {
-          const pp = r.players.get(pid);
-          if (pp && pp.hasHorrorVow) {
-            const hRes = (logic as any).applyHorrorEvent(pp, { phase: r.phase, event: 'PADDLE_PARRY', now });
-            if (!pp.isBot) r.lanternPct = hRes.lanternPct;
-          }
-        }
-      }
-      if (res.reboundBomb) {
-        const rb = res.reboundBomb;
-        state = enqueueFallingBombLoose(state, { id: rb.id, throwerId: rb.throwerId, lanePct: rb.lanePct ?? 50, bounceCount: rb.bounceCount ?? 0, fallSec: rb.fallSec ?? 2.4 }, now);
-      }
-      if (res.selfCatchThrowerId) {
-        const p = r.players.get(res.selfCatchThrowerId);
-        if (p) {
-          p.score += res.selfCatchBonus ?? 0;
-          p.lastSpinAt = 0;
-        }
+      } else if (out === 'shield') {
+        t.shield = false; t.hasShield = false;
+        fxPush(r, fx, 'shield-crack', bomb.throwerId, t.id);
+      } else if (out === 'hit') {
+        t.inkUntil = now + logic.INK_DURATION_MS;
+        t.bombHitRound = r.round;
+        if (r.horrorMode && t.hasHorrorVow) { const h = (logic as any).applyHorrorEvent(t, { phase: r.phase, event: 'BOMB_HIT', now }); if (!t.isBot) r.lanternPct = h.lanternPct; }
+        if (hazard) (logic as any).triggerStage2Breakdown(t, now);
+        fxPush(r, fx, 'bomb-hit', bomb.throwerId, t.id, { hazard });
+        // The player who got hit sees the ink on their own card for four seconds (taps pass through).
+        fx.push(() => push(tableChannel(r.code), { t: 'item', e: { kind: 'bomb', from: hazard ? 'Overclock' : (thrower?.name ?? ''), fromId: bomb.throwerId, to: t.name, toId: t.id, blocked: false, hitId: t.id, ms: logic.INK_DURATION_MS } }));
       }
     }
   }
-  r.bombState = promoteQueuedBombsLoose(state, now);
 }
-
 // ---- HTTP routes -----------------------------------------------------------------------
 
 export const rooms = new Hono();
@@ -1513,34 +1594,28 @@ rooms.post('/:code/react', async (c) => {
   return c.json({ state: res.state });
 });
 
-// Items: an ink bomb covers another player's answers for a few seconds; a shield blocks it and bounces it back.
+// Shop bomb: the same falling bomb as the slot bomb, aimed at ONE player. No target chosen = the default target.
 rooms.post('/:code/bomb', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  return c.json({ state: (await withRoom(code, id, (r, fx) => {
-    const p = r.players.get(id), t = r.players.get(String(b['targetId']));
-    // Phase 1 BODY_DOUBLE: an attack fizzles against a decoy (1/N hit chance) instead of hurting anyone.
-    if (t && t.role === 'player') {
-      const activeDecoys = [...r.players.values()].filter((pp) => pp.id !== t.id && pp.activePerk === R.PERKS.BODY_DOUBLE);
-      const bdRes = R.resolveBodyDoubleHit({ targetId: t.id, activeDecoys });
-      if (!bdRes.hitLanded) {
-        if (bdRes.consumedDecoyId) {
-          const decoy = r.players.get(bdRes.consumedDecoyId);
-          if (decoy) decoy.activePerk = null;
-        }
-        return false;
-      }
-    }
-    if (!p || !t) return false;
+  return c.json({ state: (await withRoom(code, id, (r) => {
+    const p = r.players.get(id);
+    if (!p || p.role !== 'player' || r.daily || r.phase !== 'question' || r.reading) return false;
+    const chosen = String(b['targetId'] ?? '');
+    const t = chosen ? r.players.get(chosen) : B.defaultTarget([...r.players.values()] as any[], id, r.round) as Seat | null;
+    if (!t) return false;
     const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.bomb);
-    if (!R.canBomb(r, p, t, cost)) return false;
+    if (!R.canBomb(r, p, t, cost) || B.whyNotTargetable(t as any, id)) return false;
+    // Phase 1 BODY_DOUBLE: an attack fizzles against a decoy (1/N hit chance) instead of hurting anyone.
+    const activeDecoys = [...r.players.values()].filter((pp) => pp.id !== t.id && pp.activePerk === R.PERKS.BODY_DOUBLE);
+    const bdRes = R.resolveBodyDoubleHit({ targetId: t.id, activeDecoys });
+    if (!bdRes.hitLanded) {
+      if (bdRes.consumedDecoyId) { const decoy = r.players.get(bdRes.consumedDecoyId); if (decoy) decoy.activePerk = null; }
+      return false;
+    }
     p.score -= cost; p.bombRound = r.round; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
-    const blocked = !!t.shield, hit = R.bombHits(p, t);
-    if (blocked) { t.shield = false; t.hasShield = false; }
-    const e = { kind: 'bomb', from: p.name, fromId: p.id, to: t.name, toId: t.id, blocked, hitId: hit?.id ?? null, ms: R.INK_MS };
-    fx.push(() => push(tableChannel(code), { t: 'item', e }));
+    return !!launchBomb(r, Date.now(), { throwerId: id, targetId: t.id, source: 'shop' });
   })).state });
 });
-
 rooms.post('/:code/shield', async (c) => {
   const code = cleanCode(c.req.param('code')), id = seatId(await body(c));
   return c.json({ state: (await withRoom(code, id, (r, fx) => {
@@ -1549,8 +1624,7 @@ rooms.post('/:code/shield', async (c) => {
     const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.shield);
     if (!R.canShield(r, p, cost)) return false;
     p.score -= cost; p.shield = true; p.hasShield = true; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
-    const e = { kind: 'shield', from: p.name, fromId: p.id };
-    fx.push(() => push(tableChannel(code), { t: 'item', e }));
+    fxPush(r, fx, 'shield-up', p.id, p.id);
   })).state });
 });
 
@@ -1608,49 +1682,78 @@ rooms.post('/:code/reveal-action', async (c) => {
   })).state });
 });
 
-// Phase 1: use an active DISARM / MIND_PEEK perk (one tap; passive perks do nothing here).
+/** Use the seat's active Disarm / Peek / Swap perk. Exported so the rules can be tested without a server. */
+export function applyPerk(r: Room, fx: Effect[], id: string): boolean {
+  const p = r.players.get(id);
+  if (!p || !p.activePerk || r.daily || r.practiceFor) return false;
+  const plan = perkPlan(r, p);
+  if (!plan || !plan.target) return false;
+  const target = r.players.get(plan.target.id)!;
+  const now = Date.now();
+  if (plan.perk === 'SWAP') {
+    const swapRes = (logic as any).resolveSwapPerk(p, target, now);
+    if (!swapRes.swapped) return false;
+    p.activePerk = null;
+    fxPush(r, fx, 'swap', id, target.id);
+    return true;
+  }
+  if (plan.perk === R.PERKS.DISARM) {
+    let broke = false;
+    if (target.shield || target.hasShield) { target.shield = false; target.hasShield = false; target.shieldCooldownUntilCard = (r.round ?? 1); broke = true; }
+    if ((target.inkBombCount ?? 0) > 0) { target.inkBombCount = 0; target.inkBombCooldownUntilCard = (r.round ?? 1); broke = true; }
+    // Bombs the target already threw are still "held" in the air: they break too.
+    const before = (r.bombs ?? []).length;
+    r.bombs = (r.bombs ?? []).filter((bb) => !(bb.throwerId === target.id && !bb.returned));
+    if ((r.bombs ?? []).length !== before) broke = true;
+    if (!broke) return false;
+    p.activePerk = null;
+    fxPush(r, fx, 'disarm', id, target.id);
+    return true;
+  }
+  // Peek. Same guess language: show what they picked (or are pressing). Another language: take one wrong answer off my own card.
+  if (guessLang(target) === guessLang(p)) {
+    const pick = target.choice ?? target.hoveredChoice ?? null;
+    if (pick === null) return false;
+    p.mindPeekFlash = { targetId: target.id, peekedChoice: pick, expiresAt: now + 2000 };
+  } else {
+    if (p.choice !== null) return false;
+    const right = correctFor(r, p);
+    const wrong = [0, 1, 2, 3].filter((i) => i !== right && !(p.disabledChoices ?? []).includes(i));
+    if (!wrong.length) return false;
+    p.disabledChoices = [...(p.disabledChoices ?? []), wrong[Math.floor(Math.random() * wrong.length)]!];
+  }
+  p.activePerk = null;
+  return true;
+}
+// Use an active DISARM / MIND_PEEK / SWAP perk (one tap). It goes to the chosen lock-on, else the highest ranked player it works on.
 rooms.post('/:code/perk/use', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  return c.json({ state: (await withRoom(code, id, (r) => {
+  return c.json({ state: (await withRoom(code, id, (r, fx) => {
+  return applyPerk(r, fx, id);
+  })).state });
+});
+// The answer a player is pressing, so Peek can read it before they lock in (POST /:code/hover). Never sent to anyone else.
+rooms.post('/:code/hover', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  const raw = b['choice'];
+  const choice = raw === null || raw === undefined ? null : Number(raw);
+  if (choice !== null && !(choice >= 0 && choice <= 3)) return c.json({ ok: false });
+  return c.json({ ok: true, state: (await withRoom(code, id, (r) => {
     const p = r.players.get(id);
-    if (!p || !p.activePerk || r.daily || r.practiceFor) return false;
-    const perk = p.activePerk;
-    if (perk !== R.PERKS.DISARM && perk !== R.PERKS.MIND_PEEK && perk !== 'SWAP') return false;
-    let targetId = String(b['targetId'] ?? '');
-    if (!targetId) targetId = r.stickyLockOn?.[id] ?? '';
-    const target = targetId ? r.players.get(targetId) : null;
-    if (!target) return false;
-    if (perk === 'SWAP') {
-      if (p.choice !== null) return false;
-      const swapRes = (logic as any).resolveSwapPerk(p, target, Date.now());
-      if (!swapRes.swapped) return false;
-      p.activePerk = null;
-      return true;
-    }
-    if (perk === R.PERKS.DISARM) {
-      const res = R.resolveDisarm(target, (r.round ?? 1) - 1);
-      if (!res.applied) return false;
-      Object.assign(target, res.playerPatch ?? {});
-      if (res.disarmedItem === 'SHIELD') { target.shield = false; target.hasShield = false; }
-      else if (target.bombRound === undefined || target.bombRound !== r.round) target.bombRound = r.round;
-      p.activePerk = null;
-      return true;
-    }
-    const res = R.resolveMindPeek(target, Date.now());
-    if (!res.applied) return false;
-    p.activePerk = null;
-    target.mindPeekFlash = { targetId: res.targetId!, peekedChoice: res.peekedChoice!, expiresAt: res.expiresAt! };
+    if (!p || p.role !== 'player' || r.phase !== 'question' || p.choice !== null) return false;
+    if ((p.hoveredChoice ?? null) === choice) return false;
+    p.hoveredChoice = choice;
     return true;
   })).state });
 });
-
 // Pass 4: Spin Slot — roll a random slot perk for this seat (POST /:code/spin).
 rooms.post('/:code/spin', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
   let spinResult: Record<string, unknown> | null = null;
   try {
-    const { state } = await withRoom(code, id, (r) => {
+    const { state } = await withRoom(code, id, (r, fx) => {
       spinResult = executeSlotSpin(r, id, Date.now());
+      spinFx(r, fx, id, spinResult);
     });
     return c.json({ state, spinResult });
   } catch (e) {
@@ -1659,72 +1762,30 @@ rooms.post('/:code/spin', async (c) => {
   }
 });
 
-// Pass 5: throw a falling bomb at a lane (POST /:code/bomb/fire).
-rooms.post('/:code/bomb/fire', async (c) => {
+// Move your catch ring (POST /:code/ring). Lightweight fast path: no version bump and no full-room broadcast.
+// The ring may move one card width in half a second; a faster move is rejected and clamped by the server.
+rooms.post('/:code/ring', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  const lanePct = Number(b['lanePct']);
-  if (!Number.isFinite(lanePct)) throw new HttpError(400, 'lanePct is required');
-  try {
-    return c.json({ state: (await withRoom(code, id, (r) => {
-      if (r.isDaily || r.isSolo) throw new HttpError(400, 'BOMB_DISABLED_IN_MODE');
-      if (r.phase !== 'question' || r.reading) throw new HttpError(400, 'NOT_IN_QUESTION_PHASE');
-      const p = r.players.get(id);
-      if (!p || p.role !== 'player' || p.choice !== null) throw new HttpError(400, 'CANNOT_FIRE_NOW');
-      const curve = getRoomBellCurve(r);
-      if (!curve) throw new HttpError(400, 'BELL_CURVE_MISSING');
-      const tierInfo = curve.byId[id];
-      if (!tierInfo) throw new HttpError(400, 'PLAYER_NOT_IN_CURVE');
-
-      // Use a stacked slot Ink Bomb if held, otherwise pay the tier-scaled shop bomb cost (1/round)
-      if ((p.inkBombCount ?? 0) > 0) {
-        p.inkBombCount = (p.inkBombCount ?? 0) - 1;
-      } else {
-        const cost = getPlayerItemCost(r, id, R.ITEM_COST.bomb);
-        if (p.score < cost || (p.bombRound ?? 0) === r.round) {
-          throw new HttpError(400, 'INSUFFICIENT_SCORE_OR_COOLDOWN');
-        }
-        p.score -= cost;
-        p.bombRound = r.round;
-        p.itemsUsed = (p.itemsUsed ?? 0) + 1;
-      }
-
-      const bombState = r.bombState ?? { active: [], queue: [] };
-      const res = enqueueFallingBombLoose(bombState, { throwerId: id, lanePct: Math.max(0, Math.min(100, lanePct)), fallSec: tierInfo.bombFallSec ?? 2.4 }, Date.now());
-      r.bombState = res;
-    })).state });
-  } catch (e) {
-    if (e instanceof HttpError || e instanceof Conflict) throw e;
-    throw new HttpError(400, e instanceof Error ? e.message : String(e));
-  }
-});
-
-// Pass 5: move your paddle to a lane position (POST /:code/paddle).
-// Lightweight fast path: skips catchUp(), version bump, and full-room SSE broadcasts so
-// mouse steering never triggers optimistic-lock conflicts or full-table re-renders.
-rooms.post('/:code/paddle', async (c) => {
-  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  const rawLane = Number(b['lanePct']);
-  const lanePct = Number.isFinite(rawLane) ? Math.max(0, Math.min(100, Math.round(rawLane))) : 50;
-  let updated = false;
+  const want = Number(b['x']);
+  let result: { x: number; rejected: boolean } | null = null;
   try {
     await mutateJSON<Stored>(roomKey(code), (stored) => {
       if (!stored) return undefined;
       const seat = stored.players.find((p) => p.id === id);
-      if (!seat) return undefined;
+      if (!seat || stored.phase !== 'question') return undefined;
       seat.seen = Date.now();
-      stored.paddlePositions = stored.paddlePositions ?? {};
-      if (stored.paddlePositions[id] === lanePct) return undefined;
-      stored.paddlePositions[id] = lanePct;
-      updated = true;
+      stored.rings = stored.rings ?? {};
+      const step = B.stepRing(stored.rings[id], want, Date.now());
+      stored.rings[id] = step.ring;
+      result = { x: step.ring.x, rejected: step.rejected };
       return stored;
     }, ROOM_TTL);
   } catch (e) {
     if (e instanceof Conflict) return c.json({ ok: false, busy: true }, 200);
     throw e;
   }
-  return c.json({ ok: true, updated, lanePct });
+  return c.json({ ok: true, ...(result ?? {}) });
 });
-
 // Prompt 3 + v2: Horror Mode Amnesia Peek & 1-Tap Edge Check (POST /:code/horror-peek).
 rooms.post('/:code/horror-peek', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
@@ -1772,7 +1833,7 @@ rooms.post('/:code/overclock', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
   let spinResult: Record<string, unknown> | null = null;
   let heatResult: Record<string, unknown> | null = null;
-  const { state } = await withRoom(code, id, (r) => {
+  const { state } = await withRoom(code, id, (r, fx) => {
     const p = r.players.get(id);
     if (!p || r.phase !== 'question' || p.choice !== null || p.role !== 'player') return false;
     if (p.slotLockedCard || (p.breakdownRoundsLeft ?? 0) > 0) return false;
@@ -1782,19 +1843,13 @@ rooms.post('/:code/overclock', async (c) => {
     heatResult = ocRes;
     try {
       spinResult = executeSlotSpin(r, id, now, { bypassCooldown: true });
+      spinFx(r, fx, id, spinResult);
     } catch {
       spinResult = null;
     }
-    // Overheating drops a hazard bomb into the lane (if player holds Vow 3, Stage 2 Breakdown risks resetting mult to 1.0x).
+    // Overheating drops a hazard bomb that falls on everyone (including the owner).
     if (ocRes.overheated && !r.daily && !r.practiceFor) {
-      const lanePct = 15 + Math.floor(Math.random() * 70);
-      r.bombState = enqueueFallingBombLoose(r.bombState ?? { active: [], queue: [] }, {
-        id: `hazard_${now}_${Math.floor(Math.random() * 1e4)}`,
-        throwerId: id,
-        lanePct,
-        bounceCount: 1, // hits everyone including owner
-        fallSec: 2.2,
-      }, now);
+      (r.bombs ??= []).push(B.spawnBomb({ id: `hazard_${now}_${Math.floor(Math.random() * 1e4)}`, throwerId: id, targetId: null, source: 'hazard', now, fallSec: 2.2 }));
     }
     p.lastSpinAt = now;
     return true;

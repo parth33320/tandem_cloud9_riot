@@ -21,6 +21,13 @@ const scene = q.get("s") ?? "normal";
 const horror = q.get("h") === "1";
 const revealAge = Number(q.get("rs") ?? 8);
 const now = Date.now();
+function fxFor(s: string) {
+  const base = { at: Date.now() };
+  if (s === "fx-steal") return [{ id: "1", kind: "stealpts", fromId: "me", toId: "p2", amount: 12, ...base }];
+  if (s === "fx-hit") return [{ id: "2", kind: "bomb-hit", fromId: "p2", toId: "me", ...base }];
+  if (s === "fx-time") return [{ id: "3", kind: "stealtime", fromId: "p2", toId: "me", ...base }];
+  return [];
+}
 const calls: unknown[][] = [];
 (window as unknown as { __calls: unknown[][] }).__calls = calls;
 const rec = (name: string) => (...a: unknown[]) => { calls.push([name, ...a]); };
@@ -30,6 +37,8 @@ const tierInfo = (id: string) => ({ id, score: 120, zScore: 0, ratio: 1, intraMo
 
 const me: Record<string, Partial<Player>> = {
   "perk-disarm": { activePerk: "DISARM" },
+  "perk-none": { activePerk: "DISARM" },
+  "perk-peek-plan": { activePerk: "MIND_PEEK" },
   "perk-peek": { activePerk: null, mindPeekFlash: { targetId: "p2", peekedChoice: 2, expiresAt: now + 2000 } },
   "perk-bodydouble": { activePerk: "BODY_DOUBLE" },
   "perk-luckybreak": { activePerk: "LUCKY_BREAK" },
@@ -51,7 +60,6 @@ const state = {
   options: ["guidance/tour or invitation", "casting a ballot / voting", "immediate household family", "bonsai / potted dwarf tree"],
   correct: reveal ? 2 : -1, deadline: now + 17000, players, chat: [], word: WORDS[Number(q.get("w") ?? 4)]!, creatorId: "me", view: "ja",
   bellCurve: { mean: 100, stdDev: 50, spread: 300, spreadFactor: 1, byId },
-  bombState: { active: [], queue: [] }, paddlePositions: { me: 50 },
   recallIndices: scene === "recall" ? [3] : [],
   recallAssembly: scene === "recall" ? { enabled: true, targetLength: 3, tiles: ["盆", "栽", "手", "紙", "大", "家", "水", "火", "木", "土"] } : null,
   fillBlankPrompt: scene === "recall" ? "Fill in: ___ means bonsai" : null,
@@ -59,6 +67,18 @@ const state = {
   revealStartedAt: now - revealAge * 1000, timedReveal: true, revealDeadline: now - revealAge * 1000 + 15000,
   raidBoss: scene === "boss" ? { active: true, targetId: "p2", targetName: "Bob", hp: 2, maxHp: 3, spawnRound: 3, attackers: [] } : null,
   horrorMode: horror,
+  mine: {
+    wide: scene === "wide", magnet: false, shortBet: scene === "shortbet", defaultTarget: { id: "p2", name: "Bob" },
+    perkPlan: scene === "perk-disarm" ? { perk: "DISARM", target: { id: "p2", name: "Bob" } }
+      : scene === "perk-none" ? { perk: "DISARM", target: null, reason: "Nobody holds a shield or a bomb" }
+      : scene === "perk-peek-plan" ? { perk: "MIND_PEEK", target: { id: "p2", name: "Bob" } } : null,
+  },
+  bombs: scene === "bombs" ? [
+    { id: "b1", fromId: "p2", fromName: "Bob", source: "shop", returned: false, hazard: false, spawnedAt: now - 800, landAt: now + 1600, x0: 0.3, vx: 0.4 },
+    { id: "b2", fromId: "p3", fromName: "Kitsune", source: "return", returned: true, hazard: false, spawnedAt: now - 300, landAt: now + 2100, x0: 0.7, vx: -0.3 },
+  ] : [],
+  fateChosen: scene === "fate-owner" ? "TIME_STEAL" : undefined,
+  fateBroadcastMsg: scene === "fate-other" ? "Cy has sealed everyone's fate for the next card" : null,
 } as unknown as RoomState;
 
 createRoot(document.getElementById("root")!).render(
@@ -70,7 +90,7 @@ createRoot(document.getElementById("root")!).render(
         used={scene === "eliminate" ? ["eliminate"] : []} gone={scene === "eliminate" ? [0, 2] : []} reactions={[]}
         cardTop={<CardTop state={state} meId="me" meName="Alice" />}
         onChoose={rec("choose")} onHint={rec("hint")} onBomb={rec("bomb")} onShield={rec("shield")} onSpin={rec("spin")}
-        onFireBomb={rec("fire")} onMovePaddle={() => {}} onSubmitRecall={rec("recall")} onHitBoss={rec("boss")} onOverclockSpin={rec("overclock")}
+        onMoveRing={rec("ring")} onHover={rec("hover")} fx={(window as unknown as { __fx?: never[] }).__fx ?? fxFor(scene)} onSubmitRecall={rec("recall")} onHitBoss={rec("boss")} onOverclockSpin={rec("overclock")}
         onToggleVow3={rec("vow3")} onVote={rec("vote")} onNext={rec("next")} onRevealAction={rec("lock")} onUsePerk={rec("perk")}
         onToggleVow2={rec("vow2")} onAssignFate={rec("fate")} onRespondLetItHit={rec("letithit")} onSendChat={rec("chat")} onReact={rec("react")}
       />

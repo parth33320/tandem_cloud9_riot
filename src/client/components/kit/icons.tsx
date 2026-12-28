@@ -29,6 +29,8 @@ const PATHS = {
   settings: '<path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="8.5" cy="17" r="2.3"/>',
   mute: '<path d="M4 9.5v5h4l5 4v-13l-5 4z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/>',
   sound: '<path d="M4 9.5v5h4l5 4v-13l-5 4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/>',
+  wide: '<ellipse cx="12" cy="12" rx="6" ry="3.5"/><path d="M2 12h3M19 12h3M4 10l-2 2 2 2M20 10l2 2-2 2"/>',
+  magnet: '<path d="M6 3v8a6 6 0 0 0 12 0V3h-4v8a2 2 0 0 1-4 0V3z"/><path d="M6 7h4M14 7h4"/>',
   // extras used by the table screen
   check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -54,7 +56,7 @@ export const ICON_NAMES: Record<string, string> = {
   bomb: "Bomb", shield: "Shield", eliminate: "Eliminate", category: "Category", ai: "AI Hint", spin: "Spin",
   overclock: "Overclock", peek: "Peek", disarm: "Disarm", swap: "Swap", stealpts: "Steal points", stealtime: "Steal time",
   shortbet: "Short bet", link: "Link", debt: "Debt", cursor: "Cursor trick", teamup: "Team up", boss: "Boss",
-  lantern: "Lantern", chat: "Chat", react: "Reactions", settings: "Settings", mute: "Mute", sound: "Sound",
+  wide: "Wide catch", magnet: "Bomb magnet", lantern: "Lantern", chat: "Chat", react: "Reactions", settings: "Settings", mute: "Mute", sound: "Sound",
 };
 
 export function Icon({ name, size = 24, className = "", style }: { name: IconName; size?: number; className?: string; style?: CSSProperties }) {
