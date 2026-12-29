@@ -1,85 +1,133 @@
 import { useEffect, useRef, useState } from "react";
-import type { RoomState } from "@/lib/room";
+import type { HorrorEdge, HzView, RoomState } from "@/lib/room";
+import type { Mood } from "./art";
 
-/** How long the monster takes to climb all the way up if nobody deals with it (about the server's linger time). */
-export const RISE_MS = 6000;
 /** How long a jumpscare lasts on screen. */
 export const SCARE_MS = 1100;
+/** A lunge bursts out of its breach for this long (a second lunge flashes again for the same time). */
+export const LUNGE_MS = 700;
+/** Lightning: at most one flash every 0.4 s (under 3 a second), each this long. */
+export const FLASH_MS = 180;
+/** The escalation sound starts this long before an owed scare. */
+export const ESCALATE_LEAD_MS = 1800;
 
 export type Horror = {
   on: boolean;
   /** Oil in the lantern, 0 to 100. */
   oil: number;
-  /** Below 25: green tint and the word "Low". */
+  /** Below 25: green tint and the word Low. */
   low: boolean;
   /** Below 40 and flashing is allowed: the light flickers (at most 3 flashes a second). */
   flicker: boolean;
-  /** The cards are live: peeks work. During the Reveal and while the hosts read, nothing drains and nothing scares. */
+  /** The cards are live: checks work. During the Reveal and while the hosts read, nothing drains and nothing starts. */
   live: boolean;
-  /** Where the monster is rising, if it is. */
-  threat: "left" | "right" | null;
-  /** 0 to 1: how far up it is. */
+  /** This player's four breaches: 0 = sealed, 1..3 = how wide. */
+  edges: Record<HorrorEdge, number>;
+  /** Something is in one of my breaches (I am never told which). */
+  threat: boolean;
+  /** 0..1: how far through its linger time it is. */
   rise: number;
-  /** When the last jumpscare started (0 = none), and when the last catch happened. */
+  /** A late nervous glance toward it (behind and average players only), or null. */
+  glance: HorrorEdge | null;
+  /** When the last owed jumpscare started on screen (0 = none). */
   scareAt: number;
-  caughtAt: number;
   scaring: boolean;
+  /** The last lunge, and where it came from. */
+  lungeAt: number;
+  lungeEdge: HorrorEdge | null;
+  lunging: boolean;
+  /** The last catch and the last empty check (server times; used to spot changes). */
+  caughtAt: number;
+  emptyAt: number;
+  /** A scare is owed (it will come soon). */
+  owed: boolean;
+  /** When the escalation sound should start (local time, 0 = none). */
+  escalateAt: number;
+  /** The player's face. */
+  mood: Mood;
+  /** A cool dim lightning flash is showing. */
+  lightning: boolean;
+  lightningAt: number;
   /** No flashes and no flicker (the player's switch, or the phone's reduce motion setting). */
   calm: boolean;
+  /** This card is a Dark-Room Recall: the answers stay in shadow unless the lantern ring lights them. */
+  darkRoom: boolean;
 };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const NO_EDGES: Record<HorrorEdge, number> = { left: 0, right: 0, top: 0, bottom: 0 };
 
-/** Everything the horror visuals need, worked out from the room state the server sends. */
+/** Everything the horror visuals need, worked out from the room state the server sends to this player. */
 export function useHorror(state: RoomState, noFlash: boolean): Horror {
   const on = !!state.horrorMode;
   const live = on && state.phase === "question" && !state.reading;
   const oil = clamp(state.lanternPct ?? 100, 0, 100);
-  const threat = live && state.mugshotState?.active ? state.mugshotState.side : null;
+  const hz: HzView | null = on ? state.mine?.hz ?? null : null;
   const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const calm = noFlash || !!reduced;
+  const isRecall = (state.recallIndices ?? []).includes((state.round ?? 0) - 1);
 
   const [now, setNow] = useState(() => Date.now());
-  const riseStart = useRef(0);
-  const prevThreat = useRef<"left" | "right" | null>(null);
-  const prevBlackout = useRef(0);
   const [scareAt, setScareAt] = useState(0);
-  const [caughtAt, setCaughtAt] = useState(0);
+  const [escalateAt, setEscalateAt] = useState(0);
+  const [lightningAt, setLightningAt] = useState(0);
+  const fired = useRef(new Set<number>());
+  const recv = useRef({ at: Date.now(), age: 0 });
 
-  // the monster starts climbing the moment the server says it is there
-  if (threat && !prevThreat.current) riseStart.current = Date.now();
-
+  // An owed scare: the server says "in N ms". Schedule it on this device's clock (any phase, it was already owed).
+  const key = hz?.scareKey ?? 0, inMs = hz?.scareInMs ?? null;
   useEffect(() => {
-    const was = prevThreat.current;
-    prevThreat.current = threat;
-    // It went away while the card was still live: caught it (caught flag) or it got you (jumpscare).
-    if (was && !threat && state.phase === "question") {
-      if (state.mugshotState?.caught) setCaughtAt(Date.now());
-      else setScareAt(Date.now());
-    }
-    // Oil hit zero: blackout and jumpscare (the server resets the oil to 30 and tells this player until when).
-    const until = state.horrorBlackoutUntil ?? 0;
-    if (until > prevBlackout.current && until > Date.now()) setScareAt(Date.now());
-    prevBlackout.current = until;
-  }, [threat, state.phase, state.mugshotState?.caught, state.horrorBlackoutUntil]);
+    if (!on || !key || inMs === null || fired.current.has(key)) return;
+    const wait = Math.max(0, inMs);
+    const esc = setTimeout(() => setEscalateAt(Date.now()), Math.max(0, wait - ESCALATE_LEAD_MS));
+    const t = setTimeout(() => { fired.current.add(key); setScareAt(Date.now()); }, wait);
+    return () => { clearTimeout(t); clearTimeout(esc); };
+  }, [on, key]);
+  // Oil hit zero: the light goes out at once (the scare for it is owed and comes separately).
+  const blackout = on && (state.horrorBlackoutUntil ?? 0) > now;
 
-  // keep the clock moving only while something is happening
-  const scaring = scareAt > 0 && now - scareAt < SCARE_MS;
+  // Lightning: now and then a cool dim flash at the edges of the room (on by default, never with No flash or reduce motion).
   useEffect(() => {
-    if (!on || (!threat && !scaring)) return;
+    if (!on || calm) return;
+    let t = 0;
+    const next = () => { t = window.setTimeout(() => { setLightningAt(Date.now()); next(); }, 14000 + Math.random() * 21000); };
+    next();
+    return () => clearTimeout(t);
+  }, [on, calm]);
+
+  // Keep the clock moving while something is happening.
+  const threat = live && !!hz?.threat;
+  if (hz && threat) recv.current = { at: Date.now(), age: hz.threatAgeMs };
+  const busy = threat || (scareAt > 0 && now - scareAt < SCARE_MS + 200) || (hz?.lungeAt ? Date.now() - hz.lungeAt < 3000 : false) || (hz?.caughtAt ? Date.now() - hz.caughtAt < 2000 : false) || blackout || (lightningAt > 0 && now - lightningAt < FLASH_MS + 50);
+  useEffect(() => {
+    if (!on || !busy) return;
     const id = setInterval(() => setNow(Date.now()), 100);
     return () => clearInterval(id);
-  }, [on, threat, scaring]);
-  useEffect(() => {
-    if (!scareAt) return;
-    setNow(Date.now());
-    const t = setTimeout(() => setNow(Date.now()), SCARE_MS + 50);
-    return () => clearTimeout(t);
-  }, [scareAt]);
+  }, [on, busy]);
+  useEffect(() => { setNow(Date.now()); }, [scareAt, lightningAt, hz?.lungeAt, hz?.caughtAt, hz?.emptyAt]);
 
-  const rise = threat ? clamp((now - riseStart.current) / RISE_MS, 0, 1) : 0;
+  const age = threat ? recv.current.age + (now - recv.current.at) : 0;
+  const rise = threat && hz?.lingerMs ? clamp(age / hz.lingerMs, 0, 1) : 0;
+  const scaring = on && scareAt > 0 && now - scareAt < SCARE_MS;
+  // The server's lungeAt is its own clock; compare to when we heard about it.
+  const lungeSeen = useRef({ at: 0, local: 0 });
+  if (hz?.lungeAt && hz.lungeAt !== lungeSeen.current.at) lungeSeen.current = { at: hz.lungeAt, local: Date.now() };
+  const caughtSeen = useRef({ at: 0, local: 0 });
+  if (hz?.caughtAt && hz.caughtAt !== caughtSeen.current.at) caughtSeen.current = { at: hz.caughtAt, local: Date.now() };
+  const lunging = on && lungeSeen.current.local > 0 && now - lungeSeen.current.local < LUNGE_MS;
+  const owed = on && inMs !== null && !!key && !fired.current.has(key);
+
+  // Doom-style face: flinch > relief > agitated > strained > calm.
+  const flinch = lunging || blackout || scaring || (lungeSeen.current.local > 0 && now - lungeSeen.current.local < 900);
+  const relief = caughtSeen.current.local > 0 && now - caughtSeen.current.local < 1200;
+  const mood: Mood = flinch ? "flinch" : relief ? "relief" : threat || owed ? "agitated" : oil < 40 ? "strained" : "calm";
+
   return {
-    on, oil, low: on && oil > 0 && oil < 25, flicker: on && oil < 40 && !calm, live, threat, rise,
-    scareAt, caughtAt, scaring: on && scareAt > 0 && Date.now() - scareAt < SCARE_MS, calm,
+    on, oil, low: on && oil > 0 && oil < 25, flicker: on && oil < 40 && !calm, live,
+    edges: hz?.edges ?? NO_EDGES, threat, rise, glance: threat ? hz?.glance ?? null : null,
+    scareAt, scaring, lungeAt: hz?.lungeAt ?? 0, lungeEdge: hz?.lungeEdge ?? null, lunging,
+    caughtAt: hz?.caughtAt ?? 0, emptyAt: hz?.emptyAt ?? 0, owed, escalateAt, mood,
+    lightning: on && !calm && lightningAt > 0 && now - lightningAt < FLASH_MS, lightningAt,
+    calm, darkRoom: on && isRecall && state.phase === "question",
   };
 }

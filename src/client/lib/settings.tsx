@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Lang } from "./host";
 import type { Direction } from "./content";
+import { DEFAULT_AVATAR, type Avatar } from "@/components/horror/art";
 
 export type Theme = "felt" | "library" | "neon" | "ink" | "lacquer";
 export type HostTone = "clean" | "spicy";
@@ -17,8 +18,9 @@ export const DIRECTIONS: { id: Direction; label: string; hint: string }[] = [
   { id: "ja2zh", label: "Japanese", hint: "You know Japanese — guess the Chinese meaning." },
   { id: "en", label: "Neither", hint: "Play in English — guess either language." },
 ];
-export type Settings = { name: string; lang: Lang; voice: string; theme: Theme; muted: boolean; dir: Direction; forceCloud: boolean; hostTone: HostTone; /** Horror: no flickering light and no flashes (also used when the phone asks for reduced motion). */ noFlash: boolean };
-const DEFAULT: Settings = { name: "", lang: "en", voice: "", theme: "felt", muted: false, dir: "zh2ja", forceCloud: false, hostTone: "clean", noFlash: false };
+export type Settings = { name: string; lang: Lang; voice: string; theme: Theme; muted: boolean; dir: Direction; forceCloud: boolean; hostTone: HostTone; /** Horror: no flickering light and no flashes (also used when the phone asks for reduced motion). */ noFlash: boolean;
+  /** The player's own mugshot in the ability rail. */ avatar: Avatar };
+const DEFAULT: Settings = { name: "", lang: "en", voice: "", theme: "felt", muted: false, dir: "zh2ja", forceCloud: false, hostTone: "clean", noFlash: false, avatar: DEFAULT_AVATAR };
 
 const Ctx = createContext<{ s: Settings; set: (p: Partial<Settings>) => void }>({ s: DEFAULT, set: () => {} });
 
@@ -28,7 +30,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     try {
       const raw = localStorage.getItem("tandem-settings");
       if (raw) {
-        const saved = { ...DEFAULT, ...JSON.parse(raw) };
+        const parsed = JSON.parse(raw);
+        const saved = { ...DEFAULT, ...parsed, avatar: { ...DEFAULT_AVATAR, ...(parsed?.avatar ?? {}) } };
         // Never pre-fill a name: the start screen only shows an example.
         saved.name = "";
         setS(saved);

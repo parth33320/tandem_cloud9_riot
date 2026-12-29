@@ -278,6 +278,8 @@ export const HORROR_FLAT_VOW_ADD = 0.4;             // Additive only, never mult
 export const VOW3_NEXT_CARD_BOOST = 0.5;            // Earned after surviving All-In Overclock
 export const LANTERN_BLACKOUT_RESET = 30;           // Lantern resets to 30% after 0% hit
 export const HORROR_SILENCE_MS = 1500;              // Brief silence after valid edge tap
+export const HORROR_BOMB_HIT_DRAIN = 10;              // Was 25 before the balance sim
+export const HORROR_HESITATION_PER_SEC = 1.5;           // Was 3 before the balance sim
 export const HORROR_HESITATION_START_MS = 10000;    // Hesitation drain starts past 10s
 export const HORROR_FAST_ANSWER_MS = 6000;          // Fast right answer <6s gives +10% & recoil
 
@@ -1362,7 +1364,7 @@ export function getHorrorEscalation(round = 1) {
 /**
  * Applies a v2 Horror Mode event to a player (never eliminates; Reveal phase freezes all drain/peeks/jumpscares).
  * Events: SLOT_SPIN, WRONG_ANSWER, BOMB_HIT, HESITATION_TICK, RIGHT_ANSWER, PADDLE_PARRY,
- *         VALID_EDGE_TAP, EMPTY_EDGE_TAP, STAGE2_BREAKDOWN.
+ *         VALID_EDGE_TAP, EMPTY_EDGE_TAP, LUNGE, STAGE2_BREAKDOWN.
  */
 export function applyHorrorEvent(player, {
   phase = 'question',
@@ -1395,11 +1397,12 @@ export function applyHorrorEvent(player, {
       break;
     }
     case 'BOMB_HIT': {
-      lantern = clamp(lantern - 25, 0, 100);
+      // Softened from -25 (horror balance sim: stacked drains blacked out behind players ~3.6 times a game).
+      lantern = clamp(lantern - HORROR_BOMB_HIT_DRAIN, 0, 100);
       break;
     }
     case 'HESITATION_TICK': {
-      const drain = (deltaMs / 1000) * 3;
+      const drain = (deltaMs / 1000) * HORROR_HESITATION_PER_SEC;
       lantern = clamp(Math.round((lantern - drain) * 100) / 100, 0, 100);
       break;
     }
@@ -1425,6 +1428,12 @@ export function applyHorrorEvent(player, {
     }
     case 'EMPTY_EDGE_TAP': {
       lantern = clamp(lantern - 5, 0, 100);
+      break;
+    }
+    case 'LUNGE': {
+      // Ignored monster: -20 oil and the +0.4x Horror bonus is gone for this card. The jumpscare is owed separately.
+      lantern = clamp(lantern - 20, 0, 100);
+      player.horrorBonusCanceled = true;
       break;
     }
     case 'STAGE2_BREAKDOWN': {

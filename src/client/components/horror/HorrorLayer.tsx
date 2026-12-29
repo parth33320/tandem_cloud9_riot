@@ -1,18 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { MonsterFace } from "./art";
+import { MonsterPeering } from "./art";
 import type { Horror } from "./useHorror";
-import { playHorrorCaught, playHorrorRise, playJumpscare, startHorrorAmbience, stopHorrorAmbience } from "@/utils/soundEffects.js";
+import { playHorrorEscalation, playHorrorThunder, playJumpscare, startHorrorAmbience, stopHorrorAmbience } from "@/utils/soundEffects.js";
 
 /**
- * The look and the sound of Horror Mode, drawn BEHIND the table so the word and the answers are never darkened or covered:
- * - the lantern's light circle (it shrinks as the oil drops; the dark is only on the background around it),
+ * The look and the sound of Horror Mode around the table. Everything here is drawn BEHIND the card, so the word
+ * and (on normal cards) the answers are never darkened or covered; the card itself goes dark around them
+ * (see .tbl-card in the horror skin). Dark-Room Recall cards are the one exception: their answers sit in a
+ * shadow inside the card that only the lantern ring lights (TableScreen, .hz-darkroom).
+ * - the lantern's light circle (it shrinks as the oil drops),
  * - a green tint and flicker when the oil is low,
- * - a huge face for the jumpscare, behind the card, plus a red edge,
- * - the sounds (a drone after the first tap, a rattle when something rises, a screech when it gets you).
+ * - a cool dim lightning flash at the edges now and then (with thunder; off with No flash or reduce motion),
+ * - the owed jumpscare: the creature peering up from under the boards, behind the card, plus a red edge,
+ * - the sounds: seeded ambience after the first tap, an escalation that leads into an owed scare, the scare itself.
  */
-export function HorrorLayer({ h, muted }: { h: Horror; muted: boolean }) {
+export function HorrorLayer({ h, muted, seed = 1 }: { h: Horror; muted: boolean; seed?: number }) {
   const [c, setC] = useState({ x: 40, y: 40, diag: 900 });
-  const raf = useRef(0);
 
   // the light is centred on the drawn lantern, wherever the layout puts it
   useLayoutEffect(() => {
@@ -26,10 +29,10 @@ export function HorrorLayer({ h, muted }: { h: Horror; muted: boolean }) {
     measure();
     window.addEventListener("resize", measure);
     const id = setInterval(measure, 700);
-    return () => { window.removeEventListener("resize", measure); clearInterval(id); cancelAnimationFrame(raf.current); };
+    return () => { window.removeEventListener("resize", measure); clearInterval(id); };
   }, [h.on]);
 
-  // sounds: nothing plays until the first tap, then a quiet drone; the mute switch stops everything
+  // sounds: nothing plays until the first tap, then the ambience; the mute switch stops everything
   const [tapped, setTapped] = useState(false);
   useEffect(() => {
     if (!h.on || tapped) return;
@@ -38,18 +41,22 @@ export function HorrorLayer({ h, muted }: { h: Horror; muted: boolean }) {
     window.addEventListener("keydown", on, { once: true });
     return () => { window.removeEventListener("pointerdown", on); window.removeEventListener("keydown", on); };
   }, [h.on, tapped]);
+  const oilRef = useRef(h.oil);
+  oilRef.current = h.oil;
   useEffect(() => {
     if (!h.on || !tapped || muted) { stopHorrorAmbience(); return; }
-    startHorrorAmbience();
+    startHorrorAmbience(seed, () => oilRef.current);
     return () => stopHorrorAmbience();
-  }, [h.on, tapped, muted]);
-  const lastThreat = useRef<string | null>(null);
+  }, [h.on, tapped, muted, seed]);
+  // Something climbed into a breach: a quiet, non-directional unease (it does not say where).
+  const hadThreat = useRef(false);
   useEffect(() => {
-    if (h.threat && lastThreat.current !== h.threat) playHorrorRise();
-    lastThreat.current = h.threat;
+    if (h.threat && !hadThreat.current) playHorrorEscalation(-1, 0.35);
+    hadThreat.current = h.threat;
   }, [h.threat]);
+  useEffect(() => { if (h.escalateAt) playHorrorEscalation(-1, 1); }, [h.escalateAt]);
   useEffect(() => { if (h.scareAt) playJumpscare(); }, [h.scareAt]);
-  useEffect(() => { if (h.caughtAt) playHorrorCaught(); }, [h.caughtAt]);
+  useEffect(() => { if (h.lightningAt) playHorrorThunder(0.5 + Math.random() * 0.5); }, [h.lightningAt]);
 
   if (!h.on) return null;
   // The light circle is the whole screen at full oil and shrinks to a small pool around the lantern.
@@ -60,9 +67,10 @@ export function HorrorLayer({ h, muted }: { h: Horror; muted: boolean }) {
     <>
       <div aria-hidden="true" data-testid="hz-dark" className={`hz-dark ${h.flicker ? "is-flicker" : ""}`} style={{ background: dark }} />
       {h.low && <div aria-hidden="true" data-testid="hz-tint" className="hz-tint" />}
+      {h.lightning && <div aria-hidden="true" data-testid="hz-lightning" className="hz-lightning" />}
       {h.scaring && (
         <div aria-hidden="true" data-testid="hz-scare" className={`hz-scare ${h.calm ? "is-calm" : ""}`}>
-          <MonsterFace className="hz-scare-face" />
+          <MonsterPeering className="hz-scare-face" />
           <div className="hz-scare-edge" />
         </div>
       )}

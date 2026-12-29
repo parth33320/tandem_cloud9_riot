@@ -172,6 +172,19 @@ export type Mine = {
   wide: boolean; magnet: boolean; shortBet: boolean;
   defaultTarget: { id: string; name: string } | null;
   perkPlan: { perk: string; target: { id: string; name: string } | null; reason?: string } | null;
+  /** Horror Mode, this player only: breach widths and what the monster is doing (never where it is). */
+  hz?: HzView | null | undefined;
+};
+export type HorrorEdge = "left" | "right" | "top" | "bottom";
+/** Mirrors hzView in src/server/horror.ts. */
+export type HzView = {
+  edges: Record<HorrorEdge, number>;
+  threat: boolean; threatAgeMs: number; lingerMs: number;
+  /** A late nervous glance toward the monster (behind and average players only). */
+  glance: HorrorEdge | null;
+  lunges: number; lungeAt: number; lungeEdge: HorrorEdge | null; caughtAt: number; emptyAt: number;
+  /** A jumpscare owed to me: fires this many ms after the server sent it (null = none). */
+  scareInMs: number | null; scareKey: number; scareKind: "lunge" | "blackout" | "breakdown" | null;
 };
 /** The Killer Bot as every client sees it (it is not a player). */
 export type KillerView = { active: boolean; score: number; pool: number; huntedId: string | null; huntedName: string | null; helpers: string[]; hits: number; need: number; spawnRound: number; gone: null | "defeated" | "top" | "time" };
@@ -468,7 +481,10 @@ export function useRoom(code: string, me: Player) {
     reactions,
     react: (emoji: string) => void send("react", { emoji }),
     // Prompt 3: Horror Mode Amnesia Peek.
-    horrorPeek: (side: "left" | "right" | null) => void send("horror-peek", { side }),
+    /** Tap one edge to check it for the monster (the server decides what was there). */
+    horrorCheck: (edge: HorrorEdge) => void send("horror-check", { edge }),
+    /** Old name kept for callers that still hold a hatch: a press is now a check. */
+    horrorPeek: (side: "left" | "right" | null) => { if (side) void send("horror-check", { edge: side }); },
     // Prompt 5 + v2: Overclock rapid spin (rolls a perk & tracks heat / hazard bomb).
     overclockSpin: () => {
       void fetch(`${API_URL}/api/rooms/${encodeURIComponent(code.toUpperCase())}/overclock`, {

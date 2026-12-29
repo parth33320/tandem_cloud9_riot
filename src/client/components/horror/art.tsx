@@ -1,160 +1,242 @@
 import type { CSSProperties } from "react";
 
 /**
- * Original horror art for Tandem (drawn here, not copied from anywhere).
+ * Original horror art for Tandem, drawn here in SVG (nothing copied or traced; reference stills were mood only).
  *
- * The monster: grey-white cracked skin, dark rings around pink-red eyes, a wound on the forehead, long stringy hair,
- * a wide open mouth with uneven yellow teeth, and pale thick-knuckled hands.
- * The hatch: old wooden boards, a lid that lifts a little to show a black gap, a thick rusty chain across the front
- * and up one side.
+ * The creature: grey-white cracked skin, heavy dark sockets around milky pale-pink eyes with no pupils, dark scratch
+ * lines across the face, a gash with stitch marks, matted curly hair, a screaming mouth with uneven yellow teeth,
+ * and pale thick-knuckled hands that grip the boards. It peers up from under floorboards through rusty chains.
+ * The four edge props: chains on the left and right rails, an iron hook and grate overhead, an iron floor bar below.
  */
 
-/** The monster's face. viewBox 0 0 120 140. `eyesOnly` draws just the glowing eyes (the first warning). */
 type Box = { x?: number; y?: number; width?: number; height?: number };
-export function MonsterFace({ className = "", eyesOnly = false, style, ...box }: { className?: string; eyesOnly?: boolean; style?: CSSProperties } & Box) {
-  const hair = [
-    "M30 30C14 58 18 92 12 132", "M36 26C24 56 26 94 22 136", "M44 22C36 50 38 92 34 138", "M26 40C8 66 10 98 4 128",
-    "M90 30C106 58 102 92 108 132", "M84 26C96 56 94 94 98 136", "M76 22C84 50 82 92 86 138", "M94 40C112 66 110 98 116 128",
-    "M52 18C50 40 48 60 50 80", "M68 18C70 40 72 60 70 80",
-  ];
-  if (eyesOnly) {
-    return (
-      <svg viewBox="0 0 120 140" className={className} style={style} aria-hidden="true" {...box}>
-        <ellipse cx="42" cy="62" rx="13" ry="10" fill="#14080b" opacity=".85" />
-        <ellipse cx="78" cy="62" rx="13" ry="10" fill="#14080b" opacity=".85" />
-        <ellipse cx="42" cy="62" rx="6" ry="4.5" fill="#ff7a86" />
-        <ellipse cx="78" cy="62" rx="6" ry="4.5" fill="#ff7a86" />
-        <circle cx="42" cy="62" r="2" fill="#3a0006" /><circle cx="78" cy="62" r="2" fill="#3a0006" />
-      </svg>
-    );
-  }
+const CURLS = Array.from({ length: 46 }, (_, i) => {
+  // curls packed around the top and sides of the head, seeded by index so the drawing never changes
+  const a = Math.PI * (0.92 + (i / 45) * 1.16);
+  const r = 86 + ((i * 37) % 17);
+  const x = 100 + Math.cos(a) * r * 0.92, y = 110 + Math.sin(a) * r;
+  const s = 7 + ((i * 13) % 6);
+  return { x, y, s, k: i % 3 };
+});
+const STRANDS = [
+  "M28 96C18 132 26 170 14 214", "M36 84C22 124 34 168 26 216", "M172 96C182 132 174 170 186 214", "M164 84C178 124 166 168 174 216",
+  "M46 70C34 108 44 150 38 204", "M154 70C166 108 156 150 162 204", "M60 44C52 70 58 96 54 120", "M140 44C148 70 142 96 146 120",
+];
+
+/** The creature's face, viewBox 0 0 200 220. `peer` draws only the top (eyes and brow) for peeking out of a gap. */
+export function MonsterFace({ className = "", style, peer = false, ...box }: { className?: string; style?: CSSProperties; peer?: boolean } & Box) {
   return (
-    <svg viewBox="0 0 120 140" className={className} style={style} aria-hidden="true" {...box}>
-      {/* long stringy hair, behind everything */}
-      <g fill="none" stroke="#2a2420" strokeLinecap="round">
-        {hair.map((d, i) => <path key={i} d={d} strokeWidth={i % 3 === 0 ? 3.4 : 2.2} opacity={0.9 - (i % 4) * 0.08} />)}
+    <svg viewBox={peer ? "0 20 200 120" : "0 0 200 220"} className={className} style={style} aria-hidden="true" data-art="monster" {...box}>
+      <defs>
+        <radialGradient id="mf-skin" cx="50%" cy="44%" r="62%">
+          <stop offset="0" stopColor="#e4e2d8" /><stop offset=".55" stopColor="#c9c7bb" /><stop offset=".85" stopColor="#9b9a8e" /><stop offset="1" stopColor="#6d6c63" />
+        </radialGradient>
+        <radialGradient id="mf-socket" cx="50%" cy="50%" r="50%">
+          <stop offset="0" stopColor="#1a1218" /><stop offset=".55" stopColor="#3a2d36" stopOpacity=".95" /><stop offset="1" stopColor="#6a5f66" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id="mf-eye" cx="46%" cy="40%" r="60%">
+          <stop offset="0" stopColor="#fbe3dc" /><stop offset=".45" stopColor="#efb3ad" /><stop offset=".8" stopColor="#c86f73" /><stop offset="1" stopColor="#7d3239" />
+        </radialGradient>
+        <radialGradient id="mf-mouth" cx="50%" cy="38%" r="70%">
+          <stop offset="0" stopColor="#7a1016" /><stop offset=".5" stopColor="#3d0509" /><stop offset="1" stopColor="#120103" />
+        </radialGradient>
+        <linearGradient id="mf-tooth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#e5d396" /><stop offset=".7" stopColor="#bfa055" /><stop offset="1" stopColor="#7d6127" /></linearGradient>
+        <filter id="mf-grain" x="0" y="0" width="100%" height="100%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="11" result="n" />
+          <feColorMatrix in="n" type="matrix" values="0 0 0 0 0.3  0 0 0 0 0.29  0 0 0 0 0.26  0 0 0 0.45 0" result="g" />
+          <feComposite in="g" in2="SourceGraphic" operator="in" result="gi" />
+          <feBlend in="SourceGraphic" in2="gi" mode="multiply" />
+        </filter>
+        <filter id="mf-glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+      </defs>
+      {/* matted hair behind the head */}
+      <path d="M22 120C10 60 50 14 100 14C150 14 190 60 178 120L186 216H14Z" fill="#2c1f17" />
+      <g fill="none" strokeLinecap="round">
+        {STRANDS.map((d, i) => <path key={i} d={d} stroke={i % 2 ? "#4b3526" : "#3a281c"} strokeWidth={i < 4 ? 5 : 3.5} />)}
       </g>
-      <path d="M26 44C26 14 94 14 94 44L92 70L28 70Z" fill="#241d1a" />
-      {/* head: grey-white skin */}
-      <path d="M32 40C32 20 88 20 88 40L86 86C84 108 72 120 60 120C48 120 36 108 34 86Z" fill="#cdd0c5" />
-      <path d="M34 86C36 108 48 120 60 120C72 120 84 108 86 86L84 100C80 114 70 116 60 116C50 116 40 114 36 100Z" fill="#9fa597" opacity=".7" />
-      {/* cracks in the skin */}
-      <g fill="none" stroke="#5d5f55" strokeWidth="0.9" strokeLinecap="round">
-        <path d="M60 22L56 36L62 46L57 58" /><path d="M40 52L47 60L44 72" /><path d="M82 50L74 58L79 72" />
-        <path d="M46 98L42 108" /><path d="M76 94L80 106" /><path d="M36 74L30 80" />
+      {/* the head */}
+      <g filter="url(#mf-grain)">
+        <path d="M100 30C140 30 162 60 160 102C158 142 146 178 118 198C108 205 92 205 82 198C54 178 42 142 40 102C38 60 60 30 100 30Z" fill="url(#mf-skin)" />
+        {/* grey make-up shadow pooling around the eyes and down the cheeks */}
+        <ellipse cx="70" cy="94" rx="30" ry="24" fill="url(#mf-socket)" opacity=".9" />
+        <ellipse cx="130" cy="94" rx="30" ry="24" fill="url(#mf-socket)" opacity=".9" />
+        <path d="M48 112C56 132 64 140 72 142L66 126Z" fill="#5d5a55" opacity=".35" />
+        <path d="M152 112C144 132 136 140 128 142L134 126Z" fill="#5d5a55" opacity=".35" />
+        <path d="M44 108C40 150 60 184 84 198L70 170C56 150 50 130 44 108Z" fill="#59584f" opacity=".3" />
+        <path d="M156 108C160 150 140 184 116 198L130 170C144 150 150 130 156 108Z" fill="#59584f" opacity=".3" />
       </g>
-      {/* forehead wound */}
-      <path d="M66 26L80 30L86 40L78 38L72 44L68 36L62 34Z" fill="#8c1420" />
-      <path d="M68 29L78 32L74 36L70 33Z" fill="#c42a3a" />
-      <path d="M66 26L80 30L86 40" fill="none" stroke="#3a0a10" strokeWidth="1.1" />
-      {/* eyes: dark rings, pink-red eyes */}
-      <ellipse cx="42" cy="62" rx="14" ry="11" fill="#2a2127" /><ellipse cx="78" cy="62" rx="14" ry="11" fill="#2a2127" />
-      <ellipse cx="42" cy="62" rx="9" ry="6.5" fill="#f1a3aa" /><ellipse cx="78" cy="62" rx="9" ry="6.5" fill="#f1a3aa" />
-      <ellipse cx="43" cy="62" rx="5" ry="4.6" fill="#e0505f" /><ellipse cx="77" cy="62" rx="5" ry="4.6" fill="#e0505f" />
-      <circle cx="43" cy="62" r="1.8" fill="#2a0006" /><circle cx="77" cy="62" r="1.8" fill="#2a0006" />
-      {/* nose */}
-      <path d="M57 70L55 80L60 82L65 80L63 70" fill="none" stroke="#6c6e63" strokeWidth="1.2" strokeLinecap="round" />
-      {/* wide open mouth with uneven yellow teeth */}
-      <path d="M38 88C44 84 76 84 82 88C84 104 74 126 60 126C46 126 36 104 38 88Z" fill="#1d0508" />
-      <path d="M46 106C52 112 68 112 74 106C70 118 50 118 46 106Z" fill="#7a1220" />
-      <g fill="#cdb44a" stroke="#6b5a1a" strokeWidth=".5">
-        <path d="M40 89L44 88L45 98L41 96Z" /><path d="M46 88L52 88L51 100L47 98Z" /><path d="M54 88L58 88L57 96L55 99Z" />
-        <path d="M62 88L68 88L66 99L63 96Z" /><path d="M70 88L75 88L73 97L69 100Z" /><path d="M77 88L81 89L79 96L76 98Z" />
-        <path d="M44 116L48 108L51 118Z" /><path d="M56 120L60 110L65 120Z" /><path d="M68 117L72 109L76 115Z" />
+      {/* scratch lines across the face, dark with a red edge */}
+      <g fill="none" strokeLinecap="round">
+        {["M52 58L84 120", "M60 50L98 124", "M120 40L104 70", "M146 60L118 116", "M58 140L74 176", "M138 144L128 170", "M84 36L92 58"].map((d, i) => (
+          <g key={i}><path d={d} stroke="#3a2a24" strokeWidth={i < 2 ? 1.8 : 1.3} opacity=".85" /><path d={d} stroke="#8c2a2a" strokeWidth=".6" transform="translate(1 0)" opacity=".7" /></g>
+        ))}
       </g>
+      {/* a gash on the forehead with stitch marks */}
+      <path d="M112 46L140 58L134 64L108 52Z" fill="#6b1a1c" />
+      <path d="M114 48L136 58" stroke="#2a0a0b" strokeWidth="1.4" />
+      <g stroke="#2a1a16" strokeWidth="1.1">{[0, 1, 2, 3].map((i) => <path key={i} d={`M${116 + i * 6} ${43 + i * 2.6}l3 11`} />)}</g>
+      {/* milky pale eyes, no pupils, rolled a little up */}
+      <g filter="url(#mf-glow)">
+        <ellipse cx="72" cy="92" rx="14" ry="8.5" transform="rotate(-8 72 92)" fill="url(#mf-eye)" />
+        <ellipse cx="128" cy="92" rx="14" ry="8.5" transform="rotate(8 128 92)" fill="url(#mf-eye)" />
+      </g>
+      <g stroke="#a6474e" strokeWidth=".5" opacity=".7" fill="none">
+        <path d="M60 92l6 1M62 96l5-1M84 90l-5 2" /><path d="M140 92l-6 1M138 96l-5-1M116 90l5 2" />
+      </g>
+      <path d="M56 86C64 80 80 80 88 86" stroke="#1d1418" strokeWidth="2.2" fill="none" />
+      <path d="M144 86C136 80 120 80 112 86" stroke="#1d1418" strokeWidth="2.2" fill="none" />
+      {!peer && (
+        <>
+          {/* nose */}
+          <path d="M98 100C96 112 92 120 90 126C94 130 106 130 110 126C108 120 104 112 102 100" fill="#b5b3a8" stroke="#6a6860" strokeWidth="1" />
+          <path d="M92 126C95 128 97 127 98 125M108 126C105 128 103 127 102 125" stroke="#3a3430" strokeWidth="1.4" fill="none" />
+          {/* the screaming mouth */}
+          <path d="M66 146C74 132 126 132 134 146C140 172 124 200 100 202C76 200 60 172 66 146Z" fill="url(#mf-mouth)" />
+          <path d="M66 146C74 132 126 132 134 146C140 172 124 200 100 202C76 200 60 172 66 146Z" fill="none" stroke="#5a1418" strokeWidth="4" />
+          <g fill="url(#mf-tooth)" stroke="#5e4618" strokeWidth=".6">
+            <path d="M72 141L80 138L79 152L73 149Z" /><path d="M81 138L89 136L87 153L82 151Z" /><path d="M90 136L98 135L96 150L91 152Z" />
+            <path d="M100 135L108 136L107 152L101 149Z" /><path d="M109 136L117 138L114 151L110 153Z" /><path d="M118 138L127 141L123 150L118 151Z" />
+            <path d="M80 194L86 182L90 196Z" /><path d="M93 198L99 184L104 199Z" /><path d="M108 196L113 183L118 193Z" />
+          </g>
+          <path d="M80 160C90 168 110 168 120 160C116 176 84 176 80 160Z" fill="#8c1a22" opacity=".8" />
+        </>
+      )}
     </svg>
   );
 }
 
-/** A pale, thick-knuckled hand gripping the edge of a board. viewBox 0 0 44 30. `flip` mirrors it. */
+/** A pale, thick-knuckled hand curled over an edge. viewBox 0 0 60 40. */
 export function MonsterHand({ className = "", style, ...box }: { className?: string; style?: CSSProperties } & Box) {
   return (
-    <svg viewBox="0 0 44 30" className={className} style={style} aria-hidden="true" {...box}>
-      <path d="M2 30C2 20 6 16 12 14L40 14L40 30Z" fill="#c9cabd" />
+    <svg viewBox="0 0 60 40" className={className} style={style} aria-hidden="true" {...box}>
+      <path d="M4 40C4 28 8 22 16 20L54 18L56 40Z" fill="#c5c3b6" />
       {[0, 1, 2, 3].map((i) => (
         <g key={i}>
-          <path d={`M${10 + i * 8} 15C${10 + i * 8} 6 ${14 + i * 8} 3 ${16 + i * 8} 8C${17 + i * 8} 12 ${15 + i * 8} 16 ${15 + i * 8} 17Z`} fill="#d6d7ca" stroke="#5d5f55" strokeWidth=".7" />
-          <circle cx={13.5 + i * 8} cy="8.5" r="3.1" fill="#bfc0b2" stroke="#5d5f55" strokeWidth=".6" />
+          <path d={`M${14 + i * 10} 21C${13 + i * 10} 10 ${18 + i * 10} 4 ${22 + i * 10} 8C${24 + i * 10} 12 ${22 + i * 10} 19 ${22 + i * 10} 22Z`} fill="#d9d6ca" stroke="#5f5d55" strokeWidth=".8" />
+          <ellipse cx={18.5 + i * 10} cy="9.5" rx="3.6" ry="3.2" fill="#c3c0b2" stroke="#5f5d55" strokeWidth=".6" />
+          <path d={`M${15 + i * 10} 14q3 1.5 6 0`} stroke="#7d7a70" strokeWidth=".6" fill="none" />
+          <path d={`M${17 + i * 10} 5.5q2 -1 3.5 .5`} stroke="#5b2a24" strokeWidth=".8" fill="none" opacity=".6" />
         </g>
       ))}
-      <path d="M8 18L38 18" stroke="#6c6e63" strokeWidth=".7" /><path d="M5 24L30 22" stroke="#6c6e63" strokeWidth=".6" opacity=".6" />
-      <path d="M24 5L26 11" stroke="#8c1420" strokeWidth="1.2" opacity=".8" />
+      <path d="M10 26L52 24M8 32L40 30" stroke="#77756b" strokeWidth=".7" opacity=".6" />
+      <path d="M30 12l2 8" stroke="#7c2224" strokeWidth="1.2" opacity=".6" />
     </svg>
   );
 }
 
-/** One chain link, drawn as a thick rusty rounded ring. */
+/** One rusty chain link. */
 function Link({ x, y, w, h, tilt = false }: { x: number; y: number; w: number; h: number; tilt?: boolean }) {
   return (
     <g transform={tilt ? `rotate(90 ${x + w / 2} ${y + h / 2})` : undefined}>
-      <rect x={x} y={y} width={w} height={h} rx={h / 2.2} fill="none" stroke="#2b160b" strokeWidth="4.4" />
-      <rect x={x} y={y} width={w} height={h} rx={h / 2.2} fill="none" stroke="#8d4a22" strokeWidth="3" />
-      <rect x={x + 1} y={y + 1} width={w - 2} height={h - 2} rx={h / 2.4} fill="none" stroke="#c07a43" strokeWidth=".8" opacity=".7" />
+      <rect x={x} y={y} width={w} height={h} rx={h / 2.2} fill="none" stroke="#24130a" strokeWidth="4.2" />
+      <rect x={x} y={y} width={w} height={h} rx={h / 2.2} fill="none" stroke="#86461f" strokeWidth="2.8" />
+      <rect x={x + 1} y={y + 1} width={w - 2} height={h - 2} rx={h / 2.4} fill="none" stroke="#c9905a" strokeWidth=".7" opacity=".75" />
     </g>
   );
 }
 
-export type HatchProps = {
-  side: "left" | "right";
-  /** Lid cracked open (held down by the player). */
-  open?: boolean;
-  /** 0 = nothing, up to 1 = the monster has risen all the way (face, eyes, fingers). */
-  rise?: number;
-  /** The monster is caught: it drops back down. */
+export type BreachEdge = "left" | "right" | "top" | "bottom";
+export type BreachArtProps = {
+  edge: BreachEdge;
+  /** 0 = sealed, 1 to 3 = how wide the gap is. */
+  width: number;
+  /** The player just found it here: its eyes and fingers show in the gap for a moment. */
   caught?: boolean;
+  /** It lunged out of this breach. */
+  lunge?: boolean;
   className?: string;
 };
 
 /**
- * A chained floor hatch seen from the front, about 110 by 64. Old boards, a lid that lifts a little to show a black gap,
- * a thick rusty chain across the front and up one side (the side toward the screen edge).
+ * One edge breach with its prop. Side rails (left, right) are 44 x 120 with a hanging chain; the top is a plank
+ * with an iron hook and grate (120 x 44); the bottom is a floor gap held by an iron bar with bolted hinges (120 x 44).
+ * The gap opens wider with `width`. Nothing in it is visible until the player checks (no eyes in advance).
  */
-export function Hatch({ side, open = false, rise = 0, caught = false, className = "" }: HatchProps) {
-  // how far the lid is lifted: a little when closed, more when cracked open (held)
-  const lift = open ? 17 : rise > 0.05 ? 5 + rise * 4 : 4;
-  const lidY = 20 - lift;
-  const edgeX = side === "left" ? 4 : 96;
-  const faceUp = rise >= 0.5 || (open && rise > 0.05);
-  // the face climbs from behind the lid; the eyes glow first
-  const climb = caught ? 0 : Math.min(1, Math.max(0, (rise - 0.2) / 0.8));
-  const faceY = 22 - climb * 44;
-  return (
-    <svg viewBox="0 0 110 64" className={className} role="img" aria-label={`${side} hatch`} style={{ overflow: "visible" }}>
-      <defs>
-        <linearGradient id={`wood-${side}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6b4a2b" /><stop offset="1" stopColor="#3d2815" /></linearGradient>
-        <filter id={`glow-${side}`} x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
-      </defs>
-      {/* the black gap under the lid */}
-      <rect x="8" y={lidY + 12} width="94" height={Math.max(2, lift + 4)} fill="#020102" />
-      {/* the monster, behind the lid: the glow of its eyes first, then the whole face */}
-      {rise > 0.08 && !faceUp && (
-        <g opacity={Math.min(1, rise * 2.2)} filter={`url(#glow-${side})`}>
-          <ellipse cx="44" cy={lidY - 1} rx="4.4" ry="2.4" fill="#ff6f7c" /><ellipse cx="66" cy={lidY - 1} rx="4.4" ry="2.4" fill="#ff6f7c" />
+export function BreachArt({ edge, width, caught = false, lunge = false, className = "" }: BreachArtProps) {
+  const w = Math.max(0, Math.min(3, width));
+  const side = edge === "left" || edge === "right";
+  const show = caught || lunge;
+  if (side) {
+    const gap = w === 0 ? 0 : 24 + w * 16;
+    const gy = 60 - gap / 2;
+    const mirror = edge === "right" ? "translate(44 0) scale(-1 1)" : undefined;
+    return (
+      <svg viewBox="0 0 44 120" className={className} aria-hidden="true" data-art={`breach-${edge}`}>
+        <g transform={mirror}>
+          <rect x="4" y="0" width="22" height="120" fill="#3a2414" stroke="#160b05" strokeWidth="1.4" />
+          <path d="M10 0V120M18 0V120" stroke="#24150b" strokeWidth=".8" opacity=".8" />
+          {gap > 0 && <path d={`M4 ${gy}L26 ${gy - 4}L26 ${gy + gap + 3}L4 ${gy + gap}Z`} fill="#030102" stroke="#6b0f14" strokeWidth="1.4" />}
+          {show && gap > 0 && (
+            <g>
+              <ellipse cx="17" cy={gy + gap * 0.42} rx="5" ry="3" fill="#f0b4ae" />
+              <ellipse cx="17" cy={gy + gap * 0.42} rx="2.4" ry="1.5" fill="#fbe3dc" />
+              <MonsterHand x={-2} y={gy + gap - 14} width={26} height={18} />
+            </g>
+          )}
+          {/* the chain hanging down the rail */}
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <Link key={i} x={i % 2 ? 29 : 27} y={i * 15} w={i % 2 ? 9 : 13} h={i % 2 ? 14 : 10} />)}
+          <path d="M30 2L33 14" stroke="#dfe6ea" strokeWidth=".9" opacity=".7" />
+          {w === 0 && <path d="M6 52L24 68M24 52L6 68" stroke="#6d7276" strokeWidth="2.2" />}
         </g>
-      )}
-      {faceUp && <MonsterFace x={27} y={faceY} width={56} height={65} />}
-      {/* thick-knuckled fingers gripping the boards */}
-      {faceUp && !caught && (
+      </svg>
+    );
+  }
+  const gap = w === 0 ? 0 : 6 + w * 6;
+  if (edge === "top") {
+    return (
+      <svg viewBox="0 0 120 44" className={className} aria-hidden="true" data-art="breach-top">
+        <rect x="0" y="0" width="120" height="14" fill="#3a2414" stroke="#160b05" strokeWidth="1.2" />
+        {gap > 0 && <rect x="20" y="14" width="80" height={gap} fill="#030102" stroke="#6b0f14" strokeWidth="1.2" />}
+        {show && gap > 0 && <><ellipse cx="50" cy={14 + gap / 2} rx="5" ry="2.6" fill="#f0b4ae" /><ellipse cx="70" cy={14 + gap / 2} rx="5" ry="2.6" fill="#f0b4ae" /></>}
+        {/* the grate over the gap */}
+        <g stroke="#4c5357" strokeWidth="2.2">{[28, 40, 52, 64, 76, 88].map((x) => <path key={x} d={`M${x} 12V${16 + Math.max(gap, 4)}`} />)}</g>
+        <path d="M22 14H98" stroke="#7d868b" strokeWidth="1.8" />
+        {/* the iron hook */}
+        <path d="M60 0V18C60 30 48 30 48 22" fill="none" stroke="#2a2f33" strokeWidth="4.2" strokeLinecap="round" />
+        <path d="M60 0V18C60 30 48 30 48 22" fill="none" stroke="#7e878c" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M61 3V16" stroke="#e6eef2" strokeWidth=".8" opacity=".8" />
+        {w === 0 && <path d="M34 20L86 20" stroke="#6d7276" strokeWidth="3" />}
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 120 44" className={className} aria-hidden="true" data-art="breach-bottom">
+      <rect x="0" y="22" width="120" height="22" fill="#3a2414" stroke="#160b05" strokeWidth="1.2" />
+      <path d="M30 22V44M60 22V44M90 22V44" stroke="#24150b" strokeWidth=".9" />
+      {gap > 0 && <rect x="14" y={22 - gap} width="92" height={gap + 2} fill="#030102" stroke="#6b0f14" strokeWidth="1.2" />}
+      {show && gap > 0 && (
         <>
-          <MonsterHand x={-2} y={lidY - 12} width={30} height={20} />
-          <g transform="translate(110 0) scale(-1 1)"><MonsterHand x={-2} y={lidY - 12} width={30} height={20} /></g>
+          <ellipse cx="48" cy={22 - gap / 2} rx="5" ry="2.6" fill="#f0b4ae" /><ellipse cx="72" cy={22 - gap / 2} rx="5" ry="2.6" fill="#f0b4ae" />
+          <MonsterHand x={78} y={6} width={28} height={18} />
         </>
       )}
-      {/* the lid: boards, tilted up a little when cracked */}
-      <g transform={`translate(0 ${-lift}) skewX(${side === "left" ? -3 : 3})`}>
-        <rect x="6" y="20" width="98" height="16" fill={`url(#wood-${side})`} stroke="#1a0f08" strokeWidth="1.6" />
-        <path d="M30 20V36M54 20V36M78 20V36" stroke="#1a0f08" strokeWidth="1.2" />
-        <path d="M10 26H28M34 30H52M58 25H76M82 29H100" stroke="#2a1a0d" strokeWidth=".8" opacity=".8" />
-      </g>
-      {/* the front boards */}
-      <rect x="6" y="34" width="98" height="26" fill={`url(#wood-${side})`} stroke="#1a0f08" strokeWidth="1.6" />
-      <path d="M22 34V60M40 34V60M58 34V60M76 34V60M92 34V60" stroke="#1a0f08" strokeWidth="1.2" />
-      <path d="M9 41H20M26 47H38M44 40H56M62 50H74M80 43H90M95 52H102" stroke="#2a1a0d" strokeWidth=".9" opacity=".8" />
-      <g fill="#8a8f93">{[[12, 38], [30, 56], [48, 38], [66, 56], [84, 38], [98, 56]].map(([cx, cy], i) => <circle key={i} cx={cx} cy={cy} r="1.3" />)}</g>
-      {/* thick rusty chain across the front */}
-      <g>{[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <Link key={i} x={8 + i * 12} y={i % 2 ? 41 : 43} w={i % 2 ? 9 : 14} h={i % 2 ? 11 : 8} />)}</g>
-      {/* and up one side (the side at the edge of the screen) */}
-      <g>{[0, 1, 2, 3].map((i) => <Link key={i} x={edgeX} y={34 - i * 10} w={i % 2 ? 8 : 12} h={i % 2 ? 12 : 8} tilt />)}</g>
+      {/* the iron floor bar and its bolted hinges */}
+      <rect x="6" y="18" width="108" height="7" rx="1.5" fill="#3b4044" stroke="#15181a" strokeWidth="1" />
+      <path d="M8 19.5H112" stroke="#c9d2d6" strokeWidth=".8" opacity=".75" />
+      {[10, 110].map((x) => (
+        <g key={x}><rect x={x - 7} y="14" width="14" height="15" rx="1.5" fill="#2e3235" stroke="#111" strokeWidth=".8" /><circle cx={x - 3} cy="18" r="1.5" fill="#8b9499" /><circle cx={x + 3} cy="25" r="1.5" fill="#8b9499" /></g>
+      ))}
+      {[0, 1, 2, 3, 4, 5].map((i) => <Link key={i} x={22 + i * 13} y={i % 2 ? 30 : 32} w={i % 2 ? 9 : 14} h={i % 2 ? 10 : 7} />)}
+      {w === 0 && <path d="M30 10L90 10" stroke="#6d7276" strokeWidth="3" />}
+    </svg>
+  );
+}
+
+/** The creature peering up from under the floorboards through a chain (for the jumpscare and the lunge). viewBox 0 0 240 200. */
+export function MonsterPeering({ className = "", style }: { className?: string; style?: CSSProperties }) {
+  return (
+    <svg viewBox="0 0 240 200" className={className} style={style} aria-hidden="true" data-art="monster-peering">
+      <rect x="0" y="0" width="240" height="200" fill="#050304" />
+      <MonsterFace x={30} y={10} width={180} height={198} />
+      <MonsterHand x={2} y={118} width={62} height={42} />
+      <g transform="translate(240 0) scale(-1 1)"><MonsterHand x={10} y={122} width={58} height={40} /></g>
+      <rect x="0" y="0" width="240" height="22" fill="#3a2414" />
+      <path d="M0 22H240" stroke="#160b05" strokeWidth="2" />
+      <path d="M30 4H90M120 10H200" stroke="#8a4a1f" strokeWidth="1.5" opacity=".6" />
+      <rect x="0" y="156" width="240" height="44" fill="#4a3018" />
+      <path d="M0 156H240M60 156V200M130 156V200M190 156V200" stroke="#1c0f06" strokeWidth="2" />
+      {Array.from({ length: 12 }, (_, i) => <Link key={i} x={i * 20 - 4} y={i % 2 ? 148 : 151} w={i % 2 ? 14 : 22} h={i % 2 ? 16 : 11} />)}
+      {Array.from({ length: 6 }, (_, i) => <Link key={`v${i}`} x={8} y={i * 26} w={i % 2 ? 10 : 15} h={i % 2 ? 18 : 12} />)}
     </svg>
   );
 }
@@ -168,7 +250,6 @@ export function LanternArt({ oil, className = "" }: { oil: number; className?: s
       <path d="M13 8V6a7 7 0 0 1 14 0v2" fill="none" stroke="#6c5a3a" strokeWidth="2.4" strokeLinecap="round" />
       <rect x="9" y="8" width="22" height="4" rx="1" fill="#5a4a2f" />
       <path d="M10 12L7 18V38L10 42H30L33 38V18L30 12Z" fill="#2a2418" stroke="#8a7648" strokeWidth="1.6" strokeLinejoin="round" />
-      {/* the glass, lit by the flame */}
       <path d="M12 14L10 19V37L12 40H28L30 37V19L28 14Z" fill={o > 0 ? "#ffcf6b" : "#1a1710"} opacity={o > 0 ? 0.25 + o / 200 : 0.9} />
       <path d="M15 14V40M25 14V40" stroke="#8a7648" strokeWidth="1.3" />
       {o > 0 && (
@@ -184,16 +265,98 @@ export function LanternArt({ oil, className = "" }: { oil: number; className?: s
   );
 }
 
-/** A small face for the corner of the card. It looks toward the threat (left, right, or ahead when it is quiet). */
-export function ThreatFace({ look, alarmed }: { look: "left" | "right" | null; alarmed: boolean }) {
-  const dx = look === "left" ? -2.6 : look === "right" ? 2.6 : 0;
+/* ---------------- the player's mugshot (Doom style) ---------------- */
+
+export type Mood = "calm" | "strained" | "agitated" | "flinch" | "relief";
+export type Avatar = { style: number; skin: number; hair: number; glasses: number; hat: number };
+export const DEFAULT_AVATAR: Avatar = { style: 0, skin: 1, hair: 1, glasses: 0, hat: 0 };
+export const AVATAR_STYLES = ["Classic", "Round", "Long", "Square", "Scarred"] as const;
+export const AVATAR_SKINS = [
+  { name: "Porcelain", fill: "#f3d9c4", shade: "#d9b69b" }, { name: "Sand", fill: "#e5bd94", shade: "#c99a6f" },
+  { name: "Olive", fill: "#c8996b", shade: "#a77a4f" }, { name: "Bronze", fill: "#a36f45", shade: "#7f5432" },
+  { name: "Umber", fill: "#6f4a2f", shade: "#523520" },
+] as const;
+export const AVATAR_HAIR = ["None", "Short", "Mop", "Spikes", "Long", "Bun"] as const;
+export const AVATAR_GLASSES = ["None", "Round", "Square", "Shades"] as const;
+export const AVATAR_HATS = ["None", "Cap", "Beanie", "Bandana", "Fedora"] as const;
+
+const HEADS = [
+  "M16 4C24 4 28 10 28 17C28 25 23 30 16 30C9 30 4 25 4 17C4 10 8 4 16 4Z",
+  "M16 4C25 4 29 10 29 18C29 26 23 30 16 30C9 30 3 26 3 18C3 10 7 4 16 4Z",
+  "M16 3C23 3 26 9 26 17C26 26 21 31 16 31C11 31 6 26 6 17C6 9 9 3 16 3Z",
+  "M8 5H24C27 5 28 8 28 11V24C28 28 24 30 16 30C8 30 4 28 4 24V11C4 8 5 5 8 5Z",
+  "M16 4C24 4 28 10 28 17C28 25 23 30 16 30C9 30 4 25 4 17C4 10 8 4 16 4Z",
+];
+const HAIR_PATHS: (string | null)[] = [
+  null,
+  "M5 14C5 6 10 3 16 3C22 3 27 6 27 14C24 10 20 9 16 9C12 9 8 10 5 14Z",
+  "M4 16C3 6 9 2 16 2C23 2 29 6 28 16C26 12 25 10 22 9C21 12 18 12 16 10C14 12 11 12 10 9C7 10 6 12 4 16Z",
+  "M5 13L7 5L10 9L12 2L15 8L17 1L19 8L22 2L23 9L26 5L27 13C23 10 9 10 5 13Z",
+  "M4 22C2 10 8 2 16 2C24 2 30 10 28 22C27 16 26 12 24 10C20 9 12 9 8 10C6 12 5 16 4 22Z",
+  "M5 14C5 6 10 4 16 4C22 4 27 6 27 14C24 10 20 9 16 9C12 9 8 10 5 14ZM12 3C12 -1 20 -1 20 3Z",
+];
+
+/**
+ * The player's own face in the middle of the ability rail, Doom style. Calm, strained (oil under 40),
+ * agitated (something is in a breach, or a scare is owed: sweat and a tremble), flinch (it lunged, or the light
+ * went out) and relief (caught it). The eyes follow the player's own ring (`gaze`, -1..1 each way); a nervous
+ * `look` toward an edge overrides them for a moment. It never looks toward the monster unless the game allows it.
+ */
+export function ThreatFace({ look = null, gaze = null, mood = "calm", avatar = DEFAULT_AVATAR, size = 40, alarmed }: {
+  look?: BreachEdge | null; gaze?: { x: number; y: number } | null; mood?: Mood; avatar?: Avatar; size?: number;
+  /** Older callers: true means agitated. */
+  alarmed?: boolean;
+}) {
+  const m: Mood = alarmed && mood === "calm" ? "agitated" : mood;
+  const skin = AVATAR_SKINS[avatar.skin % AVATAR_SKINS.length]!;
+  const head = HEADS[avatar.style % HEADS.length]!;
+  const hair = HAIR_PATHS[avatar.hair % HAIR_PATHS.length] ?? null;
+  const dir = look === "left" ? { x: -1, y: 0 } : look === "right" ? { x: 1, y: 0 } : look === "top" ? { x: 0, y: -1 } : look === "bottom" ? { x: 0, y: 1 } : gaze ?? { x: 0, y: 0 };
+  const dx = Math.max(-1, Math.min(1, dir.x)) * 1.7, dy = Math.max(-1, Math.min(1, dir.y)) * 1.3;
+  const eyeY = 16;
+  const open = m === "agitated" ? 2.6 : m === "strained" ? 1.4 : m === "relief" ? 1.6 : 2.1;
+  const brow = m === "strained" ? "M8 11L14 12.5M24 11L18 12.5" : m === "agitated" ? "M8 10.5L14 9.5M24 10.5L18 9.5" : m === "relief" ? "M8 11Q11 9.5 14 11M18 11Q21 9.5 24 11" : "M8 11.5H14M18 11.5H24";
+  const mouth = m === "agitated" ? <ellipse cx="16" cy="24.5" rx="3" ry="2.4" fill="#2a0c0c" />
+    : m === "flinch" ? <path d="M11 24.5Q16 21 21 24.5Q16 27.5 11 24.5Z" fill="#2a0c0c" />
+    : m === "relief" ? <path d="M11 23Q16 27.5 21 23" fill="none" stroke="#3a2318" strokeWidth="1.3" strokeLinecap="round" />
+    : m === "strained" ? <path d="M11 24H21M12.5 24V25.4M15 24V25.4M17.5 24V25.4M20 24V25.4" stroke="#3a2318" strokeWidth="1" />
+    : <path d="M12 24.3H20" stroke="#3a2318" strokeWidth="1.2" strokeLinecap="round" />;
+  const label = `Your face: ${m}${look ? `, glancing ${look}` : ""}`;
   return (
-    <svg viewBox="0 0 32 32" className="hz-face" role="img" aria-label={look ? `Something is coming from the ${look}` : "Quiet"} data-look={look ?? "none"}>
-      <ellipse cx="16" cy="17" rx="10" ry="12" fill="#cdd0c5" stroke="#3b3d36" strokeWidth="1" />
-      <path d="M6 12C8 3 24 3 26 12C22 8 10 8 6 12Z" fill="#241d1a" />
-      <ellipse cx="11.5" cy="16" rx="3.6" ry="3" fill="#2a2127" /><ellipse cx="20.5" cy="16" rx="3.6" ry="3" fill="#2a2127" />
-      <circle cx={11.5 + dx} cy="16" r="1.7" fill={alarmed ? "#ff7a86" : "#e6dede"} /><circle cx={20.5 + dx} cy="16" r="1.7" fill={alarmed ? "#ff7a86" : "#e6dede"} />
-      <path d={alarmed ? "M11 25C13 22 19 22 21 25C19 28 13 28 11 25Z" : "M12 25H20"} fill={alarmed ? "#1d0508" : "none"} stroke="#3b3d36" strokeWidth="1" strokeLinecap="round" />
+    <svg viewBox="0 0 32 32" width={size} height={size} className={`hz-face is-${m}`} role="img" aria-label={label} data-look={look ?? "none"} data-mood={m}>
+      {m === "flinch" && <rect x="0" y="0" width="32" height="32" fill="#7a0f14" opacity=".35" />}
+      {avatar.hair === 4 && hair && <path d="M4 18C3 26 6 30 9 31H23C26 30 29 26 28 18Z" fill="#2b1d14" />}
+      <g transform={m === "flinch" ? "rotate(-8 16 18)" : undefined}>
+        <path d={head} fill={skin.fill} stroke="#2a1d14" strokeWidth="1" />
+        <path d="M6 22C8 28 12 30 16 30C20 30 24 28 26 22C24 26 20 28 16 28C12 28 8 26 6 22Z" fill={skin.shade} opacity=".7" />
+        {avatar.style === 4 && <path d="M21 7L25 15M22 9.5L24 8.5M23 12L25.2 11" stroke="#8c2a2a" strokeWidth="1" />}
+        {hair && <path d={hair} fill="#2b1d14" />}
+        {/* eyes */}
+        {m === "flinch" ? (
+          <path d="M8.5 16.5L13 15.5M8.5 15L13 16.5M19 15.5L23.5 16.5M19 16.5L23.5 15" stroke="#1a1210" strokeWidth="1.1" />
+        ) : (
+          <g>
+            <ellipse cx="11" cy={eyeY} rx="2.8" ry={open} fill="#f6f1e6" />
+            <ellipse cx="21" cy={eyeY} rx="2.8" ry={open} fill="#f6f1e6" />
+            <circle cx={11 + dx} cy={eyeY + dy} r="1.25" fill="#1a1210" data-pupil="l" />
+            <circle cx={21 + dx} cy={eyeY + dy} r="1.25" fill="#1a1210" data-pupil="r" />
+          </g>
+        )}
+        <path d={brow} stroke="#2b1d14" strokeWidth="1.3" strokeLinecap="round" fill="none" />
+        <path d="M16 17.5L15 21H17" fill="none" stroke={skin.shade} strokeWidth="1" />
+        {mouth}
+        {(m === "agitated" || m === "strained") && <path d="M26 12C27.5 14 27.5 15.5 26 16C24.8 15.5 24.8 14 26 12Z" fill="#9fd4f0" stroke="#3a6a86" strokeWidth=".4" />}
+        {m === "agitated" && <path d="M5.5 14C6.6 15.6 6.6 16.8 5.5 17.2C4.6 16.8 4.6 15.6 5.5 14Z" fill="#9fd4f0" stroke="#3a6a86" strokeWidth=".4" />}
+        {/* glasses */}
+        {avatar.glasses === 1 && <g fill="none" stroke="#1f1a16" strokeWidth="1"><circle cx="11" cy="16" r="3.6" /><circle cx="21" cy="16" r="3.6" /><path d="M14.6 16H17.4" /></g>}
+        {avatar.glasses === 2 && <g fill="none" stroke="#1f1a16" strokeWidth="1"><rect x="7" y="13" width="8" height="6" /><rect x="17" y="13" width="8" height="6" /><path d="M15 16H17" /></g>}
+        {avatar.glasses === 3 && <g><path d="M6.5 13.5H15L14 18.5H8Z M17 13.5H25.5L24 18.5H18Z" fill="#141414" /><path d="M15 14.5H17" stroke="#141414" strokeWidth="1" /></g>}
+        {/* hats */}
+        {avatar.hat === 1 && <path d="M5 11C5 4 10 2 16 2C22 2 27 4 27 11ZM16 11H31V13H16Z" fill="#7a1f24" stroke="#2a0c0c" strokeWidth=".8" />}
+        {avatar.hat === 2 && <path d="M4.5 12C4.5 4 10 1.5 16 1.5C22 1.5 27.5 4 27.5 12ZM4 10.5H28V13.5H4Z" fill="#3a4a5a" stroke="#141c24" strokeWidth=".8" />}
+        {avatar.hat === 3 && <path d="M5 11C6 5 11 4 16 4C21 4 26 5 27 11ZM27 9L31 12L28 13Z" fill="#a8282e" stroke="#3a0c0c" strokeWidth=".8" />}
+        {avatar.hat === 4 && <path d="M8 9C8 3 11 1.5 16 1.5C21 1.5 24 3 24 9ZM2 9.5H30L28 12H4Z" fill="#2a2420" stroke="#0e0b09" strokeWidth=".8" />}
+      </g>
     </svg>
   );
 }
