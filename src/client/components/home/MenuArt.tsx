@@ -4,8 +4,9 @@ import { useSettings } from "@/lib/settings";
 /**
  * The red doorway on the right of the main menu in Horror mode (normal mode shows no doorway at all).
  *
- * A pure-black, gaunt, hooded figure backlit by the red light. It hangs UPSIDE DOWN from the lintel (legs hooked at
- * the top, arms hanging loose toward the floor) and slowly drops into view, then sways a little. Its head is the
+ * A pure-black, hooded figure backlit by the red light. It hangs UPSIDE DOWN from the lintel, straight and rigid
+ * (legs hooked at the top, a narrow waist, wide sharp shoulders, no hunch), arms of natural length hanging cleanly at
+ * its sides, a little outward. It slowly drops into view, then sways a little. Its head is the
  * wrong way up for its body: RIGHT side up, staring, with two narrow glowing crimson eyes, and now and then it snaps
  * into a sharp twitch. Its shadow on the slanted red floor light darkens and stretches as it comes down.
  * With reduce motion or the No flash switch it simply hangs there, lowered and still.
@@ -94,20 +95,21 @@ export function MenuArt() {
       <g clipPath="url(#home-doorclip)">
         <g className="door-drop" data-art="doorway-creature">
           <g className="door-sway" filter="url(#home-rim)">
-            <g className="door-body" fill="#000">
-              {/* legs hooked over the lintel, knees a little bent, hanging down to the hips */}
-              <path d="M49 6L55 6L57 30L55 52L57 92L50 92L48 54L50 30Z" />
-              <path d="M65 6L71 6L70 30L72 52L70 92L63 92L63 54L64 30Z" />
-              {/* the torso in a ragged hooded robe, hanging upside down (the cloth falls toward the floor) */}
-              <path d="M47 88C52 85 68 85 73 88L78 150L80 162L74 158L70 165L66 158L61 166L57 158L52 165L48 158L42 162L43 150Z" />
+            <g className="door-body" fill="#000" data-art="doorway-body">
+              {/* straight, rigid legs hooked over the lintel, hanging dead vertical to the hips */}
+              <path d="M51 6H57L57.5 92H51.5Z" />
+              <path d="M63 6H69L68.5 92H62.5Z" />
+              {/* the torso, upside down and rigid: narrow waist at the hips, a straight back, wide sharp shoulders at the bottom */}
+              <path d="M51 90H69L70.5 108L79.5 146L81 152H39L40.5 146L49.5 108Z" />
               {/* the neck */}
-              <path d="M56 158H64L63 170H57Z" />
-              {/* arms of natural length, hanging loose toward the floor, with slender fingers */}
-              <path d="M44 150C41 166 39 182 39 198L43 199C43 183 45 168 49 154Z" />
-              <path d="M76 150C79 166 81 182 81 198L77 199C77 183 75 168 71 154Z" />
-              <g stroke="#000" strokeWidth="1.1" strokeLinecap="round" fill="none">
-                <path d="M39 198L37.5 209M40.3 199L39.8 211M41.6 199.4L42 211M43 199L44.5 208M38.6 197L36 203" />
-                <path d="M81 198L82.5 209M79.7 199L80.2 211M78.4 199.4L78 211M77 199L75.5 208M81.4 197L84 203" />
+              <path d="M56.5 152H63.5L63 168H57Z" />
+              {/* arms of natural length hanging cleanly from the shoulder points, angled a little outward */}
+              <path d="M39 151L44 151L39.5 198L35 198Z" />
+              <path d="M81 151L76 151L80.5 198L85 198Z" />
+              {/* slender fingers */}
+              <g stroke="#000" strokeWidth="1" strokeLinecap="round" fill="none">
+                <path d="M35.4 197.5L34 208M36.6 198L35.8 210M37.8 198.2L37.8 210.5M39 198L39.8 208.5" />
+                <path d="M84.6 197.5L86 208M83.4 198L84.2 210M82.2 198.2L82.2 210.5M81 198L80.2 208.5" />
               </g>
             </g>
             {/* the head, the wrong way up for the body: right side up, staring, with hair and hood falling to the floor */}
@@ -119,10 +121,11 @@ export function MenuArt() {
               <g filter="url(#home-eyeglow)" data-art="doorway-eyes">
                 <path d="M52.6 182.6L57.6 181.4L57.2 183.1Z" fill="#ff0000" opacity=".9" />
                 <path d="M67.4 182.6L62.4 181.4L62.8 183.1Z" fill="#ff0000" opacity=".9" />
-                <ellipse cx="55.6" cy="182.4" rx="1.5" ry=".55" fill="#ff2424" transform="rotate(-10 55.6 182.4)" />
-                <ellipse cx="64.4" cy="182.4" rx="1.5" ry=".55" fill="#ff2424" transform="rotate(10 64.4 182.4)" />
-                <circle cx="55.9" cy="182.3" r=".28" fill="#ffd6d0" />
-                <circle cx="64.1" cy="182.3" r=".28" fill="#ffd6d0" />
+                <ellipse cx="55.6" cy="182.4" rx="1.5" ry=".55" fill="#ff2424" transform="rotate(-8 55.6 182.4)" />
+                <ellipse cx="64.4" cy="182.4" rx="1.5" ry=".55" fill="#ff2424" transform="rotate(8 64.4 182.4)" />
+                {/* the glints sit dead centre: the eyes are locked on the player */}
+                <circle cx="55.6" cy="182.4" r=".28" fill="#ffd6d0" />
+                <circle cx="64.4" cy="182.4" r=".28" fill="#ffd6d0" />
               </g>
             </g>
           </g>
