@@ -20,7 +20,7 @@ import { LINES, speak, speakAfter, cardLine, pickCallout, SPICY_EN, CLEAN_OUTRO_
 import { useSettings } from "@/lib/settings";
 import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, REVEAL_BEAT1_SECONDS, SLOT_PERK, SLOT_COOLDOWN_MS, type Ink, type Player, type Reaction, type RoomState, type Fx, type BellCurve } from "@/lib/room";
 import type { Word } from "@/lib/words";
-import { playClue, playCorrect, playDark, playFinale, playStreak, playSwoosh, playTick, playWrong, setSfxMuted, playHorrorHatchCue } from "@/utils/soundEffects.js";
+import { playClue, playCorrect, playDark, playFinale, playStreak, playSwoosh, playTick, playWrong, setSfxMuted, playHorrorHatchCue, playOverheatSizzle } from "@/utils/soundEffects.js";
 import { RELATION_LABEL, personalFact } from "@/lib/words";
 import { similarity, similaritySentence, type Direction } from "@/lib/content";
 import { SiteNav } from "@/components/PageShell";
@@ -80,13 +80,20 @@ function RoomPage() {
   const inTable = state.phase === "question" || state.phase === "reveal";
   useHostVoice(state, me.id, name, hostDone, fx);
   useSoundEffects(state, me.id);
-  // Horror skin everywhere: while connecting or when the room is missing, follow the menu's switch; in a room, follow the room.
-  const effectiveHorror = state.phase === "missing" || state.phase === "connecting" ? s.horrorMode : Boolean(state.horrorMode);
+  // Remember if this room was in Horror mode so disconnects / missing rooms keep the horror skin.
+  const roomKey = `tandem-horror-room:${code.toUpperCase()}`;
+  const wasHorrorRoom = typeof window !== "undefined" && (() => { try { return sessionStorage.getItem(roomKey) === "1"; } catch { return false; } })();
+  const effectiveHorror = state.phase === "missing" || state.phase === "connecting" ? (s.horrorMode || wasHorrorRoom) : Boolean(state.horrorMode);
   useEffect(() => {
     document.documentElement.dataset.skin = effectiveHorror ? "horror" : "parlor";
   }, [effectiveHorror]);
-  // A horror room turns the menu switch on, so going back to the menu keeps Horror mode.
-  useEffect(() => { if (state.horrorMode && !s.horrorMode) set({ horrorMode: true }); }, [state.horrorMode]);
+  // A horror room turns the menu switch on and records the room code, so reload / Room not found keeps Horror mode.
+  useEffect(() => {
+    if (state.horrorMode) {
+      try { sessionStorage.setItem(roomKey, "1"); } catch {}
+      if (!s.horrorMode) set({ horrorMode: true });
+    }
+  }, [state.horrorMode, roomKey, s.horrorMode]);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -94,7 +101,7 @@ function RoomPage() {
       <KitDefs />
       <HandPointer />
       <CineLayer state={state} meId={me.id} />
-      <img src={table} alt="" className="tbl-felt camera-push absolute inset-0 h-full w-full object-contain opacity-80" />
+      {(!effectiveHorror || inTable) && <img src={table} alt="" className="tbl-felt camera-push absolute inset-0 h-full w-full object-contain opacity-80" />}
       <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-transparent to-background/80" />
 
       {inTable ? (
@@ -107,7 +114,7 @@ function RoomPage() {
           {state.phase === "final" ? <SiteNav /> : (
             <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
               <div className="flex items-baseline gap-3">
-                <Link to="/" className="font-display text-2xl font-bold gold-text whitespace-nowrap shrink-0">Tandem</Link>
+                <Link to="/" className="room-brand font-display text-2xl font-bold gold-text whitespace-nowrap shrink-0">Tandem</Link>
                 <span className="text-xs text-muted-foreground whitespace-nowrap">
                   {state.daily ? (<>Daily #{state.daily}{state.horrorMode ? " Â· Horror" : state.archive ? " Â· Replay" : ""}</>) : (<>Room <b className="tracking-wider text-foreground">{code}</b></>)}
                   {state.practice ? " Â· Practice" : ""}
@@ -228,7 +235,7 @@ function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (r
     if (state.phase === "reveal" && meP?.role === "player") {
       const right = state.view === "zh" ? (state.zh?.correct ?? state.correct) : state.correct;
       const timeUp = meP.choice === null || meP.choice === -1 && !state.recallAssembly?.enabled;
-      const good = meP.choice === right;
+      const good = state.recallAssembly?.enabled ? (meP.assembledWord ?? "") === (state.word?.form ?? "") : meP.choice === right;
       const verdict = timeUp ? (spicy ? SPICY_EN.timeUp : L.timeUp) : good ? (spicy ? SPICY_EN.correct : L.correct) : (spicy ? SPICY_EN.wrong : L.wrong);
       say(`${verdict} ${L.answer(state.options[right] ?? "")}`);
       if (en && state.word?.relation === "false") say(spicy ? SPICY_EN.trapReveal() : "Classic false friend trap. Check the meaning!", { queue: true, isBluffOrTease: true });
@@ -326,7 +333,9 @@ function CineLayer({ state, meId }: { state: RoomState; meId: string }) {
   const meP = state.players.find((p) => p.id === meId);
   const tension = state.phase === "question" && !!state.deadline && left > 0 && left <= 5;
   const reveal = state.phase === "reveal";
-  const good = reveal && meP?.role === "player" ? meP.choice === (state.view === "zh" ? (state.zh?.correct ?? -1) : state.correct) : null;
+  const good = reveal && meP?.role === "player"
+    ? (state.recallAssembly?.enabled ? (meP.assembledWord ?? "") === (state.word?.form ?? "") : meP.choice === (state.view === "zh" ? (state.zh?.correct ?? -1) : state.correct))
+    : null;
   return (
     <>
       <Cinematic tension={tension} />
@@ -673,11 +682,11 @@ function SimilarityMeter({ seen }: { seen: { kind?: string; relation: string }[]
 
 function Notice({ title, body, link, spinner }: { title: string; body: string; link?: boolean; spinner?: boolean }) {
   return (
-    <div className="glass mx-auto mt-20 max-w-md rounded-3xl p-8 text-center">
-      {spinner && <div className="mb-4 flex justify-center"><Spinner label="Connectingâ€¦" /></div>}
+    <div className="room-notice glass mx-auto mt-20 max-w-md rounded-3xl p-8 text-center">
+      {spinner && <div className="mb-4 flex justify-center"><Spinner label="Connecting…" /></div>}
       <h2 className="text-3xl font-bold">{title}</h2>
       <p className="mt-3 text-muted-foreground">{body}</p>
-      {link && <Link to="/" className="mt-6 inline-block rounded-xl bg-primary px-6 py-3 font-bold text-primary-foreground">Back to the lobby</Link>}
+      {link && <Link to="/" className="room-notice-btn mt-6 inline-block rounded-xl bg-primary px-6 py-3 font-bold text-primary-foreground">Back to the lobby</Link>}
     </div>
   );
 }
@@ -687,13 +696,23 @@ function useSoundEffects(state: RoomState, meId: string) {
   const { s } = useSettings();
   useEffect(() => { setSfxMuted(s.muted); }, [s.muted]);
   const meP = state.players.find((p) => p.id === meId);
+  const wasOverheated = useRef(false);
+  useEffect(() => {
+    if (meP?.slotLockedCard && !wasOverheated.current) {
+      playOverheatSizzle();
+      wasOverheated.current = true;
+    } else if (!meP?.slotLockedCard) {
+      wasOverheated.current = false;
+    }
+  }, [meP?.slotLockedCard]);
   useEffect(() => {
     if (state.phase === "question") {
       playSwoosh();
       if (state.hiddenFrom && state.round === state.hiddenFrom) playDark(); // the scores just went dark
     }
     if (state.phase === "reveal" && meP?.role === "player") {
-      if (meP.choice !== null && meP.choice === state.correct) { playCorrect(); if ((meP.streak ?? 0) >= 2) playStreak(meP.streak ?? 2); } else playWrong();
+      const right = state.recallAssembly?.enabled ? (meP.assembledWord ?? "") === (state.word?.form ?? "") : (meP.choice !== null && meP.choice === state.correct);
+      if (right) { playCorrect(); if ((meP.streak ?? 0) >= 2) playStreak(meP.streak ?? 2); } else playWrong();
     }
     if (state.phase === "final" && meP) {
       const top = Math.max(...state.players.map((p) => p.score));

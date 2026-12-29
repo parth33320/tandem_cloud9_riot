@@ -26,29 +26,31 @@ const DEFAULT: Settings = { name: "", lang: "en", voice: "", theme: "felt", mute
 
 const Ctx = createContext<{ s: Settings; set: (p: Partial<Settings>) => void }>({ s: DEFAULT, set: () => {} });
 
+function loadStoredSettings(): Settings {
+  if (typeof window === "undefined") return DEFAULT;
+  try {
+    const raw = localStorage.getItem("tandem-settings");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return { ...DEFAULT, ...parsed, avatar: { ...DEFAULT_AVATAR, ...(parsed?.avatar ?? {}) } };
+    }
+  } catch {}
+  return DEFAULT;
+}
+
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  const [s, setS] = useState<Settings>(DEFAULT);
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("tandem-settings");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        const saved = { ...DEFAULT, ...parsed, avatar: { ...DEFAULT_AVATAR, ...(parsed?.avatar ?? {}) } };
-        // The name is kept on this device, so the menu and rooms remember it.
-        setS(saved);
-      }
-    } catch {}
-  }, []);
+  const [s, setS] = useState<Settings>(loadStoredSettings);
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", s.theme);
+    document.documentElement.dataset.skin = s.horrorMode ? "horror" : "parlor";
     // The table always reads left-to-right; only Arabic host text is marked rtl where it's shown.
     document.documentElement.dir = "ltr";
     document.documentElement.lang = s.lang;
-  }, [s.theme, s.lang]);
+  }, [s.theme, s.lang, s.horrorMode]);
   const set = (p: Partial<Settings>) =>
     setS((prev) => {
       const next = { ...prev, ...p };
-      localStorage.setItem("tandem-settings", JSON.stringify(next));
+      try { localStorage.setItem("tandem-settings", JSON.stringify(next)); } catch {}
       return next;
     });
   return <Ctx.Provider value={{ s, set }}>{children}</Ctx.Provider>;

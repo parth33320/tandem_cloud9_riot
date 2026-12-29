@@ -5,7 +5,7 @@ import type { HintKind } from "./hints";
 import { setFor, type Direction, type OptionSet } from "./content";
 import { API_URL, hasServer } from "./config";
 import { toast } from "sonner";
-import { playBlock, playMessage, playPop, playShieldUp, playSplat } from "@/utils/soundEffects.js";
+import { playBlock, playMessage, playPop, playShieldUp, playSplat, playOverheatSizzle } from "@/utils/soundEffects.js";
 
 export const ROUND_SECONDS = 20;
 export const REVEAL_SECONDS = 4;
@@ -13,7 +13,7 @@ export const REVEAL_SECONDS = 4;
 export const TOTAL_ROUNDS = 10;
 
 export type Role = "player" | "spectator";
-export type Player = { id: string; name: string; /** Bots are always at the table (their seats are stored as offline). */ isBot?: boolean; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean; marks?: string; /** Phase 1 slot perks and per-card effects. */
+export type Player = { id: string; name: string; /** Bots are always at the table (their seats are stored as offline). */ isBot?: boolean; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; assembledWord?: string | null | undefined; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean; marks?: string; /** Phase 1 slot perks and per-card effects. */
   activePerk?: string | null | undefined; shieldCooldownUntilCard?: number | undefined; inkBombCooldownUntilCard?: number | undefined;
   mindPeekFlash?: { targetId: string; peekedChoice: number; expiresAt: number } | null | undefined; disabledChoices?: number[] | undefined;
   /** Pass 4: live Bell-Curve multiplier (CUMULATIVE_MULT perk). */
@@ -306,7 +306,8 @@ export function useRoom(code: string, me: Player) {
       if (st.phase === "reveal" && content && mine?.role === "player" && !(missed ?? []).some((w) => w.id === content.word.id)) {
         const dir = mine.dir ?? me.dir;
         const right = dir === "ja2zh" || (dir === "en" && mine.lang === "zh") ? correctZh : st.correct;
-        if (mine.choice !== right) missed = [...(missed ?? []), content.word];
+        const isRight = content.recallAssembly?.enabled ? (mine.assembledWord ?? "") === content.word.form : mine.choice === right;
+        if (!isRight) missed = [...(missed ?? []), content.word];
       }
       return { ...prev, ...rest, seen, missed, word: content?.word, options: content?.options ?? [], drop: content?.drop, zh: content ? { ...content.zh, correct: correctZh ?? -1 } : undefined, fillBlankPrompt: content?.fillBlankPrompt ?? null, recallAssembly: content?.recallAssembly ?? null, recallKind: (content as { recallKind?: RoomState["recallKind"] } | undefined)?.recallKind ?? st.recallKind ?? null };
     });
@@ -424,6 +425,14 @@ export function useRoom(code: string, me: Player) {
     return () => clearTimeout(t);
   }, [tickAt]);
 
+  // Resolve falling bombs promptly as they reach the thin line so they never linger un-resolved.
+  const nextBombLandAt = state.phase === "question" && state.bombs?.length ? Math.min(...state.bombs.map((b) => b.landAt)) : 0;
+  useEffect(() => {
+    if (!nextBombLandAt) return;
+    const t = setTimeout(() => void send("ping"), Math.max(40, nextBombLandAt - Date.now() + 50));
+    return () => clearTimeout(t);
+  }, [nextBombLandAt]);
+
   // "Know neither" players get a random language on each card; the server picks it when it deals.
   const mineP = state.players.find((p) => p.id === me.id);
   const dir = me.dir ?? "zh2ja";
@@ -510,6 +519,9 @@ export function useRoom(code: string, me: Player) {
             spinResult?: { perk?: string; newMult?: number; stolen?: number };
             heatResult?: { heatPct?: number; overheated?: boolean };
           };
+          if (data.heatResult?.overheated) {
+            playOverheatSizzle();
+          }
           if (data.state) apply(data.state);
         })
         .catch(() => {});

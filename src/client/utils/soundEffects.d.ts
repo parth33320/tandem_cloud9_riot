@@ -20,6 +20,7 @@ export declare function startHorrorAmbience(seed?: number, getOil?: () => number
 export declare function stopHorrorAmbience(): void;
 export declare function playHorrorRise(): void;
 export declare function playJumpscare(): void;
+export declare function playHorrorBanished(edge?: HorrorEdge): void;
 export declare function playHorrorCaught(): void;
 export declare function playHorrorSpotted(): void;
 export declare function playHorrorThunder(intensity?: number): void;
@@ -28,4 +29,6 @@ export declare function playHorrorPeek(edge?: HorrorEdge): void;
 export declare function startHostStaticBed(): void;
 export declare function stopHostStaticBed(): void;
 export declare function playHostGlitchPop(pan?: number): void;
+export declare function playOverheatSizzle(): void;
+
 

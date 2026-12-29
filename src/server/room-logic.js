@@ -1272,13 +1272,28 @@ export const OVERCLOCK_COOLDOWN_MS = 300;
 export const OVERCLOCK_BASE_HEAT = 40;
 
 export function stepOverclockHeat(player, rng = Math.random) {
-  const currentHeat = player.overclockHeat ?? OVERCLOCK_BASE_HEAT;
+  const currentHeat = (player.overclockHeat && player.overclockHeat > 0) ? player.overclockHeat : OVERCLOCK_BASE_HEAT;
   const gain = 15 + Math.floor(rng() * 31); // +15..+45%
   const nextHeat = Math.min(100, currentHeat + gain);
   const overheated = nextHeat >= 100;
   player.overclockHeat = nextHeat;
   if (overheated) player.slotLockedCard = true;
   return { heatPct: nextHeat, gain, overheated };
+}
+
+/**
+ * Claude design: Pausing cools randomly (-10% to -30% / sec).
+ * Dropping to 0% Heat ends Overclock early (resets to base 40% on next activation).
+ */
+export function stepOverclockCool(player, dtSec = 0.25, rng = Math.random) {
+  const currentHeat = player.overclockHeat ?? 0;
+  if (currentHeat <= 0) return { heatPct: 0, cooled: 0, endedEarly: false };
+  const coolRatePerSec = 10 + rng() * 20; // 10..30% / sec
+  const delta = Math.max(1, Math.round(coolRatePerSec * dtSec));
+  const nextHeat = Math.max(0, currentHeat - delta);
+  player.overclockHeat = nextHeat;
+  const endedEarly = nextHeat === 0;
+  return { heatPct: nextHeat, cooled: delta, endedEarly };
 }
 
 /** Prompt 5: Level 2 Immunity [Let It Hit] net-gain check when a steal shifts multiplier tier. */

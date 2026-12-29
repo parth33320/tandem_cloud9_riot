@@ -210,6 +210,51 @@ export function HorrorLayer({ h, muted, seed = 1 }: { h: Horror; muted: boolean;
     return () => stopHorrorAmbience();
   }, [h.on, tapped, muted, seed]);
 
+  // Random periodic low-oil flicker: room stays steadily dark most of the time, with occasional irregular sputters.
+  const veilRef = useRef(h.veilOpacity);
+  veilRef.current = h.veilOpacity;
+  const canPeriodicFlicker = h.flicker && h.veilOpacity > 0 && h.veilOpacity < 1;
+  const [flickerVeil, setFlickerVeil] = useState<number | null>(null);
+  useEffect(() => {
+    if (!canPeriodicFlicker) {
+      setFlickerVeil(null);
+      return;
+    }
+    let cancelled = false;
+    const timers: number[] = [];
+    const schedule = () => {
+      if (cancelled) return;
+      const wait = 2600 + Math.random() * 4200;
+      const t0 = window.setTimeout(() => {
+        if (cancelled) return;
+        const base = veilRef.current;
+        const dip = Number(Math.min(0.97, base + 0.08 + Math.random() * 0.07).toFixed(3));
+        const flash = Number(Math.max(0.18, base - (0.14 + Math.random() * 0.12)).toFixed(3));
+        const d1 = 45 + Math.floor(Math.random() * 45);
+        const d2 = 55 + Math.floor(Math.random() * 55);
+        const d3 = 45 + Math.floor(Math.random() * 50);
+        setFlickerVeil(flash);
+        timers.push(
+          window.setTimeout(() => { if (!cancelled) setFlickerVeil(dip); }, d1),
+          window.setTimeout(() => { if (!cancelled) setFlickerVeil(Math.random() < 0.45 ? flash : base); }, d1 + d2),
+          window.setTimeout(() => {
+            if (!cancelled) {
+              setFlickerVeil(null);
+              schedule();
+            }
+          }, d1 + d2 + d3),
+        );
+      }, wait);
+      timers.push(t0);
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      timers.forEach((id) => clearTimeout(id));
+      setFlickerVeil(null);
+    };
+  }, [canPeriodicFlicker]);
+
   // Something climbed into a breach: rattle the prop on that stereo side + subtle tension swell.
   const prevThreatEdge = useRef<string | null>(null);
   useEffect(() => {
@@ -233,6 +278,17 @@ export function HorrorLayer({ h, muted, seed = 1 }: { h: Horror; muted: boolean;
   return (
     <>
       <div aria-hidden="true" data-testid="hz-dark" className={`hz-dark ${h.flicker ? "is-flicker" : ""}`} style={{ background: dark }} />
+      {h.veilOpacity > 0 && (
+        <div
+          aria-hidden="true"
+          data-testid="hz-oil-veil"
+          className="hz-oil-veil"
+          style={{
+            backgroundColor: `rgba(0, 0, 0, ${flickerVeil ?? h.veilOpacity})`,
+            transition: flickerVeil !== null ? "background-color 0.04s linear" : undefined,
+          }}
+        />
+      )}
       {h.low && <div aria-hidden="true" data-testid="hz-tint" className="hz-tint" />}
       {h.lightning && <div aria-hidden="true" data-testid="hz-lightning" className="hz-lightning" />}
       {h.scaring && <ScareStage calm={h.calm} scareKey={h.scareAt} />}

@@ -53,66 +53,70 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
   if (!reveal && state.recallKind === "cjkChoice") {
     return (
       <div className="tbl-word is-reverse" data-testid="reverse-recall">
-        <span className="tbl-lang">Which word fits?</span>
-        <p className="tbl-prompt is-main" lang="en">{state.fillBlankPrompt}</p>
-        {finalCard && <span className="tbl-final"><Icon name="crown" size={16} /> x2</span>}
+        <div className="tbl-qcard has-prose" data-testid="question-card">
+          <span className="tbl-lang">Which word fits?</span>
+          <p className="tbl-prompt is-main" lang="en">{state.fillBlankPrompt}</p>
+          {finalCard && <span className="tbl-final"><Icon name="crown" size={16} /> x2</span>}
+        </div>
       </div>
     );
   }
   if (!reveal) {
     const text = showZh ? w.zhForm : w.form;
+    const hasProse = Boolean(state.fillBlankPrompt || aiPaid);
+    const wordSize =
+      text.length >= 4 ? "1.18rem" :
+      text.length === 3 ? "1.48rem" :
+      text.length === 2 ? "2.0rem" : "2.4rem";
     return (
       <div className="tbl-word">
-        <div className="tbl-word-main">
-          <span lang={showZh ? "zh-Hans" : "ja"} className={`tbl-word-text ${showZh ? "f-zh" : "f-ja"}`} style={{ fontSize: text.length > 3 ? "2.1rem" : "2.9rem" }}>{text}</span>
-          {dir !== "en" && <span className="tbl-reading">{showZh ? w.pinyin : w.reading}</span>}
-          {dir === "en" && w.zhForm !== w.form && (
-            <span className="tbl-reading">{showZh ? "JP" : "ZH"} <b lang={showZh ? "ja" : "zh-Hans"} className={showZh ? "f-ja" : "f-zh"}>{showZh ? w.form : w.zhForm}</b></span>
-          )}
-        </div>
-        {state.fillBlankPrompt && <p className="tbl-prompt">{state.fillBlankPrompt}</p>}
-        {aiPaid && (
-          <div className="tbl-ai" role="status" data-testid="hint-text">
-            <span lang="en">{hintFor(w, showZh)}</span>
+        <div className={`tbl-qcard ${hasProse ? "has-prose" : ""}`} data-testid="question-card">
+          <div className="tbl-word-main">
+            <span lang={showZh ? "zh-Hans" : "ja"} className={`tbl-word-text ${showZh ? "f-zh" : "f-ja"}`} style={{ fontSize: wordSize }}>{text}</span>
+            {dir !== "en" && <span className="tbl-reading">{showZh ? w.pinyin : w.reading}</span>}
+            {dir === "en" && w.zhForm !== w.form && (
+              <span className="tbl-reading">{showZh ? "JP" : "ZH"} <b lang={showZh ? "ja" : "zh-Hans"} className={showZh ? "f-ja" : "f-zh"}>{showZh ? w.form : w.zhForm}</b></span>
+            )}
           </div>
-        )}
-        {finalCard && <span className="tbl-final"><Icon name="crown" size={16} /> x2</span>}
+          {state.fillBlankPrompt && <p className="tbl-prompt">{state.fillBlankPrompt}</p>}
+          {aiPaid && (
+            <div className="tbl-ai" role="status" data-testid="hint-text">
+              <span lang="en">{hintFor(w, showZh)}</span>
+            </div>
+          )}
+          {finalCard && <span className="tbl-final"><Icon name="crown" size={16} /> x2</span>}
+        </div>
       </div>
     );
   }
 
-  // Reveal: JP and ZH side by side. A true friend shares one meaning, shown once.
+  // Reveal: show the CJK word once, then the JP and ZH meanings (shared once for true friends, side by side otherwise).
   const shared = w.relation === "true";
-  const sameForm = w.form === w.zhForm;
+  const headForm = showZh ? (w.zhForm || w.form) : w.form;
   return (
     <div className="tbl-reveal">
       <div className="tbl-rel"><Icon name={REL_ICON[w.relation] ?? "swap"} size={18} /><b>{RELATION_LABEL[w.relation]}</b>{w.by && <span className="tbl-by">by @{w.by}</span>}{finalCard && <span className="tbl-final"><Icon name="crown" size={16} /> x2</span>}</div>
       {shared ? (
         <div className="tbl-mean-one">
           <div className="tbl-forms">
-            <span lang="ja" className="tbl-form f-ja">{w.form}</span>
-            {!sameForm && <><Icon name="versus" size={18} /><span lang="zh-Hans" className="tbl-form f-zh">{w.zhForm}</span></>}
+            <span lang={showZh ? "zh-Hans" : "ja"} className={`tbl-form ${showZh ? "f-zh" : "f-ja"}`}>{headForm}</span>
           </div>
-          <span className="tbl-reading">{w.reading}{!sameForm || w.pinyin !== w.reading ? ` / ${w.pinyin}` : ""}</span>
+          <span className="tbl-reading">{w.reading}{w.pinyin !== w.reading ? ` / ${w.pinyin}` : ""}</span>
           <b className="tbl-meaning">{w.ja}</b>
         </div>
       ) : (
         <>
-          {sameForm && (
-            <div className="tbl-forms">
-              <span lang="ja" className="tbl-form f-ja">{w.form}</span>
-            </div>
-          )}
+          <div className="tbl-forms">
+            <span lang={showZh ? "zh-Hans" : "ja"} className={`tbl-form ${showZh ? "f-zh" : "f-ja"}`}>{headForm}</span>
+          </div>
           <div className="tbl-mean-two">
             <div className="tbl-col">
               <span className="tbl-lang">JP</span>
-              {!sameForm && <span lang="ja" className="tbl-form f-ja">{w.form}</span>}
               <span className="tbl-reading">{w.reading}</span>
               <b className="tbl-meaning" lang="en">{w.ja}</b>
             </div>
             <div className="tbl-col">
               <span className="tbl-lang">ZH</span>
-              {!sameForm && <span lang="zh-Hans" className="tbl-form f-zh">{w.zhForm}</span>}
               <span className="tbl-reading">{w.pinyin}</span>
               <b className="tbl-meaning" lang="en">{w.zh}</b>
             </div>

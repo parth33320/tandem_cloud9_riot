@@ -119,6 +119,7 @@ type Seat = {
   bookmarkRoundsLeft?: number | undefined;
   /** Prompt 5: Overclock heat (0-100). */
   overclockHeat?: number | undefined;
+  lastOverclockCoolAt?: number | undefined;
   /** Prompt 5: seat locked out of spinning when overheat reached 100%. */
   slotLockedCard?: boolean | undefined;
   /** Prompt 5: breakdown rounds remaining. */
@@ -413,7 +414,7 @@ export function cleanBonusFor(r: Room, p: Seat, right: boolean): number {
   return p.hasVow2Active ? (logic as any).RECALL_CLEAN_BONUS_VOW2 : (logic as any).RECALL_CLEAN_BONUS_BASE;
 }
 
-function startRound(r: Room, round: number, lead: number, pool: Word[]) {
+export function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   // Daily challenges deal the same answer order to everyone.
   const n = r.daily ? dailySeed(r.daily, round) : Math.floor(Math.random() * 1e9);
   botAi.reconcileBotRoster(r);
@@ -421,11 +422,14 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   // Recall cards: some become Reverse Recall, on a word seen earlier this game (it is not dealt again as new).
   const recall = R.isRecallCard(round - 1, r.recallIndices ?? []);
   const reverse = recall ? reverseRecallFor(r, round, pool, n) : null;
-  // Random shuffle that never repeats a card in a game; community or trap words land on their chosen rounds.
-  const content = reverse ?? (pick && !r.seenIds.includes(pick.id) ? dealWord(pick, pool, n) : dealRound(n, r.seenIds, pool));
+  const seen = seenWords(r);
+  // Recall rounds strictly reuse words seen earlier in this game; normal rounds pick unseen words.
+  const content = reverse ?? (recall && seen.length > 0
+    ? dealWord(seen[n % seen.length]!, pool, n)
+    : (pick && !r.seenIds.includes(pick.id) ? dealWord(pick, pool, n) : dealRound(n, r.seenIds, pool)));
   // A one-character word cannot be built from tiles: that Recall card is answered by picking (English choices).
   r.recallKind = reverse ? 'cjkChoice' : recall ? ([...content.word.form].length >= 2 ? 'assembly' : 'choice') : null;
-  if (!reverse) r.seenIds.push(content.word.id);
+  if (!r.seenIds.includes(content.word.id)) r.seenIds.push(content.word.id);
   // The clock waits for the hosts to finish reading (at most READ_CAP_MS, long enough to read four long answers aloud).
   // Votes cast in the Reveal steer this card's spin pool, then reset.
   const tally: Record<string, number> = {};
@@ -457,26 +461,31 @@ function startRound(r: Room, round: number, lead: number, pool: Word[]) {
     p.personalDeadline = undefined;
     p.disabledChoices = []; p.mindPeekFlash = null; p.hoveredChoice = null;
     p.shieldCooldownUntilCard = undefined; p.inkBombCooldownUntilCard = undefined;
-    p.slotLockedCard = false; p.overclockHeat = 40; p.cursorHex = null; p.assembledWord = null; p.consecutiveSlotWhiffs = 0; p.hasVow2Active = false; p.hasVow3AllIn = false; p.horrorBonusCanceled = false; p.spinCountRound = 0; p.lastHesitationTickAt = undefined;
+    p.slotLockedCard = false; p.overclockHeat = 40; p.lastOverclockCoolAt = undefined; p.cursorHex = null; p.assembledWord = null; p.consecutiveSlotWhiffs = 0; p.hasVow2Active = false; p.hasVow3AllIn = false; p.horrorBonusCanceled = false; p.spinCountRound = 0; p.lastHesitationTickAt = undefined;
     if (p.role === 'spectator') p.role = 'player';
     if (r.horrorMode) {
       // Humans opt in automatically on Horror rooms; ~20% of bots join Horror pacing.
       if (p.hasHorrorVow === undefined) {
         p.hasHorrorVow = p.isBot ? Math.random() < 0.2 : true;
       }
-      if (p.lanternPct === undefined) p.lanternPct = 100;
+      // Reset lantern oil to baseline when the next card starts (never during Reveal).
+      p.lanternPct = 100;
+      p.horrorBlackoutUntil = undefined;
       p.activePeekSide = 'none';
       p.mugshotStateCode = 0;
-      r.activePeekSide = null;
-      r.mugshotState = null;
-      r.nextMonsterAt = undefined;
-      r.monsterSpawnedAt = undefined;
-      r.wrongPeekCharged = false;
     }
     r.nextBotBombAt = undefined;
     // "Know neither" players get a random language on each card. They can't switch, because comparing
     // the Japanese and Chinese answer lists would give the answer away.
     if (p.dir === 'en') p.lang = (r.daily ? hash(`${n}-lang`) % 2 === 0 : Math.random() < 0.5) ? 'ja' : 'zh';
+  }
+  if (r.horrorMode) {
+    r.lanternPct = 100;
+    r.activePeekSide = null;
+    r.mugshotState = null;
+    r.nextMonsterAt = undefined;
+    r.monsterSpawnedAt = undefined;
+    r.wrongPeekCharged = false;
   }
 }
 function beginClock(r: Room) {
@@ -816,6 +825,20 @@ function catchUp(r: Room, fx: Effect[]) {
   // Pass 5: resolve falling bombs only during active question phase.
   if (r.phase === 'question') {
     resolveBombs(r, fx, now);
+    // Claude design: Pausing Overclock cools randomly (-10% to -30% / sec)
+    for (const p of r.players.values()) {
+      if (p.role === 'player' && (p.overclockHeat ?? 0) > 0) {
+        const lastSpin = p.lastSpinAt ?? 0;
+        if (now - lastSpin >= 800) {
+          const lastCool = p.lastOverclockCoolAt ?? lastSpin;
+          if (now - lastCool >= 250) {
+            const dtSec = Math.min(1.0, Math.max(0.1, (now - lastCool) / 1000));
+            p.lastOverclockCoolAt = now;
+            (logic as any).stepOverclockCool(p, dtSec);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -906,7 +929,7 @@ type BellCurveData = {
 };
 
 export function getRoomBellCurve(room: Record<string, any>): BellCurveData | null {
-  if (room.isDaily || room.isSolo) return null;
+  if (room.isDaily || (room.isSolo && !room.practiceFor)) return null;
   const list = seatListOf(room);
   return computeLobbyBellCurve(list as Array<{ id: string; score: number }>) as unknown as BellCurveData;
 }
@@ -988,7 +1011,7 @@ export function executeSlotSpin(
   now = Date.now(),
   { bypassCooldown = false }: { bypassCooldown?: boolean } = {},
 ) {
-  if (room.isDaily || room.isSolo) throw new Error('SLOT_DISABLED_IN_MODE');
+  if (room.isDaily || (room.isSolo && !room.practiceFor)) throw new Error('SLOT_DISABLED_IN_MODE');
   if (room.phase !== 'question') throw new Error('NOT_IN_QUESTION_PHASE');
   if (isCard10Room(room)) throw new Error('SLOT_LOCKED_ON_CARD_10');
 
@@ -1406,7 +1429,10 @@ export function resolveBombs(r: Room, fx: Effect[], now: number) {
       const radius = B.ringRadius(tier?.paddleWidthPct ?? 30, t.wideCatchRound === r.round);
       // A hexed or splatted bot catches worse, as a person would.
       const botCatches = t.isBot ? Math.random() < 0.3 + ((tier?.paddleWidthPct ?? 24) - 14) / 100 - (botAi as any).botCatchPenalty(t, now) : undefined;
-      const out = midAir.has(bomb.id) ? 'caught' : B.judge({ bomb, target: t, ring: r.rings?.[t.id], radius, magnet: t.magnetRound === r.round, botCatches });
+      const ring = r.rings?.[t.id];
+      const mag = t.magnetRound === r.round;
+      const hoveredOnLine = !t.isBot && t.choice === null && !!ring && now >= bomb.landAt && (ring.t ?? 0) >= bomb.landAt && B.inRing((() => { let bx = B.bombX(bomb, bomb.landAt); if (mag) bx += Math.max(-B.MAGNET_PULL, Math.min(B.MAGNET_PULL, ring.x - bx)); return bx; })(), B.RING_LINE_Y, { x: ring.x, y: ring.y ?? B.RING_LINE_Y }, radius + B.BOMB_PAD, ring.k);
+      const out = midAir.has(bomb.id) || hoveredOnLine ? 'caught' : B.judge({ bomb, target: t, ring, radius, magnet: mag, botCatches });
       if (out === 'caught') {
         fxPush(r, fx, 'bomb-catch', bomb.throwerId, t.id);
         hzEvent(r, t, 'PADDLE_PARRY', now);
@@ -1620,7 +1646,7 @@ rooms.post('/:code/answer', async (c) => {
       const nowMs = Date.now();
       const roundStart = r.baseDeadline ? r.baseDeadline - ROUND_MS : nowMs;
       const answerMs = Math.max(0, (p.answeredAt ?? nowMs) - roundStart);
-      const isRight = p.choice === R.rightFor(r, p);
+      const isRight = isAnswerRight(r, p);
       hzEvent(r, p, isRight ? 'RIGHT_ANSWER' : 'WRONG_ANSWER', nowMs, { answerMs });
       if (!isRight && p.choice !== -1) hzWiden(r, p);
     }
@@ -1870,9 +1896,12 @@ rooms.post('/:code/ring', async (c) => {
       const step = B.stepRing(stored.rings[id], want, Date.now(), wantY, aspect);
       stored.rings[id] = step.ring;
       result = { x: step.ring.x, y: step.ring.y ?? B.RING_LINE_Y, rejected: step.rejected };
-      // A bomb aimed at me has entered the ring: resolve it now (a full room update below).
+      // A bomb aimed at me has entered the ring (or already reached the line): resolve it right away.
       const t = Date.now();
-      catchNow = (stored.bombs ?? []).some((bb) => bb.targetId === id && t < bb.landAt && B.catchTime(bb, step.ring, B.ringRadius(30, false), false, t) > 0);
+      const curve = getRoomBellCurve(stored as any);
+      const rad = B.ringRadius(curve?.byId?.[id]?.paddleWidthPct ?? 30, seat.wideCatchRound === stored.round);
+      const mag = seat.magnetRound === stored.round;
+      catchNow = (stored.bombs ?? []).some((bb) => (bb.targetId === id || bb.targetId === null) && (t >= bb.landAt || B.catchTime(bb, step.ring, rad, mag, t) > 0));
       return stored;
     }, ROOM_TTL);
   } catch (e) {
@@ -1938,6 +1967,7 @@ rooms.post('/:code/overclock', async (c) => {
       (r.bombs ??= []).push(B.spawnBomb({ id: `hazard_${now}_${Math.floor(Math.random() * 1e4)}`, throwerId: id, targetId: null, source: 'hazard', now, fallSec: 2.2 }));
     }
     p.lastSpinAt = now;
+    p.lastOverclockCoolAt = now;
     return true;
   });
   return c.json({ state, spinResult, heatResult });

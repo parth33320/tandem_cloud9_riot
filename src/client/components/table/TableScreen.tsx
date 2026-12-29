@@ -159,7 +159,7 @@ export function TableScreen(props: TableProps) {
 }
 
 function TimerPlate({ left, reveal, reading, flash }: { left: number; reveal: boolean; reading: boolean; flash: boolean }) {
-  if (reveal) return <div className="tbl-timer is-label" aria-label="Reveal phase, clock paused" title="Reveal phase: clock paused" data-testid="timer-reveal"><Icon name="peek" size={16} /><small>REVEAL</small></div>;
+  if (reveal) return null;
   if (reading) return <div className="tbl-timer is-label" aria-label="The host is reading the word" title="The host is reading the word" data-testid="timer-reading"><Icon name="sound" size={16} /><small>READING</small></div>;
   const low = left <= 5;
   return (
@@ -255,6 +255,7 @@ function topPlusMe(ranked: Player[], meId: string, n: number) {
 
 function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: React.MutableRefObject<number>; posYRef: React.MutableRefObject<number>; ringRef: React.MutableRefObject<HTMLDivElement | null>; h: Horror }) {
   const { state, meId, meP, ink, spectator, posRef, posYRef, ringRef } = props;
+  const { s: settings } = useSettings();
   const reveal = state.phase === "reveal";
   const cardRef = useRef<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -319,8 +320,8 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
         // Mid-air catch, at once: a bomb that enters the ring (with a little padding for the bomb icon) pops right away.
         const t0 = Date.now();
         for (const b of bombsRef.current) {
-          if (caughtRef.current.has(b.id) || t0 < b.spawnedAt || t0 > b.landAt) continue;
-          let bx = bombX(b, t0);
+          if (caughtRef.current.has(b.id) || t0 < b.spawnedAt) continue;
+          let bx = bombX(b, Math.min(t0, b.landAt));
           const by = bombProgress(b, t0);
           if (magnetRef.current && by > 0.6) bx += clamp(posRef.current - bx, -MAGNET_PULL, MAGNET_PULL) * ((by - 0.6) / 0.4);
           if (inRing(bx, by, { x: posRef.current, y: posYRef.current }, radiusRef.current + BOMB_PAD, g.k)) {
@@ -328,8 +329,9 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
             setCaughtTick((n) => n + 1);
             playBlock();
             if (el) { el.classList.remove("is-catch"); void el.offsetWidth; el.classList.add("is-catch"); }
-            // tell the server now, so it resolves the catch mid-air
-            sent.current = { t: 0, x: -1, y: -1 };
+            // Flush the catch ring position to the server immediately (even if hovering steady without further pointer movement).
+            sent.current = { t: t0, x: posRef.current, y: posYRef.current };
+            moveRef.current(Math.round(posRef.current * 1000) / 1000, Math.round(posYRef.current * 1000) / 1000, Math.round(g.k * 1000) / 1000);
           }
         }
         // The Horror spotlight and the Dark-Room mask read these.
@@ -370,10 +372,11 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
   const bombs = state.bombs ?? [];
   const frame = useRaf(bombs.length > 0 && !reveal);
 
+  const isRecall = (state.recallIndices ?? []).includes((state.round ?? 0) - 1);
   return (
     <section
       ref={cardRef}
-      className="tbl-card kit-panel"
+      className={`tbl-card kit-panel ${isRecall ? "is-recall-card" : ""}`}
       data-testid="card"
       onPointerDownCapture={(e) => { drag.current = { down: true, x: e.clientX, y: e.clientY, moved: false }; }}
       onClickCapture={(e) => { if (drag.current.moved) { drag.current.moved = false; e.stopPropagation(); e.preventDefault(); } }}
@@ -395,7 +398,9 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
           );
         })}
       </div>
-      <div className="tbl-line" aria-hidden="true" />
+      <div className="tbl-line" aria-hidden={!props.h.on || reveal || spectator || undefined}>
+        {props.h.on && !reveal && !spectator && <RailFace h={props.h} avatar={settings.avatar} posRef={posRef} posYRef={posYRef} />}
+      </div>
       <div ref={rowsRef} className={`tbl-rows ${reveal ? "" : "is-q"}`} data-testid="answer-rows">
         {reveal ? <ResultRows state={state} meP={meP} /> : spectator ? <SpectatorPicks state={state} /> : <Answers {...props} drag={drag} />}
         {/* Ink lands on the answers themselves (taps pass straight through, gone after 4 s) */}
@@ -548,7 +553,15 @@ function RecallTiles({ assembly, disabled, onSubmit }: { assembly: { targetLengt
 /** Reveal: only the right answer and my wrong pick, each with a mark and a word. */
 function ResultRows({ state, meP }: { state: RoomState; meP: Player | undefined }) {
   const mine = meP?.choice ?? null;
-  const rows = [state.correct, ...(mine !== null && mine !== state.correct ? [mine] : [])];
+  const hasValidCorrect = state.correct >= 0 && state.correct < state.options.length;
+  const hasValidMine = mine !== null && mine >= 0 && mine < state.options.length;
+  const assembled = state.recallAssembly?.enabled ? (meP?.assembledWord ?? null) : null;
+  const rightForm = state.word?.form ?? "";
+  const wrongAssembly = assembled !== null && rightForm !== "" && assembled !== rightForm;
+  const rows = [
+    ...(hasValidCorrect ? [state.correct] : []),
+    ...(hasValidMine && mine !== state.correct ? [mine] : []),
+  ];
   return (
     <>
       {rows.map((i) => (
@@ -557,7 +570,13 @@ function ResultRows({ state, meP }: { state: RoomState; meP: Player | undefined 
           {state.options[i] ?? ""}
         </KitButton>
       ))}
-      {mine === null && <p className="tbl-small tbl-center">No answer this card</p>}
+      {wrongAssembly && (
+        <KitButton key="assembled-mine" variant="tag" name="Your answer" staticRow
+          badge={<Icon name="close" size={14} />} testId="result-mine">
+          {assembled}
+        </KitButton>
+      )}
+      {!hasValidMine && assembled === null && <p className="tbl-small tbl-center">No answer this card</p>}
     </>
   );
 }
@@ -591,7 +610,8 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
   const shieldReason = meP.shield ? "Shield is up" : meP.score < shieldCost ? `Needs ${shieldCost} points` : !others.length ? "Needs another player" : undefined;
   const spinReason = answered ? "Already answered" : card10 ? "Not on the final card" : overtime ? "Time is up" : spinCool ? "Wait a second" : undefined;
   const ocLocked = answered || !!meP.slotLockedCard || broken;
-  const ocReason = answered ? "Already answered" : broken ? `Broken for ${meP.breakdownRoundsLeft} cards` : meP.slotLockedCard ? "Overheated" : undefined;
+  const ocReason = answered ? "Already answered" : broken ? `Broken for ${meP.breakdownRoundsLeft} cards` : meP.slotLockedCard ? "Overheated (100% Heat)" : undefined;
+  const ocBadge = meP.slotLockedCard ? "100% 🔥" : broken ? `${meP.breakdownRoundsLeft} ⚠️` : `${heat}%`;
   const activePerk = meP.activePerk ?? null;
   const plan = state.mine?.perkPlan ?? null;
   const usable = !!plan;
@@ -603,10 +623,9 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
 
   return (
     <div className="tbl-abil">
-      <div className={`kit-rail ${props.h.on ? "has-face" : ""}`} role="toolbar" aria-label="Abilities" data-testid="ability-rail">
+      <div className="kit-rail" role="toolbar" aria-label="Abilities" data-testid="ability-rail">
         {!solo && state.bellCurve && <KitButton testId="ability-spin" description={"Spin the slot for a random perk (once every few seconds)"} icon="spin" name="Spin" size={44} disabled={!!spinReason} reason={spinReason} onClick={props.onSpin} />}
-        {!solo && <KitButton testId="ability-overclock" description={"Spin fast for a perk; heat builds and can break your slot"} icon="overclock" name="Overclock" size={44} badge={`${heat}`} disabled={ocLocked} reason={ocReason} onClick={props.onOverclockSpin} />}
-        {props.h.on && <RailFace h={props.h} avatar={settings.avatar} posRef={props.posRef} posYRef={props.posYRef} />}
+        {!solo && <KitButton testId="ability-overclock" description={"Spin fast for a perk; heat builds and can break your slot"} icon="overclock" name="Overclock" size={44} badge={ocBadge} disabled={ocLocked} reason={ocReason} onClick={props.onOverclockSpin} />}
         <KitButton testId="ability-eliminate" description={`Remove two wrong answers (-${HINT_COST.eliminate} points if right)`} icon="eliminate" name="Eliminate" size={44} badge={`-${HINT_COST.eliminate}`} on={used.includes("eliminate")} disabled={used.includes("eliminate") || !!hintReason} reason={used.includes("eliminate") ? "Already used" : hintReason} onClick={() => onHint("eliminate")} />
         <KitButton testId="ability-category" description={`Show if it is a true, false or half friend (-${HINT_COST.category})`} icon="category" name="Category" size={44} badge={`-${HINT_COST.category}`} on={used.includes("category")} disabled={used.includes("category") || !!hintReason} reason={used.includes("category") ? "Already used" : hintReason} onClick={() => onHint("category")} />
         <KitButton testId="ability-ai" description={`A sentence with the meaning blanked out (-${HINT_COST.ai})`} icon="ai" name="Hint" size={44} badge={`-${HINT_COST.ai}`} on={used.includes("ai")} disabled={used.includes("ai") || !!hintReason} reason={used.includes("ai") ? "Already used" : hintReason} onClick={() => onHint("ai")} />

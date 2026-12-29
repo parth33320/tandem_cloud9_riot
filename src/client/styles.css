@@ -133,6 +133,30 @@
   --felt: oklch(0.35 0.14 25);
   --scene: radial-gradient(ellipse at 50% 30%, oklch(0.38 0.15 25), oklch(0.08 0.03 25) 75%);
 }
+/* Horror skin: override root tokens so non-table screens (Room not found, Connecting, Waiting, Final, modals) never fall back to parlor green/gold */
+:root[data-skin="horror"], [data-skin="horror"] {
+  --radius: 0px;
+  --background: #050202;
+  --foreground: #e8dccb;
+  --card: #0c0707;
+  --card-foreground: #e8dccb;
+  --popover: #0b0606;
+  --popover-foreground: #e8dccb;
+  --primary: #9e151c;
+  --primary-foreground: #f4ead0;
+  --secondary: #1b0b0c;
+  --secondary-foreground: #e8dccb;
+  --muted: #180b0b;
+  --muted-foreground: #b89f96;
+  --accent: #c4151c;
+  --accent-foreground: #f4ead0;
+  --border: #6e181d;
+  --input: #55320f;
+  --ring: #c4151c;
+  --felt: #0e0606;
+  --gold: #e01414;
+  --scene: radial-gradient(ellipse at 50% 25%, #160607, #030101 75%);
+}
 
 @layer base {
   * { border-color: var(--color-border); }
@@ -434,7 +458,7 @@
 .tbl-chip-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; text-align: left; }
 .tbl-card { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 8px 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
 .tbl-top { position: relative; flex: 1; min-height: 0; display: flex; }
-.tbl-line { position: relative; flex: none; height: 30px; }
+.tbl-line { position: relative; flex: none; height: 34px; display: flex; align-items: center; justify-content: center; }
 .tbl-line::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; background: currentColor; opacity: .55; }
 .tbl-ring { position: fixed; left: 50%; top: 50%; width: 60px; height: 60px; transform: translate(-50%, -50%); border: 3px solid #8a1f24; border-radius: 50%; background: rgba(138,31,36,.08); pointer-events: none; box-shadow: 0 0 0 2px rgba(255,255,255,.5); z-index: 50; }
 .tbl-ring.is-catch { animation: tbl-ring-catch .32s ease-out; }
@@ -449,12 +473,17 @@
 .kb-tag .kb-badge { right: 8px; bottom: 50%; margin-bottom: -8px; height: 20px; min-width: 20px; }
 .kb-static { pointer-events: none; cursor: default; }
 
-.tbl-word { position: relative; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px 8px 0; text-align: center; }
-.tbl-word-main { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.tbl-word-text { font-weight: 600; line-height: 1.1; overflow-wrap: anywhere; }
-.tbl-reading { font-size: 13px; opacity: .75; }
-.tbl-prompt { margin: 0; font-size: 13px; }
-.tbl-ai { max-width: 100%; font-size: 12px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tbl-word { position: relative; flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 4px 10px; text-align: center; }
+.tbl-qcard { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: auto; min-width: 96px; max-width: 132px; height: min(100%, 148px); aspect-ratio: 5 / 7; padding: 10px 8px; border-radius: 6px;
+  background: radial-gradient(circle at 22% 18%, rgba(255,255,255,.35), transparent 55%), linear-gradient(165deg, #f8f1dc, #e9dab5); color: #241a0d; border: 1px solid #9c7a32;
+  box-shadow: 0 5px 12px rgba(0,0,0,.42), inset 0 0 0 3px #f8f1dc, inset 0 0 0 4px rgba(138,106,34,.35); }
+.tbl-qcard.has-prose { width: fit-content; min-width: min(210px, 100%); max-width: 100%; height: auto; aspect-ratio: auto; padding: 8px 14px; }
+.tbl-word-main { display: flex; flex-direction: column; align-items: center; gap: 3px; max-width: 100%; }
+.tbl-word-text { font-weight: 600; line-height: 1.08; overflow-wrap: anywhere; }
+.tbl-qcard:not(.has-prose) .tbl-word-text { white-space: nowrap; word-break: keep-all; overflow-wrap: normal; max-width: 100%; }
+.tbl-reading { font-size: 12.5px; line-height: 1.15; opacity: .78; max-width: 100%; }
+.tbl-prompt { margin: 0; font-size: 12.5px; line-height: 1.25; }
+.tbl-ai { max-width: 100%; font-size: 11.5px; line-height: 1.22; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tbl-ai-wait { display: inline-flex; align-items: center; gap: 4px; }
 .tbl-final { position: absolute; top: 2px; right: 2px; display: inline-flex; align-items: center; gap: 2px; font-weight: 700; font-size: 12px; color: #8a1f24; }
 .tbl-reveal .tbl-final { position: static; }
@@ -613,9 +642,11 @@
 [data-skin="horror"] .home-bg { opacity: 0; }
 [data-skin="horror"] .home-shade { background: #000; }
 [data-skin="horror"] .home-title { font-family: "Segoe Script", "Brush Script MT", "Bradley Hand", cursive; font-size: 32px; text-transform: uppercase; color: #e01414; transform: rotate(-4deg); transform-origin: left bottom; text-shadow: 2px 1px 0 #3a0306; filter: url(#kit-scratch); }
-[data-skin="horror"] .home-ribbon .kb-tag { font-family: "Segoe Script", "Bradley Hand", cursive; text-transform: none; }
-[data-skin="horror"] .home-play { left: 162px; }
-[data-skin="horror"] .home-play .kb-seal { background: none; clip-path: none; min-width: 0; width: 72px; height: 42px; padding: 0; color: #ff2a2a; font: 700 20px "Segoe Script", "Bradley Hand", cursive; text-decoration: underline; letter-spacing: 0; text-shadow: 1px 1px 0 #3a0306; }
+[data-skin="horror"] .home-ribbon { width: 138px; flex-shrink: 0; }
+[data-skin="horror"] .home-ribbon .kb-tag { font-family: "Segoe Script", "Bradley Hand", cursive; text-transform: none; width: 138px; min-width: 0; padding: 0 10px; font-size: 13px; }
+[data-skin="horror"] .home-row { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; }
+[data-skin="horror"] .home-play { position: static; transform: none; flex-shrink: 0; margin-left: 4px; }
+[data-skin="horror"] .home-play .kb-seal { background: none; clip-path: none; min-width: 0; width: 62px; height: 40px; padding: 0; color: #ff2a2a; font: 700 18px "Segoe Script", "Bradley Hand", cursive; text-decoration: underline; letter-spacing: 0; text-shadow: 1px 1px 0 #3a0306; display: flex; align-items: center; justify-content: center; }
 [data-skin="horror"] .home-error { color: #ff6b6b; }
 [data-skin="horror"] .home-input { background: #151110; color: #e8dccb; border-radius: 0; box-shadow: inset 0 0 0 2px #55320f; }
 [data-skin="horror"] .home-panel { background: #070404; }
@@ -674,27 +705,28 @@
    cards the answers stay bright. Only Dark-Room Recall cards put the answers in shadow (.hz-darkroom),
    lit only by the ring. Bombs and the four edge breaches sit above the dark with a rim of light.
    ====================================================================== */
-.tbl-shell > .tbl-col-main, .tbl-shell > .tbl-side { position: relative; z-index: 1; }
+.tbl-shell > .tbl-col-main, .tbl-shell > .tbl-side { position: relative; }
 .tbl-shell > .hz-dark, .tbl-shell > .hz-tint, .tbl-shell > .hz-lightning { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
-/* the scare is above the table, with the card cut out of it (see HorrorLayer) */
+/* Progressive oil dimming veil above game area & multiple choices, leaving ONLY question word (42), edges (45), ring (50), scare (95) above it */
+.tbl-shell > .hz-oil-veil { position: fixed; inset: 0; z-index: 40; pointer-events: none; transition: background-color .35s ease; }
+/* the scare is above the table */
 .tbl-shell > .hz-scare { position: fixed; inset: 0; z-index: 95; width: 100vw; height: 100dvh; pointer-events: none; overflow: hidden; }
-.tbl-card { z-index: 3; }
 .tbl-abil { position: relative; }
 .tbl-rows { position: relative; }
 .hz-dark { transition: background .4s; }
-/* One dip in the light twice a second: far under the limit of three flashes a second. Off with the No flash switch or reduce motion. */
-.hz-dark.is-flicker { animation: hz-flicker .5s ease-in-out infinite; }
-@keyframes hz-flicker { 0%, 100% { opacity: 1; } 55% { opacity: .72; } 68% { opacity: 1; } }
+/* Sparse periodic sputter in low oil instead of continuous pulsing; off with No flash or reduce motion. */
+.hz-dark.is-flicker { animation: hz-flicker 7.5s linear infinite; }
+@keyframes hz-flicker { 0%, 89%, 100% { opacity: 1; } 91% { opacity: .86; } 93% { opacity: .98; } 95% { opacity: .8; } 97% { opacity: 1; } }
 .hz-tint { background: rgba(46, 120, 72, .2); }
 /* Lightning: a cool, dim flash at the edges of the room, 0.18 s, at most one every 0.4 s. Never over the card. */
 .hz-lightning { background: radial-gradient(ellipse at 50% 50%, rgba(170,200,255,0) 38%, rgba(170,200,255,.14) 72%, rgba(205,225,255,.3) 100%); animation: hz-bolt .18s ease-out both; }
 @keyframes hz-bolt { 0% { opacity: 0; } 15% { opacity: 1; } 40% { opacity: .35; } 55% { opacity: .8; } 100% { opacity: 0; } }
-.hz-scare { background: radial-gradient(ellipse at 50% 35%, rgba(40,0,4,.58), rgba(0,0,0,.94)); animation: hz-scare-bg 1.1s linear both; }
-.hz-scare.is-calm { animation: hz-scare-calm 1.1s ease-in-out both; }
+.hz-scare { background: radial-gradient(ellipse at 50% 35%, rgba(40,0,4,.58), rgba(0,0,0,.94)); animation: hz-scare-bg .55s linear both; }
+.hz-scare.is-calm { animation: hz-scare-calm .55s ease-in-out both; }
 .hz-scare-stage { position: absolute; inset: 0; transform-origin: 50% 50%; will-change: transform; pointer-events: none; }
 .hz-scare-face, .hz-scare-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 27%; mix-blend-mode: screen; filter: contrast(1.12) saturate(.95); transform-origin: 50% 28%; will-change: transform, opacity, filter; pointer-events: none; }
 .hz-scare-lunge { object-position: 50% 35%; transform-origin: 50% 36%; }
-.hz-scare.is-calm .hz-scare-face { animation: hz-scare-face-calm 1.1s ease-out both; }
+.hz-scare.is-calm .hz-scare-face { animation: hz-scare-face-calm .55s ease-out both; }
 .hz-scare.is-calm .hz-scare-layer { display: none; }
 .hz-scare-claw { position: absolute; width: clamp(140px, 44vw, 240px); height: clamp(140px, 44vw, 240px); object-fit: contain; mix-blend-mode: screen; filter: contrast(1.24) brightness(1.05); pointer-events: none; will-change: transform, opacity; opacity: 0; }
 .hz-scare-claw.is-left { left: -4%; transform-origin: left center; }
@@ -711,23 +743,67 @@
 [data-skin="horror"] .tbl-card { background:
   radial-gradient(circle at var(--ring-x, 50%) var(--ring-y, 60%), rgba(255,186,104,.16) 0, rgba(255,186,104,.05) calc(var(--ring-r, 50px) * 1.6), rgba(0,0,0,0) calc(var(--ring-r, 50px) * 2.8)),
   linear-gradient(180deg, rgba(17,10,8,.55), rgba(6,3,3,.62)); box-shadow: inset 0 0 0 1px rgba(90,20,20,.5), 0 18px 30px -10px rgba(0,0,0,.8); }
+[data-skin="horror"] .tbl-qcard { background: radial-gradient(circle at 20% 18%, rgba(120,62,38,.18), transparent 46%), radial-gradient(circle at 82% 85%, rgba(92,24,18,.24), transparent 52%), linear-gradient(170deg, #1d1512, #0b0706); color: #e8dccb; border: 1px solid #6b231e; border-radius: 5px; padding: 10px 8px;
+  box-shadow: 0 7px 18px rgba(0,0,0,.82), inset 0 0 0 3px #120d0b, inset 0 0 0 4px rgba(138,74,40,.38); }
+[data-skin="horror"] .tbl-qcard.has-prose { padding: 8px 14px; }
 [data-skin="horror"] .tbl-word-text { color: #f6efe0; text-shadow: 0 0 1px rgba(255,255,255,.6), 0 2px 0 #000; }
-[data-skin="horror"] .tbl-word { padding-inline: 46px; }
+[data-skin="horror"] .tbl-card:not(.is-recall-card) .tbl-word-text,
+[data-skin="horror"] .tbl-card:not(.is-recall-card) .tbl-form { position: relative; z-index: 42; }
+/* Give the 4 outer edges of the mobile display room for breaches & shiny props without scrolling */
+.tbl-shell:has(.hz-edges) .tbl-col-main { padding: 44px 24px 44px; }
+[data-skin="horror"] .tbl-word,
+[data-skin="horror"] .tbl-word.is-reverse { padding: 4px 12px; }
+@media (max-height: 700px) {
+  .tbl-qcard:not(.has-prose) { height: min(100%, 130px); min-width: 88px; max-width: 118px; padding: 7px 6px; gap: 1px; }
+  [data-skin="horror"] .tbl-qcard:not(.has-prose) { padding: 7px 6px; gap: 1px; }
+  [data-skin="horror"] .tbl-qcard.has-prose { padding: 5px 10px; }
+}
 [data-skin="horror"] .tbl-ring { border-color: #e2a24e; background: rgba(255,186,104,.07); box-shadow: 0 0 14px 2px rgba(255,170,80,.35), 0 0 0 1px rgba(0,0,0,.6); }
 /* bombs above the dark, with an ember rim */
 [data-skin="horror"] .tbl-bomb { filter: drop-shadow(0 0 3px #ff7a1a) drop-shadow(0 0 1px #ffc070); }
 
-/* the four edge breaches: a fixed layer at the table's real edges (z 45; the ring is at 50 and the scare at 95) */
+/* the four edge breaches: fixed along the 4 edges of the mobile display (z 45; the ring is at 50 and the scare at 95) */
 .tbl-shell > .hz-edges { position: fixed; inset: 0; z-index: 45; pointer-events: none; }
 .hz-edge { position: fixed; pointer-events: none; }
-.hz-edge-prop { position: absolute; pointer-events: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); transition: opacity .3s; }
-.hz-edge-left .hz-edge-prop, .hz-edge-right .hz-edge-prop { z-index: 0; top: 0; left: 50%; width: 20px; height: 100%; transform: translateX(-50%); }
-.hz-edge-top .hz-edge-prop { z-index: 3; left: 0; top: 0; width: 100%; height: 22px; }
-.hz-edge-bottom .hz-edge-prop { z-index: 3; left: 0; bottom: 0; top: auto; width: 100%; height: 16px; transform: none; }
-/* the prop on the monster's edge rattles (a glow instead when motion is off) */
-.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-edge-prop { animation: hz-rattle .16s linear infinite; }
-.hz-edge.is-rattling .hz-edge-prop { filter: drop-shadow(0 0 4px #ff3a3a) drop-shadow(0 0 1px #fff); opacity: 1 !important; }
-@keyframes hz-rattle { 0%, 100% { translate: 0 0; } 25% { translate: -1.5px .6px; } 75% { translate: 1.5px -.6px; } }
+.hz-edge-prop { position: absolute; pointer-events: none; overflow: visible; filter: brightness(1.06) drop-shadow(0 1px 2px rgba(0,0,0,.85)); transition: opacity .3s, filter .25s; }
+.hz-edge-left .hz-edge-prop { z-index: 3; left: 0; top: -26px; width: 22px; height: calc(100% + 56px); transform: none; }
+.hz-edge-right .hz-edge-prop { z-index: 3; right: 0; left: auto; top: -26px; width: 22px; height: calc(100% + 56px); transform: none; }
+.hz-edge-top .hz-edge-prop { z-index: 3; left: -48px; top: 0; width: calc(100% + 96px); height: 28px; }
+.hz-edge-bottom .hz-edge-prop { z-index: 3; left: -48px; bottom: 0; top: auto; width: calc(100% + 96px); height: 22px; transform: none; }
+.hz-chain-seg, .hz-hook, .hz-grate-body, .hz-floor-bar, .hz-clasp, .hz-padlock { transform-box: view-box; will-change: transform; }
+/* Subtle idle sway from cellar drafts; silenced in calm / reduced motion */
+.hz-edges:not(.is-calm) .hz-chain-seg { animation: hz-chain-idle 4.4s ease-in-out infinite; animation-delay: calc(var(--ci, 0) * -0.22s); }
+.hz-edges:not(.is-calm) .hz-hook-0 { animation: hz-hook-idle 4.6s ease-in-out infinite; }
+.hz-edges:not(.is-calm) .hz-hook-1 { animation: hz-hook-idle 5.1s ease-in-out -1.7s infinite; }
+.hz-edges:not(.is-calm) .hz-hook-2 { animation: hz-hook-idle 4.3s ease-in-out -3.1s infinite; }
+.hz-edges:not(.is-calm) .hz-padlock { animation: hz-padlock-idle 5.2s ease-in-out infinite; }
+/* Active monster edge: articulated whip/swing/chudder + gleaming highlight */
+.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-edge-prop { animation: hz-prop-shine .42s ease-in-out infinite; }
+.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-chain-seg { animation: hz-chain-whip .28s ease-in-out infinite; animation-delay: calc(var(--ci, 0) * 0.032s); }
+.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-grate-body { animation: hz-grate-rattle .14s linear infinite; }
+.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-hook-0 { animation: hz-hook-thrash .32s ease-in-out infinite; }
+.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-hook-1 { animation: hz-hook-thrash .29s ease-in-out -.14s infinite; }
+.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-hook-2 { animation: hz-hook-thrash .35s ease-in-out -.22s infinite; }
+.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-floor-bar { animation: hz-floor-rattle .13s linear infinite; }
+.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-clasp { animation: hz-clasp-rattle .2s ease-in-out infinite; animation-delay: calc(var(--li, 0) * -0.1s); }
+.hz-edges:not(.is-calm) .hz-edge.is-rattling .hz-padlock { animation: hz-padlock-rattle .26s ease-in-out infinite; }
+.hz-edge.is-rattling .hz-edge-prop { filter: brightness(1.65) contrast(1.18) drop-shadow(0 0 6px rgba(255,248,225,.95)) drop-shadow(0 0 10px rgba(255,48,48,.85)); opacity: 1 !important; }
+@keyframes hz-chain-idle { 0%, 100% { transform: rotate(-1.4deg) translateX(-.2px); } 50% { transform: rotate(1.4deg) translateX(.2px); } }
+@keyframes hz-chain-whip { 0%, 100% { transform: rotate(-6deg) translateX(-1.4px); } 50% { transform: rotate(6deg) translateX(1.4px); } }
+@keyframes hz-hook-idle { 0%, 100% { transform: rotate(-2.5deg); } 50% { transform: rotate(2.5deg); } }
+@keyframes hz-hook-thrash { 0%, 100% { transform: rotate(-13deg); } 50% { transform: rotate(13deg); } }
+@keyframes hz-grate-rattle { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-1.4px, .6px); } 75% { transform: translate(1.4px, -.5px); } }
+@keyframes hz-floor-rattle { 0%, 100% { transform: translateY(0); } 25% { transform: translateY(-1.5px); } 75% { transform: translateY(1.2px); } }
+@keyframes hz-clasp-rattle { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(8deg); } }
+@keyframes hz-padlock-idle { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
+@keyframes hz-padlock-rattle { 0%, 100% { transform: rotate(-14deg) translateY(-.4px); } 50% { transform: rotate(14deg) translateY(.4px); } }
+@keyframes hz-prop-shine {
+  0%, 100% { filter: brightness(1.45) contrast(1.15) drop-shadow(0 0 5px rgba(255,245,220,.9)) drop-shadow(0 0 8px rgba(255,48,48,.75)); }
+  50% { filter: brightness(2.05) contrast(1.25) drop-shadow(0 0 9px #fff) drop-shadow(0 0 13px rgba(255,80,70,.95)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hz-edges .hz-chain-seg, .hz-edges .hz-hook, .hz-edges .hz-grate-body, .hz-edges .hz-floor-bar, .hz-edges .hz-clasp, .hz-edges .hz-padlock, .hz-edges .hz-edge.is-rattling .hz-edge-prop { animation: none !important; }
+}
 .hz-hole { position: absolute; z-index: 1; pointer-events: auto; transform: translate(-50%, -50%); padding: 0; border: 0; background: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; overflow: hidden; border-radius: 3px; }
 .hz-hole.is-v { width: 44px; height: 52px; }
 .hz-hole.is-h { width: 64px; height: 44px; }
@@ -760,23 +836,21 @@
 /* in the dark only three things stay faintly visible: the word, the red rims, and the props (to track the rattle).
    A hole the lantern is shining on comes back to full light. */
 .hz-edges.is-dark .hz-hole-frame { filter: brightness(.12); }
-.hz-edges.is-dark .hz-edge-prop { opacity: .5; }
+.hz-edges.is-dark .hz-edge-prop { opacity: .68; }
 .hz-edges.is-dark .hz-hole[data-lit] .hz-hole-frame { filter: none; }
 
 /* Dark-Room Recall: the answers sit in shadow except inside the lantern ring. Taps pass through. */
 .hz-darkroom { position: absolute; inset: -2px; z-index: 3; pointer-events: none;
   background: radial-gradient(circle at var(--ring-rx, 50%) var(--ring-ry, -400px), rgba(6,3,3,0) 0, rgba(6,3,3,0) var(--ring-r, 50px), rgba(6,3,3,.97) calc(var(--ring-r, 50px) * 1.55)); }
 
-/* my face in the middle of the ability rail */
-.hz-railface { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 44px; flex: none; }
-.kit-rail.has-face { padding-top: 28px; }
-.kit-rail.has-face > .hz-railface { position: absolute; top: -12px; left: 50%; transform: translateX(-50%); height: 40px; z-index: 2; }
+/* my face right above the multiple choices */
+.hz-railface { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex: none; position: relative; z-index: 2; border-radius: 50%; background: radial-gradient(circle, #0d0707 62%, transparent 74%); }
 .hz-face { display: block; }
 .hz-railface:not(.is-calm) .hz-face.is-agitated { animation: hz-tremble .18s linear infinite; }
 .hz-railface:not(.is-calm) .hz-face.is-flinch { animation: hz-flinch .3s ease-out; }
 @keyframes hz-tremble { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-.6px, .3px); } 75% { transform: translate(.6px, -.3px); } }
 @keyframes hz-flinch { 0% { transform: scale(.86) rotate(-6deg); } 100% { transform: scale(1) rotate(0); } }
-@media (max-width: 420px) { [data-skin="horror"] .tbl-abil .kit-rail { gap: 2px; padding-inline: 4px; } [data-skin="horror"] .hz-railface { width: 36px; } [data-skin="horror"] .hz-railface .hz-face { width: 36px; height: 36px; } }
+@media (max-width: 420px) { [data-skin="horror"] .tbl-abil .kit-rail { gap: 2px; padding-inline: 4px; } [data-skin="horror"] .hz-railface { width: 36px; height: 36px; } [data-skin="horror"] .hz-railface .hz-face { width: 36px; height: 36px; } }
 
 .hz-lantern { display: flex; align-items: center; gap: 3px; min-width: 46px; color: #f1e7cc; }
 .hz-lantern-art { width: 24px; height: 31px; flex: none; }
@@ -797,6 +871,10 @@
 [data-skin="horror"] .wait-title { font-family: "Segoe Script", "Brush Script MT", "Bradley Hand", cursive; color: #e01414; text-shadow: 2px 1px 0 #3a0306; transform: rotate(-3deg); filter: url(#kit-scratch); }
 [data-skin="horror"] .wait-code b { color: #e8dccb; }
 [data-skin="horror"] .wait-seat { background: #0b0707; box-shadow: inset 0 0 0 1px #55320f; border-radius: 0; }
+[data-skin="horror"] .glass { background: rgba(11, 6, 6, .92); border: 1px solid #6e181d; border-radius: 0; box-shadow: 0 20px 44px rgba(0,0,0,.9), inset 0 0 0 1px rgba(130, 28, 32, .35); }
+[data-skin="horror"] .room-brand { font-family: "Segoe Script", "Brush Script MT", "Bradley Hand", cursive; color: #e01414; -webkit-text-fill-color: #e01414; background: none; text-shadow: 2px 1px 0 #3a0306; transform: rotate(-3deg); }
+[data-skin="horror"] .room-notice h2 { font-family: "Segoe Script", "Brush Script MT", "Bradley Hand", cursive; color: #e01414; text-shadow: 2px 1px 0 #3a0306; }
+[data-skin="horror"] .room-notice-btn { border-radius: 0; background: linear-gradient(180deg, #8a161c, #4b090d); border: 1px solid #c4151c; color: #f4ead0; }
 
 /* Reverse Recall: the English sentence is the main prompt; the four choices are CJK words, set larger */
 .tbl-word.is-reverse { gap: 6px; padding-inline: 12px; text-align: center; }

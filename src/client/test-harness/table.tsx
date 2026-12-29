@@ -49,6 +49,7 @@ const me: Record<string, Partial<Player>> = {
   inverted: { cursorHex: { type: "INVERTED_CONTROLS", until: now + 60000 } },
   heavy: { cursorHex: { type: "HEAVY_CURSOR", until: now + 60000 } },
   hint: { hints: ["ai"] },
+  "reveal-timeout": { choice: -1 },
 };
 const players: Player[] = [
   mk("me", "Alice", scene === "bomb" ? 150 : 120, me[scene] ?? {}),
@@ -64,9 +65,10 @@ const state = {
   options: ["guidance/tour or invitation", "casting a ballot / voting", "immediate household family", "bonsai / potted dwarf tree"],
   correct: reveal ? 2 : -1, deadline: now + 17000, players, chat: [], word: WORDS[Number(q.get("w") ?? 4)]!, creatorId: "me", view: (q.get("view") === "zh" ? "zh" : "ja"),
   bellCurve: { mean: 100, stdDev: 50, spread: 300, spreadFactor: 1, byId },
-  recallIndices: scene === "recall" ? [3] : [],
+  recallIndices: scene === "recall" || scene === "recall-choice" ? [3] : [],
+  recallKind: scene === "recall" ? "assembly" : scene === "recall-choice" ? "choice" : null,
   recallAssembly: scene === "recall" ? { enabled: true, targetLength: 3, tiles: ["盆", "栽", "手", "紙", "大", "家", "水", "火", "木", "土"] } : null,
-  fillBlankPrompt: scene === "recall" ? "Fill in: ___ means bonsai" : null,
+  fillBlankPrompt: scene === "recall" || scene === "recall-choice" ? "Fill in: ___ means bonsai" : null,
   revealVotes: { MICRO_STEAL: 1 }, revealTally: { SWAP: 2 }, stickyLockOn: {},
   revealStartedAt: now - revealAge * 1000, timedReveal: true, revealDeadline: now - revealAge * 1000 + 15000,
   killer: scene.includes("boss") ? { active: true, score: 35, pool: 14, huntedId: scene === "boss-hunted" ? "me" : "p4", huntedName: scene === "boss-hunted" ? "Alice" : "Tanuki", helpers: scene === "boss-joined" ? ["me", "p2"] : ["p2"], hits: scene === "boss-joined" ? 2 : 1, need: 3, spawnRound: 3, gone: null } : null,

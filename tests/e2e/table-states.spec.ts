@@ -319,8 +319,7 @@ test('every button explains itself on hover and keyboard focus; top bar tips ope
   await page.getByTestId('answer-row-0').hover();
   await expect(page.locator('.kb-tip')).toHaveCount(0);
   await open(page, 'reveal', '&rs=8');
-  await expect(page.getByTestId('timer-reveal')).toContainText('REVEAL');
-  await expect(page.getByTestId('timer-reveal')).toHaveAttribute('title', /clock paused/);
+  await expect(page.getByTestId('timer-reveal')).toHaveCount(0);
 });
 
 test('ink lands on the answers: inside the rows, blobs over all four options on a phone, taps still go through, gone after 4 s', async ({ page }) => {

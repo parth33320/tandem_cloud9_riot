@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import { EdgeProp, HoleFrame, LanternArt, ThreatFace, type Avatar, type BreachEdge } from "./art";
 import type { Horror } from "./useHorror";
-import { playHorrorHatchCue, playHorrorPeek, playHorrorSpotted } from "@/utils/soundEffects.js";
+import { playHorrorBanished, playHorrorHatchCue, playHorrorPeek, playHorrorSpotted } from "@/utils/soundEffects.js";
 import eyesImg from "../../../assets/images/monster_edge_eyes_1798534399871.jpg";
 
 const EDGES: BreachEdge[] = ["left", "right", "top", "bottom"];
@@ -12,28 +12,26 @@ const key = (h: Hole | null) => (h ? `${h.edge}:${h.slot}` : "");
 const EYES_TURN: Record<BreachEdge, string> = { bottom: "none", top: "rotate(180deg)", left: "rotate(90deg)", right: "rotate(-90deg)" };
 
 type Box = { left: number; top: number; width: number; height: number };
-/** Where each edge sits on screen: the sides of the table along the word area, the top of the card, the thin line. */
+/** Where each edge sits on screen: the four outer edges of the mobile display frame, with corner clearance so breaches never overlap. */
 function useEdgeBoxes(on: boolean) {
   const [boxes, setBoxes] = useState<Record<BreachEdge, Box> | null>(null);
   useLayoutEffect(() => {
     if (!on) return;
     const measure = () => {
       const col = document.querySelector(".tbl-col-main")?.getBoundingClientRect();
-      const card = document.querySelector(".tbl-card")?.getBoundingClientRect();
-      const top = document.querySelector('[data-testid="card-top"]')?.getBoundingClientRect();
-      const line = document.querySelector(".tbl-line")?.getBoundingClientRect();
-      if (!col || !card || !top || !line) return;
-      const side = 44, band = 44;
-      const leftX = Math.max(0, col.left);
-      const rightX = Math.min(window.innerWidth, col.right) - side;
-      const spanLeft = leftX + side - 8;
-      const spanRight = rightX + 8;
+      if (!col || col.width <= 0 || col.height <= 0) return;
+      const frameLeft = Math.max(0, Math.round(col.left));
+      const frameRight = Math.min(window.innerWidth, Math.round(col.right));
+      const frameTop = Math.max(0, Math.round(col.top));
+      const frameBottom = Math.min(window.innerHeight, Math.round(col.bottom));
+      const frameW = Math.max(160, frameRight - frameLeft);
+      const frameH = Math.max(200, frameBottom - frameTop);
+      const side = 44, band = 44, corner = 48;
       const next: Record<BreachEdge, Box> = {
-        left: { left: leftX, top: top.top, width: side, height: top.height },
-        right: { left: rightX, top: top.top, width: side, height: top.height },
-        top: { left: spanLeft, top: card.top - 2, width: Math.max(64, spanRight - spanLeft), height: band },
-        // the floor bar: its bottom is flush with the bottom of the thin line, never touching the answer rows
-        bottom: { left: spanLeft, top: line.bottom - band, width: Math.max(64, spanRight - spanLeft), height: band },
+        top: { left: frameLeft + corner, top: frameTop, width: Math.max(64, frameW - corner * 2), height: band },
+        bottom: { left: frameLeft + corner, top: frameBottom - band, width: Math.max(64, frameW - corner * 2), height: band },
+        left: { left: frameLeft, top: frameTop + corner, width: side, height: Math.max(64, frameH - corner * 2) },
+        right: { left: frameRight - side, top: frameTop + corner, width: side, height: Math.max(64, frameH - corner * 2) },
       };
       setBoxes((p) => (JSON.stringify(p) === JSON.stringify(next) ? p : next));
     };
@@ -85,8 +83,9 @@ export function EdgeBreaches({ h, onCheck, onLight }: { h: Horror; onCheck: (e: 
     const k = `${key(lit)}:${h.scurriedAt}`;
     if (lightSent.current === k) return;
     lightSent.current = k;
-    // the first time the lantern finds its red eyes
+    // the first time the lantern finds its red eyes: cue + horror shock music immediately
     playHorrorPeek(lit!.edge);
+    playHorrorSpotted();
     onLight?.(lit!.edge, lit!.slot);
   }, [lit, h.threatEdge, h.threatSlot, h.scurriedAt, h.live]);
 
@@ -96,7 +95,7 @@ export function EdgeBreaches({ h, onCheck, onLight }: { h: Horror; onCheck: (e: 
     const tapped = last.current && Date.now() - last.current.at < 4000 ? last.current.hole : null;
     if (h.caughtAt && h.caughtAt !== s.caught) {
       s.caught = h.caughtAt;
-      if (tapped) { setShown({ hole: tapped, kind: "caught" }); playHorrorSpotted(); }
+      if (tapped) { setShown({ hole: tapped, kind: "caught" }); playHorrorBanished(tapped.edge); }
       setWaiting("");
     }
     if (h.emptyAt && h.emptyAt !== s.empty) {

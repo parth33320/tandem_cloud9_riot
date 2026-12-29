@@ -46,6 +46,9 @@ function Index() {
   // The Horror switch is kept with the settings, so coming back to the menu keeps it on.
   const horrorMode = s.horrorMode;
   const setHorrorMode = (v: boolean) => set({ horrorMode: v });
+  useEffect(() => {
+    document.documentElement.dataset.skin = horrorMode ? "horror" : "parlor";
+  }, [horrorMode]);
   const [stats, setStats] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 

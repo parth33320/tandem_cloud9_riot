@@ -400,7 +400,20 @@ export function playHorrorSpotted() {
   fmMetal(a, hit, t, 1.15, 580, { ratio: 3.14, index: 620, gain: 0.16 });
   hiss(a, hit, t, 0.32, { type: "bandpass", from: 2600, to: 720, q: 4.5, gain: 0.36, attack: 0.002, color: "white" });
 }
-/** Kept for older callers: catching the monster plays the stinger. */
+/** Crisp bolt-slam / hatch-shut banish relief cue when a lit monster is driven off. */
+export function playHorrorBanished(edge = "left") {
+  const a = audio();
+  if (!a || muted) return;
+  const bus = getHorrorBus(a);
+  const dest = panned(a, EDGE_PAN[edge] ?? 0, null, 0.7);
+  const dry = a.createGain(); dry.gain.value = 0.85;
+  dest.connect(dry).connect(bus.dry);
+  const t = a.currentTime;
+  osc(a, dest, t, 0.24, 150, { gain: 0.45, to: 38, attack: 0.002 });
+  fmMetal(a, dest, t, 0.36, 460, { ratio: 2.38, index: 340, gain: 0.16 });
+  hiss(a, dest, t, 0.22, { type: "lowpass", from: 1600, to: 240, gain: 0.22, attack: 0.002, color: "pink" });
+}
+/** Kept for older callers: catching the monster plays the banish/caught cue. */
 export function playHorrorCaught() { playHorrorSpotted(); }
 
 /** Thunder rolling across the stereo field (the screen flash is drawn separately). */
@@ -415,26 +428,24 @@ export function playHorrorThunder(intensity = 1) {
   hiss(a, panned(a, 0.75, null, 0.7), t + 0.32, 3.6, { type: "lowpass", from: 230, to: 36, gain: 0.48 * k, attack: 0.28, color: "brown" });
   osc(a, getHorrorBus(a).dry, t + 0.1, 2.2, 46, { gain: 0.26 * k, to: 26, attack: 0.15 });
 }
-/** A soft, reverberated distant howl in the wind (no bare triangle wave). */
+/** A serious, chilling distant predator howl with dark sub-octave resonance and cold wind decay. */
 function wolfHowl(a, dest, t) {
-  const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1100; f.Q.value = 2; f.connect(dest);
-  const o = a.createOscillator(); const o2 = a.createOscillator();
-  const g = a.createGain(); const vib = a.createOscillator(); const vg = a.createGain();
-  o.type = "sine"; o2.type = "triangle"; o2.detune.value = 11;
-  vib.frequency.value = 4.6; vg.gain.value = 7;
+  const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 480; f.Q.value = 5.5; f.connect(dest);
+  const o = a.createOscillator(); const o2 = a.createOscillator(); const sub = a.createOscillator();
+  const vib = a.createOscillator(); const vg = a.createGain();
+  const g = a.createGain(); const sg = a.createGain();
+  o.type = "sawtooth"; o2.type = "sine"; o2.detune.value = 7; sub.type = "sine";
+  vib.frequency.value = 4.6; vg.gain.value = 11;
   vib.connect(vg); vg.connect(o.frequency); vg.connect(o2.frequency);
-  [o, o2].forEach((x) => {
-    x.frequency.setValueAtTime(300, t);
-    x.frequency.exponentialRampToValueAtTime(510, t + 0.85);
-    x.frequency.exponentialRampToValueAtTime(465, t + 2.2);
-    x.frequency.exponentialRampToValueAtTime(325, t + 3.0);
-  });
-  const og = a.createGain(); og.gain.value = 0.22;
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.085, t + 0.5); g.gain.setValueAtTime(0.08, t + 2.1); g.gain.exponentialRampToValueAtTime(0.0001, t + 3.1);
-  o.connect(g); o2.connect(og).connect(g); g.connect(f);
-  hiss(a, f, t, 3.0, { type: "bandpass", from: 420, to: 520, q: 6, gain: 0.09, attack: 0.55, color: "pink" });
-  o.start(t); o2.start(t); vib.start(t);
-  o.stop(t + 3.2); o2.stop(t + 3.2); vib.stop(t + 3.2);
+  o.frequency.setValueAtTime(195, t); o.frequency.exponentialRampToValueAtTime(340, t + 1.0); o.frequency.exponentialRampToValueAtTime(270, t + 2.4); o.frequency.exponentialRampToValueAtTime(155, t + 3.6);
+  o2.frequency.setValueAtTime(199, t); o2.frequency.exponentialRampToValueAtTime(346, t + 1.0); o2.frequency.exponentialRampToValueAtTime(275, t + 2.4); o2.frequency.exponentialRampToValueAtTime(159, t + 3.6);
+  sub.frequency.setValueAtTime(98, t); sub.frequency.exponentialRampToValueAtTime(170, t + 1.0); sub.frequency.exponentialRampToValueAtTime(135, t + 2.4); sub.frequency.exponentialRampToValueAtTime(78, t + 3.6);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.085, t + 0.55); g.gain.setValueAtTime(0.075, t + 2.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 3.7);
+  sg.gain.setValueAtTime(0.0001, t); sg.gain.exponentialRampToValueAtTime(0.06, t + 0.65); sg.gain.exponentialRampToValueAtTime(0.0001, t + 3.7);
+  o.connect(g); o2.connect(g); g.connect(f); sub.connect(sg).connect(f);
+  hiss(a, f, t, 3.7, { type: "bandpass", from: 260, to: 820, q: 7.5, gain: 0.14, attack: 0.4, color: "brown" });
+  o.start(t); o2.start(t); sub.start(t); vib.start(t);
+  o.stop(t + 3.8); o2.stop(t + 3.8); sub.stop(t + 3.8); vib.stop(t + 3.8);
 }
 /** Whispers: airy pink-noise vowel bursts right beside one ear. */
 function whispers(a, dest, t, rnd) {
@@ -815,4 +826,15 @@ export function playHostGlitchPop(pan = 0) {
   hiss(a, dest, t, 0.075, { type: "bandpass", from: 2600, to: 680, q: 2.2, gain: 0.42, attack: 0.001, color: "white" });
   osc(a, dest, t, 0.055, 118, { type: "sawtooth", gain: 0.24, to: 42, attack: 0.002, lp: 460 });
 }
+
+/** Stage 1 Overheat: sizzling high-pressure steam venting and metal coil warning. */
+export function playOverheatSizzle() {
+  const a = audio();
+  if (!a || muted) return;
+  const t = a.currentTime;
+  const dest = a.destination;
+  hiss(a, dest, t, 0.85, { type: "highpass", from: 2400, to: 4800, q: 1.5, gain: 0.38, attack: 0.04, color: "white" });
+  tone(820, 0, 0.22, { type: "sawtooth", gain: 0.14, to: 410 });
+}
+
 

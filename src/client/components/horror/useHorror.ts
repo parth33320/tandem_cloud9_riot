@@ -3,7 +3,7 @@ import type { HorrorEdge, HzView, RoomState } from "@/lib/room";
 import type { Mood } from "./art";
 
 /** How long a jumpscare lasts on screen. */
-export const SCARE_MS = 1100;
+export const SCARE_MS = 550;
 /** A lunge bursts out of its breach for this long (a second lunge flashes again for the same time). */
 export const LUNGE_MS = 700;
 /** Lightning: at most one flash every 0.4 s (under 3 a second), each this long. */
@@ -62,6 +62,8 @@ export type Horror = {
   calm: boolean;
   /** This card is a Dark-Room Recall: the answers stay in shadow unless the lantern ring lights them. */
   darkRoom: boolean;
+  /** Non-recall question dimming veil (0 at 100% oil -> ~0.91 at 6% -> 1.0 pitch black at 0% oil). */
+  veilOpacity: number;
 };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -132,20 +134,31 @@ export function useHorror(state: RoomState, noFlash: boolean): Horror {
   const relief = caughtSeen.current.local > 0 && now - caughtSeen.current.local < 1200;
   const mood: Mood = flinch ? "flinch" : relief ? "relief" : threat || owed ? "agitated" : oil < 40 ? "strained" : "calm";
 
+  const isAssembly = !!state.recallAssembly?.enabled || state.recallKind === "assembly";
+  const isDarkRoomRecall = isRecall && !isAssembly;
+
+  // Progressive darkness over game area & multiple-choice options (pitch black at 0% oil; preserved through Reveal until next card; recall stays unchanged).
+  const isLightPhase = state.phase === "question" || state.phase === "reveal";
+  const veilOpacity = !on || !isLightPhase || isRecall
+    ? 0
+    : oil <= 0 || blackout
+      ? 1
+      : Number(Math.min(0.95, Math.pow(1 - oil / 100, 1.55)).toFixed(3));
+
   return {
-    on, oil, low: on && oil > 0 && oil < 25, flicker: on && oil < 40 && !calm, live,
+    on, oil, low: on && oil > 0 && oil < 25, flicker: on && oil > 0 && oil < 40 && !calm && !blackout, live,
     edges: hz?.edges ?? NO_EDGES,
     threat,
     threatEdge: threat ? (hz?.threatEdge ?? null) : null,
     threatSlot: threat ? (hz?.threatSlot ?? 0) : null,
     graceLeftMs: threat ? (hz?.graceLeftMs ?? null) : null,
     scurriedAt: hz?.scurriedAt ?? 0,
-    dark: on && (oil < 40 || blackout || (isRecall && state.phase === "question")),
+    dark: on && (oil < 40 || blackout || isDarkRoomRecall),
     rise,
     glance: threat ? hz?.glance ?? null : null,
     scareAt, scaring, lungeAt: hz?.lungeAt ?? 0, lungeEdge: hz?.lungeEdge ?? null, lunging,
     caughtAt: hz?.caughtAt ?? 0, emptyAt: hz?.emptyAt ?? 0, owed, escalateAt, mood,
     lightning: on && !calm && lightningAt > 0 && now - lightningAt < FLASH_MS, lightningAt,
-    calm, darkRoom: on && isRecall && state.phase === "question",
+    calm, darkRoom: on && state.phase === "question" && isDarkRoomRecall, veilOpacity,
   };
 }

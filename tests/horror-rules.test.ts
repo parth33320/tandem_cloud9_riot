@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as H from '../src/server/horror.ts';
-import { horrorCheck, horrorLight, horrorTick, hzEvent, mineView } from '../src/server/rooms.ts';
+import { horrorCheck, horrorLight, horrorTick, hzEvent, isAnswerRight, mineView, startRound } from '../src/server/rooms.ts';
+import { WORDS } from '../src/client/lib/words.ts';
 import { PROFILES, simulate } from '../scripts/horror-sim.ts';
 // Horror Mode rework: per-player monsters, four edge breaches, blind checks, owed jumpscares.
 const NOW = 1_700_000_000_000;
@@ -218,4 +219,17 @@ test('balance: ignoring the monster always hurts more than an empty check, and s
   assert.ok(average!.blackoutsPerGame <= 0.6, `average ${average!.blackoutsPerGame}`);
   assert.ok(behind!.blackoutsPerGame <= 2.5, `behind ${behind!.blackoutsPerGame}`);
   assert.ok(strong!.blackoutsPerGame < average!.blackoutsPerGame);
+});
+
+test('lantern resets to 100 baseline only when the next card starts, and assembly Recall scores via assembledWord', () => {
+  const a = seat('a', { lanternPct: 18, horrorBlackoutUntil: Date.now() + 1000 });
+  const r = room([a], { lanternPct: 18, round: 1, queue: {}, seenIds: [], revealVotes: {}, recallIndices: [0], recallKind: 'assembly' });
+  r.content = { word: { form: '手紙' } };
+  a.assembledWord = '手紙';
+  a.choice = -1;
+  assert.equal(isAnswerRight(r, a), true);
+  startRound(r, 2, 0, [...WORDS]);
+  assert.equal(a.lanternPct, 100);
+  assert.equal(a.horrorBlackoutUntil, undefined);
+  assert.equal(r.lanternPct, 100);
 });

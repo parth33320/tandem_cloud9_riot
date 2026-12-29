@@ -137,13 +137,14 @@ export function MonsterHand({ className = "", style, ...box }: { className?: str
   );
 }
 
-/** One rusty chain link. */
+/** One forged weathered steel chain link. */
 function Link({ x, y, w, h, tilt = false }: { x: number; y: number; w: number; h: number; tilt?: boolean }) {
   return (
     <g transform={tilt ? `rotate(90 ${x + w / 2} ${y + h / 2})` : undefined}>
-      <rect x={x} y={y} width={w} height={h} rx={h / 2.2} fill="none" stroke="#24130a" strokeWidth="4.2" />
-      <rect x={x} y={y} width={w} height={h} rx={h / 2.2} fill="none" stroke="#86461f" strokeWidth="2.8" />
-      <rect x={x + 1} y={y + 1} width={w - 2} height={h - 2} rx={h / 2.4} fill="none" stroke="#c9905a" strokeWidth=".7" opacity=".75" />
+      <rect x={x + 0.6} y={y + 0.9} width={w} height={h} rx={h / 2.2} fill="none" stroke="rgba(0,0,0,.78)" strokeWidth="4.6" />
+      <rect x={x} y={y} width={w} height={h} rx={h / 2.2} fill="none" stroke="#181b1f" strokeWidth="4.1" />
+      <rect x={x} y={y} width={w} height={h} rx={h / 2.2} fill="none" stroke="#6f7a83" strokeWidth="2.6" />
+      <rect x={x + 0.8} y={y + 0.7} width={w - 1.6} height={h - 1.4} rx={h / 2.4} fill="none" stroke="#e9f1f7" strokeWidth=".9" opacity=".88" />
     </g>
   );
 }
@@ -236,68 +237,210 @@ export function BreachArt({ edge, width, caught = false, lunge = false, classNam
 }
 
 /**
- * The prop that runs along one edge: a heavy rusted iron chain down the left and right sides, a full-width iron
- * grate with hanging butcher hook across the top, and a bolted iron floor bar along the bottom seam.
- * It rattles when the monster is at that edge.
+ * The photorealistic worn-metal props framing the 4 display edges:
+ * - Left & right: forged pitted steel hanging chains with rust patina & articulated links
+ * - Top: scratched brushed-steel overhead grate with 3 individually swinging butcher hooks
+ * - Bottom: bolted wrought-steel floor latch bar with rust/oil wear, hinged clasps & hanging iron padlock
  */
 export function EdgeProp({ edge, className = "" }: { edge: BreachEdge; className?: string }) {
   if (edge === "left" || edge === "right") {
+    const gSide = `hz-chain-side-${edge}`;
+    const gFace = `hz-chain-face-${edge}`;
     return (
-      <svg viewBox="0 0 20 220" preserveAspectRatio="xMidYMid slice" className={className} aria-hidden="true" data-art={`prop-${edge}`}>
-        <path d="M10 0V220" stroke="#180d07" strokeWidth="1.4" opacity=".45" />
-        {Array.from({ length: 14 }, (_, i) => (
-          <Link key={i} x={i % 2 ? 6.5 : 3.5} y={i * 15.8 - 2} w={i % 2 ? 7 : 13} h={i % 2 ? 15 : 10} />
-        ))}
-        <path d="M7 2V22M13 66V88M7 148V172" stroke="#d9c6b4" strokeWidth=".7" opacity=".45" strokeLinecap="round" />
+      <svg viewBox="0 0 24 320" preserveAspectRatio="xMidYMid slice" className={className} aria-hidden="true" data-art={`prop-${edge}`}>
+        <defs>
+          <linearGradient id={gSide} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#1b1f24" />
+            <stop offset="35%" stopColor="#9aa5ae" />
+            <stop offset="52%" stopColor="#ffffff" />
+            <stop offset="72%" stopColor="#4f5860" />
+            <stop offset="100%" stopColor="#121518" />
+          </linearGradient>
+          <linearGradient id={gFace} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#eef5fa" />
+            <stop offset="40%" stopColor="#7c8791" />
+            <stop offset="78%" stopColor="#3c434a" />
+            <stop offset="100%" stopColor="#14171b" />
+          </linearGradient>
+        </defs>
+        {/* Top forged wall bracket anchor */}
+        <rect x="4" y="0" width="16" height="9" rx="1" fill="#2c3238" stroke="#0d0f12" strokeWidth="1" />
+        <path d="M5 1.2H19" stroke="#aeb8c0" strokeWidth=".8" opacity=".75" />
+        <circle cx="8" cy="4.5" r="1.4" fill="#636d75" stroke="#111" strokeWidth=".6" />
+        <circle cx="16" cy="4.5" r="1.4" fill="#636d75" stroke="#111" strokeWidth=".6" />
+        <ellipse cx="12" cy="8.5" rx="4" ry="2.2" fill="#3a2012" opacity=".55" />
+        {/* Articulated hanging forged chain links */}
+        {Array.from({ length: 19 }, (_, i) => {
+          const y = 7 + i * 16;
+          const isSide = i % 2 === 1;
+          const rust = i % 3 === 0 || i % 7 === 0;
+          return (
+            <g key={i} className="hz-chain-seg" style={{ transformOrigin: `12px ${Math.max(4, y)}px`, ["--ci" as string]: i }}>
+              {isSide ? (
+                <g>
+                  <rect x="9.6" y={y + 0.8} width="5.6" height="17.5" rx="2.8" fill="rgba(0,0,0,.78)" />
+                  <rect x="9.2" y={y} width="5.6" height="17.2" rx="2.8" fill={`url(#${gSide})`} stroke="#101316" strokeWidth="1" />
+                  <path d={`M11.1 ${y + 2}V${y + 14.5}`} stroke="#ffffff" strokeWidth=".85" opacity=".88" strokeLinecap="round" />
+                  <path d={`M9.5 ${y + 8.5}H14.5`} stroke="#111417" strokeWidth=".7" opacity=".65" />
+                  {rust && <ellipse cx="12" cy={y + 11.5} rx="2.2" ry="2.8" fill="#5e2a12" opacity=".48" />}
+                </g>
+              ) : (
+                <g>
+                  <rect x="5.4" y={y + 0.8} width="13.8" height="13.6" rx="6.2" fill="none" stroke="rgba(0,0,0,.8)" strokeWidth="4.6" />
+                  <rect x="5" y={y} width="14" height="13.6" rx="6.2" fill="none" stroke="#13161a" strokeWidth="4.1" />
+                  <rect x="5" y={y} width="14" height="13.6" rx="6.2" fill="none" stroke={`url(#${gFace})`} strokeWidth="2.7" />
+                  <path d={`M7.5 ${y + 1.2}A4.6 4.6 0 0 1 16.5 ${y + 1.4}`} fill="none" stroke="#ffffff" strokeWidth=".95" opacity=".9" strokeLinecap="round" />
+                  <path d={`M4.6 ${y + 6.8}L6.8 ${y + 6.8}M17.2 ${y + 6.8}L19.4 ${y + 6.8}`} stroke="#23272c" strokeWidth=".8" />
+                  {rust && <ellipse cx="6.2" cy={y + 9.2} rx="2.4" ry="1.8" fill="#682d13" opacity=".52" />}
+                </g>
+              )}
+            </g>
+          );
+        })}
       </svg>
     );
   }
+
   if (edge === "top") {
     return (
-      <svg viewBox="0 0 320 26" preserveAspectRatio="none" className={className} aria-hidden="true" data-art="prop-top">
-        {/* Top iron lintel rail */}
-        <rect x="0" y="0" width="320" height="6" fill="#1e2225" />
-        <path d="M0 1.2H320" stroke="#8a9399" strokeWidth=".9" opacity=".65" />
-        {/* Bottom horizontal grate bar */}
-        <rect x="0" y="13" width="320" height="3.2" fill="#2c3135" stroke="#0d0f10" strokeWidth=".7" />
-        <path d="M0 14H320" stroke="#7d868c" strokeWidth=".6" opacity=".55" />
-        {/* Evenly spaced wrought-iron grate bars spanning full width */}
-        <g stroke="#141719" strokeWidth="4">
-          {Array.from({ length: 19 }, (_, i) => <path key={`s${i}`} d={`M${8 + i * 16.8} 4V17`} />)}
+      <svg viewBox="0 0 320 30" preserveAspectRatio="none" className={className} aria-hidden="true" data-art="prop-top">
+        <defs>
+          <linearGradient id="hz-steel-top" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#353b40" />
+            <stop offset="16%" stopColor="#8d99a2" />
+            <stop offset="28%" stopColor="#eef5fa" />
+            <stop offset="44%" stopColor="#464e55" />
+            <stop offset="68%" stopColor="#adb9c2" />
+            <stop offset="80%" stopColor="#ffffff" />
+            <stop offset="100%" stopColor="#3a4147" />
+          </linearGradient>
+          <linearGradient id="hz-hook-steel" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="42%" stopColor="#9aa6af" />
+            <stop offset="80%" stopColor="#3c4349" />
+            <stop offset="100%" stopColor="#14171a" />
+          </linearGradient>
+          <filter id="hz-wear-top" x="-2%" y="-2%" width="104%" height="104%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.18 0.45" numOctaves="2" seed="7" result="noise" />
+            <feColorMatrix type="matrix" values="0 0 0 0 0.25  0 0 0 0 0.12  0 0 0 0 0.06  0 0 0 0.22 0" in="noise" result="patina" />
+            <feComposite in="patina" in2="SourceGraphic" operator="atop" />
+          </filter>
+        </defs>
+        {/* Grate assembly (rattles slightly as a unit) */}
+        <g className="hz-grate-body" filter="url(#hz-wear-top)">
+          {/* Deep cast shadow under overhead lintel */}
+          <rect x="0" y="5" width="320" height="4" fill="#000" opacity=".62" />
+          {/* Top brushed-steel lintel beam with wear scratches & rust */}
+          <rect x="0" y="0" width="320" height="6.5" fill="url(#hz-steel-top)" stroke="#0d0f11" strokeWidth=".8" />
+          <path d="M0 1.2H320" stroke="#ffffff" strokeWidth=".95" opacity=".78" />
+          {/* Wear scratches & rust stains on the beam */}
+          <path d="M36 1.5L45 5.2M118 2L126 5M210 1L202 5.5M278 1.5L289 4.8" stroke="#181b1e" strokeWidth=".7" opacity=".65" />
+          <ellipse cx="64" cy="4" rx="14" ry="2.2" fill="#5e2a12" opacity=".36" />
+          <ellipse cx="195" cy="3.5" rx="18" ry="2.4" fill="#4f220e" opacity=".32" />
+          <ellipse cx="268" cy="4.2" rx="11" ry="2" fill="#5e2a12" opacity=".34" />
+          {/* Bottom horizontal steel grate bar */}
+          <rect x="0" y="14" width="320" height="3.5" fill="url(#hz-steel-top)" stroke="#111417" strokeWidth=".8" />
+          <path d="M0 14.9H320" stroke="#f0f6fa" strokeWidth=".7" opacity=".78" />
+          {/* Wrought steel vertical grate bars with shadow & bevel */}
+          <g stroke="#0c0e10" strokeWidth="4.2">
+            {Array.from({ length: 19 }, (_, i) => <path key={`s${i}`} d={`M${8 + i * 16.8} 4V18`} />)}
+          </g>
+          <g stroke="#78838c" strokeWidth="2.2">
+            {Array.from({ length: 19 }, (_, i) => <path key={`b${i}`} d={`M${8 + i * 16.8} 4V17.4`} />)}
+          </g>
+          <g stroke="#eef6fb" strokeWidth=".75" opacity=".82">
+            {Array.from({ length: 19 }, (_, i) => <path key={`h${i}`} d={`M${7.2 + i * 16.8} 5.2V15`} />)}
+          </g>
+          {/* Corner hex bolts */}
+          {[9, 311].map((x) => (
+            <g key={x}>
+              <circle cx={x} cy="3.3" r="2.1" fill="#9da8b0" stroke="#121518" strokeWidth=".7" />
+              <path d={`M${x - 1} 3.3H${x + 1}`} stroke="#1f2326" strokeWidth=".7" />
+            </g>
+          ))}
         </g>
-        <g stroke="#4c5357" strokeWidth="2.1">
-          {Array.from({ length: 19 }, (_, i) => <path key={`b${i}`} d={`M${8 + i * 16.8} 4V16.5`} />)}
-        </g>
-        <g stroke="#9ca6ac" strokeWidth=".6" opacity=".5">
-          {Array.from({ length: 19 }, (_, i) => <path key={`h${i}`} d={`M${7.3 + i * 16.8} 5V14`} />)}
-        </g>
-        {/* Heavy iron hook mounted at top rail */}
-        <path d="M160 2V17C160 24.5 149 24.5 149 18.5" fill="none" stroke="#121416" strokeWidth="5.2" strokeLinecap="round" />
-        <path d="M160 2V17C160 24.5 149 24.5 149 18.5" fill="none" stroke="#6f787e" strokeWidth="2.2" strokeLinecap="round" />
-        <path d="M160.6 4V14.5" stroke="#cfd8dc" strokeWidth=".7" opacity=".7" strokeLinecap="round" />
-        {/* Corner bolts */}
-        {[6, 314].map((x) => (
-          <g key={x}><circle cx={x} cy="3.5" r="1.8" fill="#5e656a" stroke="#111" strokeWidth=".6" /></g>
+        {/* Three forged hanging butcher hooks suspended from bolted shackles (swing independently) */}
+        {[80, 160, 240].map((x, idx) => (
+          <g key={x}>
+            <rect x={x - 5} y="1" width="10" height="5.5" rx="1" fill="#2c3238" stroke="#0d0f12" strokeWidth=".8" />
+            <circle cx={x} cy="4.2" r="2" fill="#8b97a0" stroke="#121518" strokeWidth=".8" />
+            <g className={`hz-hook hz-hook-${idx}`} style={{ transformOrigin: `${x}px 4.2px` }}>
+              {/* Hook shadow */}
+              <path d={`M${x + 1} 5.2V18.5C${x + 1} 27.2 ${x - 11} 27.2 ${x - 11} 19.5`} fill="none" stroke="rgba(0,0,0,.8)" strokeWidth="5.4" strokeLinecap="round" />
+              {/* Forged hook outer casing + metallic body */}
+              <path d={`M${x} 4.2V18C${x} 26.5 ${x - 11.5} 26.5 ${x - 11.5} 18.8C${x - 11.5} 16.5 ${x - 10} 15 ${x - 9.2} 14.2`} fill="none" stroke="#121518" strokeWidth="4.4" strokeLinecap="round" />
+              <path d={`M${x} 4.2V18C${x} 26.5 ${x - 11.5} 26.5 ${x - 11.5} 18.8C${x - 11.5} 16.5 ${x - 10} 15 ${x - 9.2} 14.2`} fill="none" stroke="url(#hz-hook-steel)" strokeWidth="2.4" strokeLinecap="round" />
+              {/* Specular edge + dried rust/grime stain near curve */}
+              <path d={`M${x + 0.6} 6V17.5C${x + 0.6} 23.8 ${x - 6.5} 25 ${x - 9.6} 22.5`} fill="none" stroke="#ffffff" strokeWidth=".9" opacity=".92" strokeLinecap="round" />
+              <circle cx={x - 6} cy="24.4" r="1.4" fill="#5e1b13" opacity=".62" />
+            </g>
+          </g>
         ))}
       </svg>
     );
   }
+
   return (
-    <svg viewBox="0 0 320 18" preserveAspectRatio="none" className={className} aria-hidden="true" data-art="prop-bottom">
-      {/* Dark recessed floor rail shadow */}
-      <rect x="0" y="0" width="320" height="4" fill="#070403" opacity=".6" />
-      {/* Heavy bolted iron floor bar hugging the bottom seam */}
-      <rect x="0" y="6" width="320" height="8" rx="1" fill="#2e3336" stroke="#0c0e0f" strokeWidth="1" />
-      <path d="M0 7.6H320" stroke="#aeb8be" strokeWidth=".8" opacity=".65" />
-      <path d="M0 12.6H320" stroke="#121416" strokeWidth="1.2" opacity=".75" />
-      {/* Bolted hinge plates & rivets along the bar */}
-      {[12, 108, 212, 308].map((x) => (
-        <g key={x}>
-          <rect x={x - 7} y="3" width="14" height="14" rx="1" fill="#222629" stroke="#0b0c0d" strokeWidth=".9" />
-          <circle cx={x - 3} cy="7" r="1.2" fill="#8b9499" />
-          <circle cx={x + 3} cy="13" r="1.2" fill="#6f777c" />
+    <svg viewBox="0 0 320 24" preserveAspectRatio="none" className={className} aria-hidden="true" data-art="prop-bottom">
+      <defs>
+        <linearGradient id="hz-steel-bot" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#383e44" />
+          <stop offset="18%" stopColor="#a7b3bc" />
+          <stop offset="28%" stopColor="#f3f8fc" />
+          <stop offset="48%" stopColor="#4c555d" />
+          <stop offset="74%" stopColor="#b8c4cd" />
+          <stop offset="86%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#394047" />
+        </linearGradient>
+        <linearGradient id="hz-lock-steel" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#cfd9e0" />
+          <stop offset="48%" stopColor="#58626a" />
+          <stop offset="100%" stopColor="#1b2024" />
+        </linearGradient>
+      </defs>
+      {/* Recessed floor threshold shadow */}
+      <rect x="0" y="0" width="320" height="6" fill="#040202" opacity=".7" />
+      <g className="hz-floor-bar">
+        {/* Forged steel floor security latch bar */}
+        <rect x="0" y="8" width="320" height="9" rx="1" fill="url(#hz-steel-bot)" stroke="#0f1215" strokeWidth="1" />
+        <path d="M0 9.5H320" stroke="#ffffff" strokeWidth=".95" opacity=".84" />
+        <path d="M0 15.6H320" stroke="#111518" strokeWidth="1.3" opacity=".8" />
+        {/* Worn rust blotches & diagonal metal gouges */}
+        <ellipse cx="48" cy="13" rx="16" ry="3" fill="#5e2812" opacity=".42" />
+        <ellipse cx="182" cy="11.5" rx="22" ry="2.8" fill="#4f210e" opacity=".38" />
+        <ellipse cx="272" cy="14" rx="14" ry="2.5" fill="#5e2812" opacity=".4" />
+        <path d="M62 8.5L70 16M134 9L127 16M246 8.5L254 15.5" stroke="#16191d" strokeWidth=".85" opacity=".7" />
+        {/* Bolted steel hinge plates with hex bolts & rust rings */}
+        {[14, 108, 212, 306].map((x) => (
+          <g key={x}>
+            <rect x={x - 7.5} y="5" width="15" height="15" rx="1" fill="#3b434a" stroke="#0d1013" strokeWidth="1" />
+            <path d={`M${x - 6.5} 6H${x + 6.5}`} stroke="#dce6ed" strokeWidth=".75" opacity=".85" />
+            <circle cx={x - 3.2} cy="9" r="1.5" fill="#eef5fa" stroke="#1a1e22" strokeWidth=".5" />
+            <circle cx={x + 3.2} cy="15.5" r="1.5" fill="#cdd8e0" stroke="#1a1e22" strokeWidth=".5" />
+            <circle cx={x - 3.2} cy="9" r="2.6" fill="none" stroke="#632b14" strokeWidth=".6" opacity=".45" />
+          </g>
+        ))}
+        {/* Hinged iron latch clasps at 80 and 240 */}
+        {[80, 240].map((x, idx) => (
+          <g key={x} className="hz-clasp" style={{ transformOrigin: `${x}px 7px`, ["--li" as string]: idx }}>
+            <rect x={x - 4} y="5" width="8" height="14" rx="1.2" fill="#4f5860" stroke="#0e1114" strokeWidth=".9" />
+            <path d={`M${x - 2.8} 6.2H${x + 2.8}`} stroke="#ffffff" strokeWidth=".7" opacity=".8" />
+            <circle cx={x} cy="15" r="1.7" fill="#181c20" stroke="#c3ced6" strokeWidth=".6" />
+          </g>
+        ))}
+        {/* Center bolted hasp & dangling weathered iron padlock */}
+        <rect x="153" y="4" width="14" height="7" rx="1" fill="#2e343a" stroke="#0c0e11" strokeWidth=".9" />
+        <circle cx="160" cy="7.5" r="2" fill="#b4c0c8" stroke="#121518" strokeWidth=".7" />
+        <g className="hz-padlock" style={{ transformOrigin: "160px 7.5px" }}>
+          <path d="M156.5 8V5.5a3.5 3.5 0 0 1 7 0V8" fill="none" stroke="#9aa6af" strokeWidth="1.9" />
+          <path d="M156.5 7.5V5.5a3.5 3.5 0 0 1 7 0V7.5" fill="none" stroke="#ffffff" strokeWidth=".6" opacity=".8" />
+          <rect x="154" y="8.5" width="12" height="12" rx="1.5" fill="url(#hz-lock-steel)" stroke="#0d1013" strokeWidth="1" />
+          <path d="M155 9.8H165" stroke="#ffffff" strokeWidth=".7" opacity=".78" />
+          <circle cx="160" cy="13.5" r="1.3" fill="#0d0f11" />
+          <path d="M160 14.5V17.5" stroke="#0d0f11" strokeWidth="1.4" strokeLinecap="round" />
+          <ellipse cx="163" cy="17.5" rx="2.2" ry="1.8" fill="#5c2711" opacity=".55" />
         </g>
-      ))}
+      </g>
     </svg>
   );
 }
