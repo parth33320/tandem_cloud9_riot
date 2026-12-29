@@ -154,6 +154,8 @@ type Seat = {
   fatePendingOwner?: boolean | undefined;
   lastHesitationTickAt?: number | undefined;
   isBot?: boolean | undefined;
+  /** Bots: bell-curve skill and how often this bot has spun the slot. */
+  botZ?: number | undefined; spinCount?: number | undefined;
 };
 type Msg = { id: string; name: string; text: string; channel: 'players' | 'spectators' };
 type Stored = {
@@ -696,6 +698,7 @@ function catchUp(r: Room, fx: Effect[]) {
     const isRecallNow = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
     (botAi as any).tickBotsVowsAndHorror(r, now, isRecallNow, getRoomBellCurve(r));
   }
+  if (r.phase === 'question' || r.phase === 'reveal') tickBotsHuman(r, fx, now);
   // Prompt 3 + v2: Horror Mode monster spawning (escalated), hesitation drain past 10s, silenceUntil, 0% blackout reset
   if (r.horrorMode && r.phase === 'question' && !r.reading) {
     const esc = (logic as any).getHorrorEscalation(r.round ?? 1);
@@ -1948,25 +1951,81 @@ rooms.post('/:code/fate', async (c) => {
 /** Perks players can vote on in the Reveal. Must match PERK_INFO on the client. */
 const VOTE_PERKS = ['MICRO_STEAL', 'TIME_STEAL', 'SHORT_BET', 'GAMBLERS_LINK', 'DISARM', 'MIND_PEEK', 'SWAP', 'HEAVY_CURSOR', 'INVERTED_CONTROLS'];
 // Prompt 5: Reveal vote (POST /:code/reveal-vote).
+/** One Reveal vote (+1 or -1) within the seat's bell-curve budget. Humans and bots use the same rule. */
+export function castVote(r: Room, id: string, perk: string, delta: number): boolean {
+  const p = r.players.get(id);
+  if (!p || p.role !== 'player' || r.phase !== 'reveal' || !VOTE_PERKS.includes(perk) || (delta !== 1 && delta !== -1)) return false;
+  const tier = getRoomBellCurve(r)?.byId?.[id];
+  const budget = Number(tier?.revealVotes ?? 0), perPerk = Number(tier?.revealVoteMaxPerk ?? 0);
+  r.revealVotes = r.revealVotes ?? {};
+  const mine = (r.revealVotes[id] = r.revealVotes[id] ?? {});
+  const used = Object.values(mine).reduce((s, n) => s + n, 0);
+  const now = mine[perk] ?? 0;
+  if (delta === 1 && (used >= budget || now >= perPerk)) return false;
+  if (delta === -1 && now <= 0) return false;
+  mine[perk] = now + delta;
+  if (mine[perk] === 0) delete mine[perk];
+  return true;
+}
 rooms.post('/:code/reveal-vote', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  return c.json({ state: (await withRoom(code, id, (r) => {
-    const p = r.players.get(id);
-    const perk = String(b['perk'] ?? ''), delta = Number(b['delta']);
-    if (!p || p.role !== 'player' || r.phase !== 'reveal' || !VOTE_PERKS.includes(perk) || (delta !== 1 && delta !== -1)) return false;
-    const tier = getRoomBellCurve(r)?.byId?.[id];
-    const budget = Number(tier?.revealVotes ?? 0), perPerk = Number(tier?.revealVoteMaxPerk ?? 0);
-    r.revealVotes = r.revealVotes ?? {};
-    const mine = (r.revealVotes[id] = r.revealVotes[id] ?? {});
-    const used = Object.values(mine).reduce((s, n) => s + n, 0);
-    const now = mine[perk] ?? 0;
-    if (delta === 1 && (used >= budget || now >= perPerk)) return false;
-    if (delta === -1 && now <= 0) return false;
-    mine[perk] = now + delta;
-    if (mine[perk] === 0) delete mine[perk];
-    return true;
-  })).state });
+  return c.json({ state: (await withRoom(code, id, (r) => castVote(r, id, String(b['perk'] ?? ''), Number(b['delta'])))).state });
 });
+
+/**
+ * Bots play like people: spin the slot, buy shields and bombs, use slot perks and vote in the Reveal.
+ * Each intent goes through the same rule a human request would, so costs and cooldowns always apply.
+ * At most 3 bot actions per room per tick, so a full table never floods the server.
+ */
+export function tickBotsHuman(r: Room, fx: Effect[], now = Date.now(), rng = Math.random): number {
+  if (r.daily || r.practiceFor || r.isDaily) return 0;
+  const bots = [...r.players.values()].filter((p) => p.isBot && p.role === 'player');
+  if (!bots.length) return 0;
+  const curve = getRoomBellCurve(r);
+  let acted = 0;
+  if (r.phase === 'question' && !r.reading && r.baseDeadline) {
+    const elapsed = now - (r.baseDeadline - ROUND_MS);
+    for (const p of bots) {
+      if (acted >= 3) break;
+      const incoming = (r.bombs ?? []).some((bb) => bb.targetId === p.id && !bb.returned);
+      const plan = perkPlan(r, p);
+      const intent = (botAi as any).planBotTurn(p, {
+        now, elapsed, round: r.round, z: curve?.byId?.[p.id]?.zScore ?? p.botZ ?? 0, score: p.score,
+        shieldCost: getPlayerItemCost(r, p.id, R.ITEM_COST.shield), bombCost: getPlayerItemCost(r, p.id, R.ITEM_COST.bomb),
+        hasShield: !!(p.shield || p.hasShield), incoming, activePerk: p.activePerk ?? null, perkReady: !!plan?.target,
+        answered: p.choice !== null, canSpin: !p.lastSpinAt || now - p.lastSpinAt >= SLOT_COOLDOWN_MS,
+      }, rng);
+      if (!intent) continue;
+      let ok = false;
+      if (intent === 'perk') ok = applyPerk(r, fx, p.id);
+      else if (intent === 'shield') {
+        const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.shield);
+        if (R.canShield(r, p, cost)) { p.score -= cost; p.shield = true; p.hasShield = true; p.itemsUsed = (p.itemsUsed ?? 0) + 1; fxPush(r, fx, 'shield-up', p.id, p.id); ok = true; }
+      } else if (intent === 'spin') {
+        try { spinFx(r, fx, p.id, executeSlotSpin(r, p.id, now)); p.spinCount = (p.spinCount ?? 0) + 1; ok = true; } catch { ok = false; }
+      } else if (intent === 'bomb') {
+        const t = B.defaultTarget([...r.players.values()] as any[], p.id, r.round) as Seat | null;
+        const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.bomb);
+        if (t && R.canBomb(r, p, t, cost) && !B.whyNotTargetable(t as any, p.id)) {
+          p.score -= cost; p.bombRound = r.round; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
+          ok = !!launchBomb(r, now, { throwerId: p.id, targetId: t.id, source: 'shop' });
+        }
+      }
+      if (ok) acted++;
+    }
+  }
+  if (r.phase === 'reveal' && r.revealStartedAt) {
+    const elapsed = now - r.revealStartedAt;
+    for (const p of bots) {
+      const tier = curve?.byId?.[p.id];
+      const picks: string[] = (botAi as any).planBotVotes(p, {
+        round: r.round, elapsed, budget: Number(tier?.revealVotes ?? 0), perPerk: Number(tier?.revealVoteMaxPerk ?? 0), perks: VOTE_PERKS,
+      }, rng);
+      for (const perk of picks) if (castVote(r, p.id, perk, 1)) acted++;
+    }
+  }
+  return acted;
+}
 
 // Prompt 5: Level 2 Immunity toggle (POST /:code/immunity/toggle).
 rooms.post('/:code/immunity/toggle', async (c) => {

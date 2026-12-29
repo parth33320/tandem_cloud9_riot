@@ -152,23 +152,95 @@ export function tickBotsVowsAndHorror(room, now = Date.now(), isRecallCard = fal
       if (rng() < 0.3) p.hasVow3AllIn = true;
     }
 
-    // Horror Mode edge-check simulation
+    // Horror Mode edge checks, scaled by skill: strong bots check sooner and waste fewer taps.
     if (room.horrorMode && p.hasHorrorVow) {
       if (p.activePeekSide && p.activePeekSide !== 'none') {
         if (!p.botPeekDueAt) {
-          p.botPeekDueAt = now + 1200 + Math.floor(rng() * 1600);
+          p.botPeekDueAt = now + botEdgeCheckDelayMs(z, rng);
         } else if (now >= p.botPeekDueAt) {
           p.activePeekSide = 'none';
           p.lanternPct = Math.min(100, (p.lanternPct ?? 100) + 15);
           p.silenceUntil = now + 1500;
           p.botPeekDueAt = 0;
         }
-      } else if (rng() < 0.005) {
-        // Rare empty edge tap (~10% over a full round at tick cadence)
+      } else if (rng() < botEmptyTapChance(z)) {
+        // Empty edge tap: weaker bots check edges that hold nothing more often.
         p.lanternPct = Math.max(0, (p.lanternPct ?? 100) - 5);
       }
     }
   }
+}
+
+/** How long a bot takes to check the edge the monster is on: ~1.0s for elite (z 2.5), ~3.4s for the weakest. */
+export function botEdgeCheckDelayMs(z = 0, rng = Math.random) {
+  const base = 2200 - Math.max(-2.5, Math.min(2.5, z)) * 480;
+  return Math.round(Math.max(900, Math.min(3600, base + (rng() - 0.5) * 800)));
+}
+/** Chance per server tick of an empty edge check: 0.2% for elite, up to 0.8% for the weakest. */
+export function botEmptyTapChance(z = 0) {
+  return Math.max(0.002, Math.min(0.008, 0.005 - Math.max(-2.5, Math.min(2.5, z)) * 0.0012));
+}
+
+/**
+ * Human-like bot turns. Pure: it only decides; rooms.ts carries each intent out through the same checks a
+ * human request goes through (cost, cooldowns, phase), so a bot can never do what a player could not.
+ * Once per card each bot rolls a plan (when, and whether, to spin, buy a shield, buy a bomb), scaled by its
+ * bell-curve z: trailing bots gamble on the slot more, strong bots shield and bomb smarter.
+ * ctx: { now, elapsed, round, z, score, shieldCost, bombCost, hasShield, incoming, activePerk, perkReady, answered, canSpin }
+ * Returns at most one intent per call: 'spin' | 'shield' | 'bomb' | 'perk' | null.
+ */
+export function planBotTurn(bot, ctx, rng = Math.random) {
+  const z = Math.max(-2.5, Math.min(2.5, ctx.z ?? 0));
+  if (bot.botPlanRound !== ctx.round) {
+    bot.botPlanRound = ctx.round;
+    const spinP = Math.max(0.1, Math.min(0.6, 0.32 - z * 0.1));
+    const bombP = Math.max(0.03, Math.min(0.12, 0.07 + z * 0.02));
+    bot.botSpinAt = rng() < spinP ? 1500 + Math.floor(rng() * 5000) : null;
+    bot.botBombAt = rng() < bombP ? 2500 + Math.floor(rng() * 6000) : null;
+    bot.botShieldP = Math.max(0.2, Math.min(0.85, 0.5 + z * 0.12));
+    bot.botShieldDecided = false;
+    bot.botPerkAt = null;
+  }
+  if (ctx.answered) return null;
+  // A perk from the slot is used after a short human pause, never instantly.
+  if (ctx.activePerk && ctx.perkReady) {
+    if (bot.botPerkAt == null) bot.botPerkAt = ctx.elapsed + 800 + Math.floor(rng() * 1700);
+    if (ctx.elapsed >= bot.botPerkAt) { bot.botPerkAt = null; return 'perk'; }
+  }
+  // A bomb is falling toward this bot: decide once whether to buy a shield.
+  if (ctx.incoming && !ctx.hasShield && !bot.botShieldDecided) {
+    bot.botShieldDecided = true;
+    if (ctx.score >= ctx.shieldCost && rng() < bot.botShieldP) return 'shield';
+  }
+  if (bot.botSpinAt != null && ctx.elapsed >= bot.botSpinAt && ctx.canSpin) { bot.botSpinAt = null; return 'spin'; }
+  if (bot.botBombAt != null && ctx.elapsed >= bot.botBombAt) {
+    bot.botBombAt = null;
+    // Keep enough points to stay in the game.
+    if (ctx.score >= ctx.bombCost * 2) return 'bomb';
+  }
+  return null;
+}
+
+/**
+ * Reveal votes for a bot: once per Reveal, after a short pause, spend the vote budget on 1-2 perks.
+ * Returns the list of perks to add a vote to (may repeat a perk up to perPerk).
+ */
+export function planBotVotes(bot, { round, elapsed, budget, perPerk, perks }, rng = Math.random) {
+  if (bot.botVotedRound === round || budget <= 0 || !perks.length) return [];
+  if (bot.botVoteAt == null || bot.botVoteRound !== round) { bot.botVoteRound = round; bot.botVoteAt = 1200 + Math.floor(rng() * 3500); }
+  if (elapsed < bot.botVoteAt) return [];
+  bot.botVotedRound = round;
+  const picks = [];
+  const a = perks[Math.floor(rng() * perks.length)];
+  const b = perks[Math.floor(rng() * perks.length)];
+  const counts = {};
+  for (let i = 0; i < budget; i++) {
+    const perk = i % 2 === 0 || b === a ? a : b;
+    if ((counts[perk] ?? 0) >= perPerk) break;
+    counts[perk] = (counts[perk] ?? 0) + 1;
+    picks.push(perk);
+  }
+  return picks;
 }
 
 /**
