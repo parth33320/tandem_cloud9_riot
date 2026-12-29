@@ -1,5 +1,5 @@
 import { edgeVoiceFor } from "./edge-voices.ts";
-import { playDeadAirStatic } from "../utils/soundEffects.js";
+import { playDeadAirStatic, playHostGlitchPop, startHostStaticBed, stopHostStaticBed } from "../utils/soundEffects.js";
 import type { HostTone } from "./settings";
 
 export type Lang = "en" | "zh" | "ja" | "es" | "ar" | "fr";
@@ -180,9 +180,9 @@ export function computeUtteranceProsody(delivery?: SpeakDelivery) {
   const isBlindRound = round >= Math.max(8, total - 2); // Cards 8–10
 
   if (delivery?.horror) {
-    // A voice from the cellar: pitch 0.25 to 0.55, rate 0.6 to 0.75, volume 0.35 to 0.55.
+    // Scary cellar baritone: very low pitch (0.08–0.32), slow crawl (0.58–0.72), loud & present (0.80–0.95).
     const r = delivery.rng ?? Math.random;
-    return { rate: 0.6 + r() * 0.15, volume: 0.35 + r() * 0.2, pitch: 0.25 + r() * 0.3, isBlindRound, isFinal5s };
+    return { rate: 0.58 + r() * 0.14, volume: 0.8 + r() * 0.15, pitch: 0.08 + r() * 0.24, isBlindRound, isFinal5s };
   }
   return {
     rate: isFinal5s ? 1.18 : 0.98,
@@ -223,6 +223,20 @@ export function splitSentences(text: string, max = 160): string[] {
 }
 
 type VoiceLike = { name: string; localService: boolean };
+const DEEP_VOICE_RE = /\b(fred|daniel|george|arthur|oliver|ryan|mark|david|james|thomas|paul|guy|male|bass|baritone|whisper|deep|otoya|ichiro|kangkang|yunxi|yunjian|keita|daichi|naoki)\b|uk english male/i;
+const HIGH_VOICE_RE = /\b(samantha|victoria|zira|susan|karen|fiona|female|moira|tessa|allison|ava|haruka|ayumi|kyoko|huihui|yaoyao|xiaoxiao|nanami|mei)\b|uk english female/i;
+/** Prefer the deepest/lowest installed voice for Horror mode (falls back cleanly to localService). */
+export function pickDeepHorrorVoice<T extends VoiceLike>(voices: T[], failed: string[] = []): T | undefined {
+  const ok = voices.filter((v) => !failed.includes(v.name));
+  if (!ok.length) return undefined;
+  let best = ok[0]!;
+  let bestScore = -999;
+  for (const v of ok) {
+    const score = (DEEP_VOICE_RE.test(v.name) ? 4 : 0) - (HIGH_VOICE_RE.test(v.name) ? 3 : 0) + (v.localService ? 1 : 0);
+    if (score > bestScore) { bestScore = score; best = v; }
+  }
+  return best;
+}
 /** Pick a reliable backup: an on-device voice that isn't the failing one and hasn't failed before. */
 export function pickFallback<T extends VoiceLike>(voices: T[], failing: string, failed: string[] = []): T | undefined {
   const ok = voices.filter((v) => v.name !== failing && !failed.includes(v.name));
@@ -329,7 +343,9 @@ async function sayIn(text: string, lang: Lang, preferred: string | undefined, my
   const bcp = LANGS.find((l) => l.code === lang)?.bcp ?? "en-US";
   const all = voicesFor(lang);
   const failed = failedVoices();
-  const voice = all.find((x) => x.name === preferred && !failed.includes(x.name))
+  const voice = (delivery?.horror && !preferred ? pickDeepHorrorVoice(all, failed) : undefined)
+    ?? all.find((x) => x.name === preferred && !failed.includes(x.name))
+    ?? (delivery?.horror ? pickDeepHorrorVoice(all, failed) : undefined)
     ?? all.find((x) => x.localService && !failed.includes(x.name))
     ?? all.find((x) => !failed.includes(x.name));
   if (voice) {
@@ -367,6 +383,7 @@ export function stopSpeaking() {
   finishCurrent = null;
   currentAudio?.pause();
   currentAudio = null;
+  stopHostStaticBed();
   if (typeof window !== "undefined") window.speechSynthesis?.cancel();
 }
 
@@ -388,35 +405,56 @@ async function speakNow(text: string, lang: Lang, voiceName?: string, muted?: bo
   if (wasSpeaking) {
     await new Promise((r) => setTimeout(r, 150));
   }
-  if (isBluffOrTease) {
-    await playDeadAirStatic(0.35, delivery?.horror ? ((delivery.rng ?? Math.random)() < 0.5 ? -0.8 : 0.8) : 0);
-    if (my !== token) return { ok: true, usedFallback: false };
-  }
-  // Horror voice: now and then it catches mid-word, a burst of static from one side, then starts over.
-  if (delivery?.horror && !(lang === "zh" || lang === "ja") && text.length > 8 && (delivery.rng ?? Math.random)() < 0.45) {
-    const cut = text.slice(0, Math.max(3, Math.floor(text.length * 0.3)));
-    await Promise.race([sayIn(cut, lang, voiceName, my, delivery), new Promise((r) => setTimeout(r, 380))]);
-    if (my !== token) return { ok: true, usedFallback: false };
-    window.speechSynthesis?.cancel();
-    finishCurrent?.();
-    await playDeadAirStatic(0.18, (delivery.rng ?? Math.random)() < 0.5 ? -0.9 : 0.9);
-    if (my !== token) return { ok: true, usedFallback: false };
-  }
-  const hostIsCjk = lang === "zh" || lang === "ja";
-  let ok = true, usedFallback = false;
-  for (const run of hostIsCjk ? [{ text, cjk: false }] : splitScripts(text)) {
-    // Characters inside a non-CJK host line are the card's word: read them in the language the card shows
-    // (Japanese by default, Chinese for the Chinese form of the word).
-    const runLang: Lang = run.cjk ? (/[぀-ヿ]/.test(run.text) ? "ja" : cjkLang) : lang;
-    const runVoice = run.cjk ? undefined : voiceName;
-    for (const chunk of splitSentences(run.text)) {
-      if (my !== token) return { ok: true, usedFallback };
-      let r = await sayIn(chunk, runLang, runVoice, my, delivery);
-      // No voice for that language on this device: try the other one (most characters are shared).
-      if (run.cjk && !r.ok && my === token) r = await sayIn(chunk, runLang === "ja" ? "zh" : "ja", undefined, my, delivery);
-      if (!run.cjk) usedFallback ||= r.fallback;
-      ok &&= r.ok;
+  const rng = delivery?.rng ?? Math.random;
+  if (delivery?.horror) startHostStaticBed();
+  try {
+    if (isBluffOrTease) {
+      await playDeadAirStatic(0.35, delivery?.horror ? (rng() < 0.5 ? -0.8 : 0.8) : 0);
+      if (my !== token) return { ok: true, usedFallback: false };
     }
+    // Horror voice: frequent mid-line stutter / signal-drop glitch (including short lines and zh/ja).
+    const trimmed = text.trim();
+    if (delivery?.horror && trimmed.length >= 2 && rng() < 0.85) {
+      const cutLen = trimmed.length <= 4 ? 1 : Math.max(2, Math.floor(trimmed.length * (0.24 + rng() * 0.16)));
+      const cut = trimmed.slice(0, cutLen);
+      const glitchPan = rng() < 0.5 ? -0.9 : 0.9;
+      await Promise.race([sayIn(cut, lang, voiceName, my, delivery), new Promise((r) => setTimeout(r, 290))]);
+      if (my !== token) return { ok: true, usedFallback: false };
+      window.speechSynthesis?.cancel();
+      finishCurrent?.();
+      playHostGlitchPop(glitchPan);
+      await playDeadAirStatic(0.14, glitchPan);
+      if (my !== token) return { ok: true, usedFallback: false };
+      // Second corrupted stutter echo at an even lower pitch & slower crawl
+      if (trimmed.length >= 4 && rng() < 0.7) {
+        const lowerDelivery: SpeakDelivery = { ...delivery, rng: () => 0 };
+        await Promise.race([sayIn(cut, lang, voiceName, my, lowerDelivery), new Promise((r) => setTimeout(r, 240))]);
+        if (my !== token) return { ok: true, usedFallback: false };
+        window.speechSynthesis?.cancel();
+        finishCurrent?.();
+        playHostGlitchPop(-glitchPan);
+        await new Promise((r) => setTimeout(r, 70));
+        if (my !== token) return { ok: true, usedFallback: false };
+      }
+    }
+    const hostIsCjk = lang === "zh" || lang === "ja";
+    let ok = true, usedFallback = false;
+    for (const run of hostIsCjk ? [{ text, cjk: false }] : splitScripts(text)) {
+      // Characters inside a non-CJK host line are the card's word: read them in the language the card shows
+      // (Japanese by default, Chinese for the Chinese form of the word).
+      const runLang: Lang = run.cjk ? (/[぀-ヿ]/.test(run.text) ? "ja" : cjkLang) : lang;
+      const runVoice = run.cjk ? undefined : voiceName;
+      for (const chunk of splitSentences(run.text)) {
+        if (my !== token) return { ok: true, usedFallback };
+        let r = await sayIn(chunk, runLang, runVoice, my, delivery);
+        // No voice for that language on this device: try the other one (most characters are shared).
+        if (run.cjk && !r.ok && my === token) r = await sayIn(chunk, runLang === "ja" ? "zh" : "ja", undefined, my, delivery);
+        if (!run.cjk) usedFallback ||= r.fallback;
+        ok &&= r.ok;
+      }
+    }
+    return { ok, usedFallback, voice: voiceName };
+  } finally {
+    if (delivery?.horror && my === token) stopHostStaticBed();
   }
-  return { ok, usedFallback, voice: voiceName };
 }

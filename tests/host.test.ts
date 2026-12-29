@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CALLOUTS, cardLine, computeUtteranceProsody, pickCallout } from '../src/client/lib/host.ts';
+import { CALLOUTS, cardLine, computeUtteranceProsody, pickCallout, pickDeepHorrorVoice } from '../src/client/lib/host.ts';
 // Host voice (push 6): the card line, the DJ callouts and the horror voice.
 
 test('reading a card says only the word: no card number and no English choices', () => {
@@ -26,14 +26,25 @@ test('DJ callouts: every situation has 2 or 3 short clean takes, never the same 
   }
 });
 
-test('the horror voice is low, slow and quiet within its ranges; the normal voice is not', () => {
+test('the horror voice is deep baritone, slow and clearly audible within its ranges; the normal voice is not', () => {
   for (const r of [0, 0.5, 0.999]) {
     const p = computeUtteranceProsody({ horror: true, rng: () => r });
-    assert.ok(p.pitch >= 0.25 && p.pitch <= 0.55, `pitch ${p.pitch}`);
-    assert.ok(p.rate >= 0.6 && p.rate <= 0.75, `rate ${p.rate}`);
-    assert.ok(p.volume >= 0.35 && p.volume <= 0.55, `volume ${p.volume}`);
+    assert.ok(p.pitch >= 0.08 && p.pitch <= 0.32, `pitch ${p.pitch}`);
+    assert.ok(p.rate >= 0.58 && p.rate <= 0.72, `rate ${p.rate}`);
+    assert.ok(p.volume >= 0.8 && p.volume <= 0.95, `volume ${p.volume}`);
   }
   const n = computeUtteranceProsody({ round: 2 });
   assert.equal(n.pitch, 1);
   assert.ok(n.rate > 0.9);
 });
+
+test('pickDeepHorrorVoice prefers deeper voices over higher ones and skips failed voices', () => {
+  const list = [
+    { name: 'Samantha', localService: true },
+    { name: 'Google UK English Male', localService: false },
+    { name: 'Microsoft Zira', localService: true },
+  ];
+  assert.equal(pickDeepHorrorVoice(list)?.name, 'Google UK English Male');
+  assert.equal(pickDeepHorrorVoice(list, ['Google UK English Male'])?.name, 'Samantha');
+});
+

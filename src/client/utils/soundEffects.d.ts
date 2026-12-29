@@ -24,3 +24,8 @@ export declare function playHorrorCaught(): void;
 export declare function playHorrorSpotted(): void;
 export declare function playHorrorThunder(intensity?: number): void;
 export declare function playHorrorEscalation(variant?: number, level?: number): void;
+export declare function playHorrorPeek(edge?: HorrorEdge): void;
+export declare function startHostStaticBed(): void;
+export declare function stopHostStaticBed(): void;
+export declare function playHostGlitchPop(pan?: number): void;
+

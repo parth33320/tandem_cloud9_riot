@@ -611,7 +611,8 @@ export function playHorrorEscalation(variant = -1, level = 1) {
 }
 /**
  * Cinema horror jumpscare (NO 8-bit square waves!):
- * chest-punch sub drop + saturated dissonant brass cluster + dual-formant vocal/metal shriek + hall reverb slam.
+ * brief inhale + chest-punch sub drop + saturated dissonant brass cluster + dual-formant vocal/metal shriek + hall reverb slam.
+ * Subtle per-scare pitch/timbre drift keeps repeated scares unsettling instead of identical.
  */
 export function playJumpscare() {
   const a = audio();
@@ -619,41 +620,148 @@ export function playJumpscare() {
   count("__tandemJumpscares");
   const bus = getHorrorBus(a);
   const t = a.currentTime;
+  const shift = 0.92 + Math.random() * 0.18;
   const hit = a.createGain(); hit.gain.value = 1.0;
   hit.connect(bus.dry);
-  const send = a.createGain(); send.gain.value = 0.9;
+  const send = a.createGain(); send.gain.value = 0.92;
   hit.connect(send).connect(bus.wet);
 
+  // 0) Micro-gasp / reverse-like air pull right into the impact
+  hiss(a, hit, t, 0.09, { type: "bandpass", from: 420 * shift, to: 1850 * shift, q: 3.0, gain: 0.28, attack: 0.075, color: "pink" });
+
   // 1) Chest-rattling cinema sub drop & transient punch
-  osc(a, hit, t, 0.7, 98, { gain: 0.95, to: 22, attack: 0.002 });
-  hiss(a, hit, t, 0.38, { type: "lowpass", from: 620, to: 52, gain: 0.65, attack: 0.002, color: "brown" });
+  osc(a, hit, t, 0.78, 102 * shift, { gain: 0.98, to: 21, attack: 0.002 });
+  hiss(a, hit, t, 0.42, { type: "lowpass", from: 660, to: 48, gain: 0.68, attack: 0.002, color: "brown" });
 
   // 2) Saturated dissonant horror brass/string stab
   const shaper = a.createWaveShaper(); shaper.curve = bus.curve; shaper.oversample = "2x";
-  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 4.2;
-  lp.frequency.setValueAtTime(4200, t); lp.frequency.exponentialRampToValueAtTime(340, t + 1.1);
+  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 4.4;
+  lp.frequency.setValueAtTime(4400, t); lp.frequency.exponentialRampToValueAtTime(320, t + 1.25);
   shaper.connect(lp).connect(hit);
   [[73.4, -18], [77.8, 14], [110, -10], [116.5, 16], [155.6, -8], [233.1, 11], [311.1, -12], [466.2, 9]].forEach(([f, d]) => {
-    osc(a, shaper, t, 1.15, f, { type: "sawtooth", gain: 0.09, attack: 0.005, detune: d });
+    osc(a, shaper, t, 1.25, f * shift, { type: "sawtooth", gain: 0.092, attack: 0.005, detune: d });
   });
 
   // 3) Dual-formant organic horror shriek / tearing scrape
-  const shrieker = a.createBufferSource(); shrieker.buffer = noiseBuffer(a, 1.0, "white");
+  const shrieker = a.createBufferSource(); shrieker.buffer = noiseBuffer(a, 1.1, "white");
   const sg = a.createGain();
   sg.gain.setValueAtTime(0.0001, t);
-  sg.gain.exponentialRampToValueAtTime(0.45, t + 0.012);
-  sg.gain.exponentialRampToValueAtTime(0.28, t + 0.35);
-  sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.98);
+  sg.gain.exponentialRampToValueAtTime(0.48, t + 0.012);
+  sg.gain.exponentialRampToValueAtTime(0.3, t + 0.36);
+  sg.gain.exponentialRampToValueAtTime(0.0001, t + 1.05);
   const f1 = a.createBiquadFilter(); f1.type = "bandpass"; f1.Q.value = 7.5;
-  f1.frequency.setValueAtTime(720, t); f1.frequency.exponentialRampToValueAtTime(2400, t + 0.25); f1.frequency.exponentialRampToValueAtTime(1100, t + 0.95);
+  f1.frequency.setValueAtTime(720 * shift, t); f1.frequency.exponentialRampToValueAtTime(2480 * shift, t + 0.25); f1.frequency.exponentialRampToValueAtTime(1060 * shift, t + 1.02);
   const f2 = a.createBiquadFilter(); f2.type = "bandpass"; f2.Q.value = 9.0;
-  f2.frequency.setValueAtTime(1550, t); f2.frequency.exponentialRampToValueAtTime(3900, t + 0.22); f2.frequency.exponentialRampToValueAtTime(1850, t + 0.95);
+  f2.frequency.setValueAtTime(1550 * shift, t); f2.frequency.exponentialRampToValueAtTime(4050 * shift, t + 0.22); f2.frequency.exponentialRampToValueAtTime(1820 * shift, t + 1.02);
   shrieker.connect(f1).connect(sg);
   shrieker.connect(f2).connect(sg);
   sg.connect(shaper);
-  shrieker.start(t); shrieker.stop(t + 1.02);
+  shrieker.start(t); shrieker.stop(t + 1.08);
 
   // 4) Metallic screech ring-out
-  fmMetal(a, hit, t, 1.1, 690, { ratio: 2.76, index: 780, gain: 0.22 });
-  fmMetal(a, hit, t + 0.02, 0.95, 1140, { ratio: 3.41, index: 680, gain: 0.14 });
+  fmMetal(a, hit, t, 1.22, 690 * shift, { ratio: 2.76, index: 800, gain: 0.22 });
+  fmMetal(a, hit, t + 0.02, 1.02, 1140 * shift, { ratio: 3.41, index: 690, gain: 0.14 });
 }
+
+/**
+ * Subtle cold breath / spine-tingle sting when the lantern beam sweeps over the monster's red eyes
+ * inside an edge hole (panned to that edge).
+ */
+export function playHorrorPeek(edge = "left") {
+  const a = audio();
+  if (!a || muted) return;
+  count("__tandemPeeks");
+  const dest = panned(a, EDGE_PAN[edge] ?? 0, null, 0.6);
+  const t = a.currentTime;
+  hiss(a, dest, t, 0.42, { type: "bandpass", from: 900, to: 2200, q: 5.5, gain: 0.15, attack: 0.05, color: "pink" });
+  osc(a, dest, t, 0.52, 64, { type: "sine", gain: 0.24, to: 42, attack: 0.04 });
+  fmMetal(a, dest, t + 0.02, 0.48, 1280, { ratio: 2.91, index: 220, gain: 0.045 });
+}
+
+// ---- Live Horror host radio-static / crackle bed & signal-drop glitch pops ----
+let hostStatic = null;
+
+/** Start a continuous bandpass radio-static + vinyl crackle bed while the Horror host speaks. */
+export function startHostStaticBed() {
+  const a = audio();
+  if (!a || muted || hostStatic) return;
+  const bus = getHorrorBus(a);
+  const t = a.currentTime;
+  const gain = a.createGain();
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(0.19, t + 0.08);
+  const pan = typeof a.createStereoPanner === "function" ? a.createStereoPanner() : null;
+  if (pan) {
+    gain.connect(pan).connect(bus.dry);
+  } else {
+    gain.connect(bus.dry);
+  }
+
+  // Bandpass pink/white radio hiss
+  const len = Math.floor(a.sampleRate * 3.0);
+  const buf = a.createBuffer(1, len, a.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    // Sparse sharp crackle spikes over subtle hiss
+    const pop = Math.random() < 0.0035 ? (Math.random() * 2 - 1) * 1.0 : 0;
+    d[i] = Math.max(-1, Math.min(1, (Math.random() * 2 - 1) * 0.28 + pop));
+  }
+  const src = a.createBufferSource(); src.buffer = buf; src.loop = true;
+  const bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 1750; bp.Q.value = 1.9;
+  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 3400;
+  src.connect(bp).connect(lp).connect(gain);
+  src.start(t);
+
+  // Subtle slow stereo drift + AM wobble so the radio feels alive and haunted
+  let panLfo = null;
+  if (pan) {
+    panLfo = a.createOscillator();
+    const pg = a.createGain();
+    panLfo.frequency.value = 0.65;
+    pg.gain.value = 0.52;
+    panLfo.connect(pg).connect(pan.pan);
+    panLfo.start(t);
+  }
+
+  // Low 60Hz electrical hum beneath the transmission
+  const hum = a.createOscillator();
+  const humG = a.createGain();
+  hum.type = "sawtooth"; hum.frequency.value = 58;
+  const humLp = a.createBiquadFilter(); humLp.type = "lowpass"; humLp.frequency.value = 140;
+  humG.gain.value = 0.055;
+  hum.connect(humLp).connect(humG).connect(gain);
+  hum.start(t);
+
+  hostStatic = { src, hum, panLfo, gain, ctx: a };
+}
+
+/** Cleanly stop the Horror host radio-static bed. */
+export function stopHostStaticBed() {
+  if (!hostStatic) return;
+  const cur = hostStatic;
+  hostStatic = null;
+  try {
+    const t = cur.ctx.currentTime;
+    cur.gain.gain.cancelScheduledValues(t);
+    cur.gain.gain.setValueAtTime(Math.max(0.0001, cur.gain.gain.value), t);
+    cur.gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+    setTimeout(() => {
+      try { cur.src.stop(); } catch { /* already stopped */ }
+      try { cur.hum.stop(); } catch { /* already stopped */ }
+      try { cur.panLfo?.stop(); } catch { /* already stopped */ }
+      try { cur.gain.disconnect(); } catch { /* already gone */ }
+    }, 180);
+  } catch { /* nothing to stop */ }
+}
+
+/** Short harsh signal-drop / radio tear pop used when the Horror host stutters mid-line. */
+export function playHostGlitchPop(pan = 0) {
+  const a = audio();
+  if (!a || muted) return;
+  count("__tandemHostGlitches");
+  const t = a.currentTime;
+  const dest = panned(a, pan, null, 0.25);
+  hiss(a, dest, t, 0.075, { type: "bandpass", from: 2600, to: 680, q: 2.2, gain: 0.42, attack: 0.001, color: "white" });
+  osc(a, dest, t, 0.055, 118, { type: "sawtooth", gain: 0.24, to: 42, attack: 0.002, lp: 460 });
+}
+
