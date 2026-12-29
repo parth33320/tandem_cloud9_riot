@@ -62,10 +62,15 @@ test('only the targeted player sees a bomb, the ring speed is limited by the ser
     expect(sawAny, 'a bomb appeared for a human within 70 s').toBe(true);
     const seer = seenA.length ? A.page : B.page;
     const other = seenA.length ? B.page : A.page;
+    // A bomb falls for about 2 to 3 s: under load it may land before we look again, so wait for one that is still falling.
     const bomb = seer.getByTestId('falling-bomb').first();
-    await expect(bomb).toBeVisible();
-    // it enters at an angle and carries who threw it
-    expect((await bomb.innerText()).trim().length).toBeGreaterThan(0);
+    let label = '';
+    for (let i = 0; i < 120 && !label; i++) {
+      label = ((await bomb.innerText({ timeout: 300 }).catch(() => '')) ?? '').trim();
+      if (!label) await seer.waitForTimeout(250);
+    }
+    // it carries who threw it
+    expect(label.length, 'a falling bomb shows who threw it').toBeGreaterThan(0);
     await expect(seer.getByTestId('catch-ring')).toBeVisible();
     // the other player never receives it, even by looking at the raw state
     const leaked = await other.evaluate(async (c) => {

@@ -11,7 +11,8 @@ import { playHorrorEscalation, playHorrorThunder, playJumpscare, startHorrorAmbi
  * - the lantern's light circle (it shrinks as the oil drops),
  * - a green tint and flicker when the oil is low,
  * - a cool dim lightning flash at the edges now and then (with thunder; off with No flash or reduce motion),
- * - the owed jumpscare: the creature peering up from under the boards, behind the card, plus a red edge,
+ * - the owed jumpscare: the creature peering over the top edge of the card like over a floorboard. It is drawn above
+ *   the table but with a hole cut over the card, so the word and the answers are still never covered,
  * - the sounds: seeded ambience after the first tap, an escalation that leads into an owed scare, the scare itself.
  */
 export function HorrorLayer({ h, muted, seed = 1 }: { h: Horror; muted: boolean; seed?: number }) {
@@ -58,6 +59,14 @@ export function HorrorLayer({ h, muted, seed = 1 }: { h: Horror; muted: boolean;
   useEffect(() => { if (h.scareAt) playJumpscare(); }, [h.scareAt]);
   useEffect(() => { if (h.lightningAt) playHorrorThunder(0.5 + Math.random() * 0.5); }, [h.lightningAt]);
 
+  // Where the card is when a scare starts: the scare is cut away there and peers over its top edge.
+  const [hole, setHole] = useState<{ x: number; y: number; w: number; h: number; vw: number; vh: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!h.scaring) return;
+    const r = document.querySelector(".tbl-card")?.getBoundingClientRect();
+    setHole(r ? { x: r.left, y: r.top, w: r.width, h: r.height, vw: window.innerWidth, vh: window.innerHeight } : null);
+  }, [h.scaring, h.scareAt]);
+
   if (!h.on) return null;
   // The light circle is the whole screen at full oil and shrinks to a small pool around the lantern.
   const full = c.diag * 1.25;
@@ -68,12 +77,19 @@ export function HorrorLayer({ h, muted, seed = 1 }: { h: Horror; muted: boolean;
       <div aria-hidden="true" data-testid="hz-dark" className={`hz-dark ${h.flicker ? "is-flicker" : ""}`} style={{ background: dark }} />
       {h.low && <div aria-hidden="true" data-testid="hz-tint" className="hz-tint" />}
       {h.lightning && <div aria-hidden="true" data-testid="hz-lightning" className="hz-lightning" />}
-      {h.scaring && (
-        <div aria-hidden="true" data-testid="hz-scare" className={`hz-scare ${h.calm ? "is-calm" : ""}`}>
-          <MonsterPeering className="hz-scare-face" />
-          <div className="hz-scare-edge" />
-        </div>
-      )}
+      {h.scaring && (() => {
+        const vw = hole?.vw ?? window.innerWidth, vh = hole?.vh ?? window.innerHeight;
+        const fw = Math.min(vw * 1.1, 620), fh = (fw * 200) / 240;
+        // eyes sit at about 46 percent of the drawing: put them just above the card's top edge
+        const top = hole ? Math.max(-fh * 0.32, hole.y - fh * 0.56) : (vh - fh) / 2;
+        const clip = hole ? `path(evenodd, "M0 0H${vw}V${vh}H0Z M${hole.x} ${hole.y}h${hole.w}v${hole.h}h${-hole.w}Z")` : undefined;
+        return (
+          <div aria-hidden="true" data-testid="hz-scare" className={`hz-scare ${h.calm ? "is-calm" : ""}`} style={clip ? { clipPath: clip } : undefined}>
+            <MonsterPeering className="hz-scare-face" style={{ position: "absolute", left: (vw - fw) / 2, top, width: fw, height: fh }} />
+            <div className="hz-scare-edge" />
+          </div>
+        );
+      })()}
     </>
   );
 }

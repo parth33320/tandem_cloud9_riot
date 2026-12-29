@@ -73,7 +73,7 @@ function RoomPage() {
   const seat = useSeat(code, s.name);
   const name = seat.name || "Guest";
   const me = useMemo(() => ({ id: seat.id, name, dir: s.dir, role: "player" as const, score: 0, choice: null }), [name, seat.id, s.dir]);
-  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealAction, usePerk, spinSlot, moveRing, hover, fx, horrorPeek, submitRecallAssembly, joinKiller, overclockSpin, castRevealVote, toggleVow2, toggleVow3, assignFate, respondLetItHit } = useRoom(code, me);
+  const { state, start, next, hostDone, choose, sendChat, takeHint, ink, throwBomb, buyShield, rematch, reactions, react, revealAction, usePerk, spinSlot, moveRing, hover, fx, horrorPeek, horrorCheck, submitRecallAssembly, joinKiller, overclockSpin, castRevealVote, toggleVow2, toggleVow3, assignFate, respondLetItHit } = useRoom(code, me);
   const meP = state.players.find((p) => p.id === me.id);
   const isSpectator = meP?.role === "spectator";
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -92,7 +92,7 @@ function RoomPage() {
 
       {inTable ? (
         <PlayerTable state={state} meId={me.id} meName={name} spectator={isSpectator} reactions={reactions} ink={ink}
-          fx={fx} handlers={{ horrorPeek, choose, takeHint, throwBomb, buyShield, spinSlot, moveRing, hover, submitRecallAssembly, joinKiller, overclockSpin, toggleVow3, castRevealVote, next, revealAction, usePerk, toggleVow2, assignFate, respondLetItHit, sendChat, react }}
+          fx={fx} handlers={{ horrorPeek, horrorCheck, choose, takeHint, throwBomb, buyShield, spinSlot, moveRing, hover, submitRecallAssembly, joinKiller, overclockSpin, toggleVow3, castRevealVote, next, revealAction, usePerk, toggleVow2, assignFate, respondLetItHit, sendChat, react }}
           extra={state.phase === "reveal" && state.daily && !state.archive ? <DailyCardStat day={state.daily} round={state.round} relation={state.word?.relation} /> : null} />
       ) : (
         <div className="relative z-10 h-dvh overflow-y-auto">
@@ -134,7 +134,7 @@ function PlayerTable({ state, meId, meName, spectator, reactions, ink, handlers,
     moveRing: (x: number) => void; hover: (choice: number | null) => void; submitRecallAssembly: (w: string) => void; joinKiller: () => void;
     overclockSpin: () => void; toggleVow3: (a: boolean) => void; castRevealVote: (perk: string, delta: 1 | -1) => void; next: () => void;
     revealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void; usePerk: () => void; toggleVow2: (a: boolean) => void;
-    assignFate: (perk: string) => void; horrorPeek: (side: "left" | "right" | null) => void; respondLetItHit: (a: boolean) => void; sendChat: (t: string) => void; react: (k: string) => void;
+    assignFate: (perk: string) => void; horrorPeek: (side: "left" | "right" | null) => void; horrorCheck: (edge: "left" | "right" | "top" | "bottom") => void; respondLetItHit: (a: boolean) => void; sendChat: (t: string) => void; react: (k: string) => void;
   };
 }) {
   const meP = state.players.find((p) => p.id === meId);
@@ -152,7 +152,7 @@ function PlayerTable({ state, meId, meName, spectator, reactions, ink, handlers,
       onChoose={handlers.choose} onHint={hint} onBomb={handlers.throwBomb} onShield={handlers.buyShield} onSpin={handlers.spinSlot}
       onMoveRing={handlers.moveRing} onHover={handlers.hover} fx={fx} onSubmitRecall={handlers.submitRecallAssembly} onJoinKiller={handlers.joinKiller}
       onOverclockSpin={handlers.overclockSpin} onToggleVow3={handlers.toggleVow3} onVote={handlers.castRevealVote} onNext={handlers.next}
-      onRevealAction={handlers.revealAction} onUsePerk={handlers.usePerk} onPeek={handlers.horrorPeek} onToggleVow2={handlers.toggleVow2} onAssignFate={handlers.assignFate}
+      onRevealAction={handlers.revealAction} onUsePerk={handlers.usePerk} onPeek={handlers.horrorPeek} onCheck={handlers.horrorCheck} onToggleVow2={handlers.toggleVow2} onAssignFate={handlers.assignFate}
       onRespondLetItHit={handlers.respondLetItHit} onSendChat={handlers.sendChat} onReact={handlers.react}
     />
   );
