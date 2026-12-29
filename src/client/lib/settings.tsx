@@ -19,8 +19,9 @@ export const DIRECTIONS: { id: Direction; label: string; hint: string }[] = [
   { id: "en", label: "Neither", hint: "Play in English — guess either language." },
 ];
 export type Settings = { name: string; lang: Lang; voice: string; theme: Theme; muted: boolean; dir: Direction; forceCloud: boolean; hostTone: HostTone; /** Horror: no flickering light and no flashes (also used when the phone asks for reduced motion). */ noFlash: boolean;
-  /** The player's own mugshot in the ability rail. */ avatar: Avatar };
-const DEFAULT: Settings = { name: "", lang: "en", voice: "", theme: "felt", muted: false, dir: "zh2ja", forceCloud: false, hostTone: "clean", noFlash: false, avatar: DEFAULT_AVATAR };
+  /** The player's own mugshot in the ability rail. */ avatar: Avatar;
+  /** The host reads the card's word aloud before the clock starts. Off: the clock starts without waiting for me. */ readCard: boolean };
+const DEFAULT: Settings = { name: "", lang: "en", voice: "", theme: "felt", muted: false, dir: "zh2ja", forceCloud: false, hostTone: "clean", noFlash: false, avatar: DEFAULT_AVATAR, readCard: true };
 
 const Ctx = createContext<{ s: Settings; set: (p: Partial<Settings>) => void }>({ s: DEFAULT, set: () => {} });
 

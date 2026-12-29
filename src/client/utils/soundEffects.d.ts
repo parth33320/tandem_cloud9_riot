@@ -12,7 +12,7 @@ export declare function playClue(): void;
 export declare function playStreak(n: number): void;
 export declare function playDark(): void;
 export declare function playFinale(won: boolean): void;
-export declare function playDeadAirStatic(durationSec?: number): Promise<void>;
+export declare function playDeadAirStatic(durationSec?: number, pan?: number): Promise<void>;
 export type HorrorEdge = "left" | "right" | "top" | "bottom";
 export declare function playHorrorHatchCue(edge: HorrorEdge, kind?: "prop" | "empty" | "creak" | "rattle"): void;
 export declare function playHeartbeat(): void;

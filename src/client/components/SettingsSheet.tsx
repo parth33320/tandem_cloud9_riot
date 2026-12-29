@@ -53,6 +53,10 @@ export function SettingsSheet({ className = "", open, onOpenChange, hideTrigger 
               <Chip active={!s.muted} onClick={() => set({ muted: false })}>On</Chip>
               <Chip active={s.muted} onClick={() => set({ muted: true })}>Muted</Chip>
             </div>
+            <div className="mt-2 flex items-center justify-between gap-3 text-sm">
+              <span>Read card aloud</span>
+              <KitSwitch on={s.readCard} onChange={(v) => set({ readCard: v })} name="Read card aloud" />
+            </div>
           </Group>
 
           <Group label="Horror mode">

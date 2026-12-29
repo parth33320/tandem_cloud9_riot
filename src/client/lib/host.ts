@@ -122,7 +122,40 @@ export type SpeakDelivery = {
   round?: number;
   totalRounds?: number;
   isBluff?: boolean;
+  /** Horror rooms: a low, slow, quiet voice that glitches. */
+  horror?: boolean;
+  /** Random numbers for the horror voice (tests pass a fixed one). */
+  rng?: () => number;
 };
+
+/** What the host says when it reads a card: only the word itself (no card number, no English choices). */
+export const cardLine = (form: string) => form;
+
+/**
+ * Late-night DJ callouts: short (one or two seconds), clean, two or three takes each, never the same take twice in a row.
+ */
+export const CALLOUTS = {
+  shieldStillMissed: ["Shield up, answer down. Ouch.", "Bought the armor, missed the word.", "All that shield and still a miss."],
+  streakLost: ["And the streak is over.", "There goes the hot hand.", "Streak snapped. Back to zero."],
+  teamUpBroken: ["Team Up fell apart.", "The crew scattered. The bot walks.", "No backup. The bot gets away."],
+  bombParried: ["Caught it clean!", "Sent it right back.", "Nice hands on that bomb."],
+  bombHit: ["Direct hit. Wipe your screen.", "That ink is going to sting.", "Splat. Shake it off."],
+  leadChange: ["New name on top!", "The lead just changed hands.", "Somebody grabbed the crown."],
+  blindChoke: ["Leader stumbles in the dark.", "Blind round, big slip.", "Lights off, lead wobbling."],
+  vowHonored: ["Vow kept. Pay the player.", "Promise held. Bonus earned."],
+  vowBusted: ["Vow broken. No bonus.", "Promise busted."],
+  deadAir: ["Did you hear that?", "Something moved.", "Stay very quiet."],
+} as const;
+export type CalloutKind = keyof typeof CALLOUTS;
+const lastTake: Partial<Record<CalloutKind, number>> = {};
+/** One take for this callout, never the same as the last one. */
+export function pickCallout(kind: CalloutKind, rng: () => number = Math.random): string {
+  const pool = CALLOUTS[kind];
+  let i = Math.floor(rng() * pool.length);
+  if (pool.length > 1 && i === lastTake[kind]) i = (i + 1) % pool.length;
+  lastTake[kind] = i;
+  return pool[i]!;
+}
 
 export const SPICY_EN = {
   welcome: (n: string) => `You're on the midnight frequency with ${n}. Keep your chips close and your ego closer—let's deal.`,
@@ -146,6 +179,11 @@ export function computeUtteranceProsody(delivery?: SpeakDelivery) {
   const total = delivery?.totalRounds ?? 10;
   const isBlindRound = round >= Math.max(8, total - 2); // Cards 8–10
 
+  if (delivery?.horror) {
+    // A voice from the cellar: pitch 0.25 to 0.55, rate 0.6 to 0.75, volume 0.35 to 0.55.
+    const r = delivery.rng ?? Math.random;
+    return { rate: 0.6 + r() * 0.15, volume: 0.35 + r() * 0.2, pitch: 0.25 + r() * 0.3, isBlindRound, isFinal5s };
+  }
   return {
     rate: isFinal5s ? 1.18 : 0.98,
     volume: isBlindRound ? 0.45 : 1.0,
@@ -309,6 +347,18 @@ async function sayIn(text: string, lang: Lang, preferred: string | undefined, my
   return { ok: false, fallback: true };
 }
 
+/** The line being spoken now (queued lines wait for it). */
+let current: Promise<unknown> = Promise.resolve();
+/**
+ * Say a line after the one being spoken has finished, instead of cutting it off (the Reveal's trap line,
+ * the rematch outro). A later normal speak() still interrupts both.
+ */
+export function speakAfter(...args: Parameters<typeof speak>): Promise<SpeakResult> {
+  const mine = token;
+  // Skipped if anything else was said in the meantime (that line already took over).
+  return current.catch(() => undefined).then(() => (token === mine ? speak(...args) : { ok: false, usedFallback: false }));
+}
+
 export function stopSpeaking() {
   token++;
   currentRequest?.abort();
@@ -321,8 +371,15 @@ export function stopSpeaking() {
 }
 
 /** `cjkLang`: which language reads the Chinese/Japanese characters in a host line (the card's word). */
-export async function speak(text: string, lang: Lang, voiceName?: string, muted?: boolean, cjkLang: "ja" | "zh" = "ja", delivery?: SpeakDelivery, isBluffOrTease?: boolean): Promise<SpeakResult> {
+export function speak(text: string, lang: Lang, voiceName?: string, muted?: boolean, cjkLang: "ja" | "zh" = "ja", delivery?: SpeakDelivery, isBluffOrTease?: boolean): Promise<SpeakResult> {
+  const p = speakNow(text, lang, voiceName, muted, cjkLang, delivery, isBluffOrTease);
+  current = p;
+  return p;
+}
+async function speakNow(text: string, lang: Lang, voiceName?: string, muted?: boolean, cjkLang: "ja" | "zh" = "ja", delivery?: SpeakDelivery, isBluffOrTease?: boolean): Promise<SpeakResult> {
   if (typeof window === "undefined") return { ok: false, usedFallback: false };
+  // Tests read what the host said (only under automation, where nothing is spoken out loud).
+  if (navigator.webdriver && !muted) { const w = window as unknown as { __tandemSpoken?: string[] }; (w.__tandemSpoken ??= []).push(text); }
   const synth = window.speechSynthesis;
   const wasSpeaking = synth?.speaking || synth?.pending;
   stopSpeaking();
@@ -332,7 +389,17 @@ export async function speak(text: string, lang: Lang, voiceName?: string, muted?
     await new Promise((r) => setTimeout(r, 150));
   }
   if (isBluffOrTease) {
-    await playDeadAirStatic();
+    await playDeadAirStatic(0.35, delivery?.horror ? ((delivery.rng ?? Math.random)() < 0.5 ? -0.8 : 0.8) : 0);
+    if (my !== token) return { ok: true, usedFallback: false };
+  }
+  // Horror voice: now and then it catches mid-word, a burst of static from one side, then starts over.
+  if (delivery?.horror && !(lang === "zh" || lang === "ja") && text.length > 8 && (delivery.rng ?? Math.random)() < 0.45) {
+    const cut = text.slice(0, Math.max(3, Math.floor(text.length * 0.3)));
+    await Promise.race([sayIn(cut, lang, voiceName, my, delivery), new Promise((r) => setTimeout(r, 380))]);
+    if (my !== token) return { ok: true, usedFallback: false };
+    window.speechSynthesis?.cancel();
+    finishCurrent?.();
+    await playDeadAirStatic(0.18, (delivery.rng ?? Math.random)() < 0.5 ? -0.9 : 0.9);
     if (my !== token) return { ok: true, usedFallback: false };
   }
   const hostIsCjk = lang === "zh" || lang === "ja";

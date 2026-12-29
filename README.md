@@ -83,34 +83,39 @@ A raid boss arrives on card 3, hunts one player and takes 10 percent at each Rev
 Bots fill rooms toward 20 seats on a bell curve of skill. Besides answering, they spin the slot, buy shields when a bomb is coming, buy shop bombs, use their slot perks after a human-like pause, and vote in the Reveal. Every bot action goes through the same server rules, costs and cooldowns as a player's. Trailing bots gamble on the slot more, and stronger bots shield and check horror edges sooner.
 
 ### Horror Mode
-* A drawn lantern whose light circle shrinks with the oil. Below 40 percent the light flickers (at most 3 times a second); below 25 percent there is a green tint and the word Low.
-* Chained hatches hide a monster. Checking a hatch costs 5 percent oil if it is empty and gives 15 percent back if you catch the monster. An ignored monster jumps at you. At 0 percent comes a blackout and a jumpscare, then the oil resets to 30.
-* Everything pauses during the Reveal. The word and the answers are never darkened or covered.
-* Settings has switches for flashing lights and scary sounds. All sound is synthesized with Web Audio.
+* **The lantern.** A drawn lantern sits in the header, and its light circle shrinks with the oil. Below 40 percent the light flickers (at most 3 flashes a second); below 25 percent there is a green tint and the word Low. At 0 percent the light goes out and the oil resets to 30.
+* **Your own monster and four edge breaches.** Each player has their own monster and four breaches around the card: chains on the left and right, an iron hook and grate overhead, and an iron floor bar on the thin line.
+  * The first card opens one or two narrow breaches.
+  * A wrong guess, a slot spin or a paid lifeline widens a breach, or opens the next edge in the order left, right, top, bottom.
+  * Catching the monster or a clean Recall narrows the widest breach.
+* **Blind checks, by tap.** Nothing shows in a breach before you check it. One tap checks an edge. If the monster is there you catch it (+15 oil, a 4-layer stinger); if not, it is an empty check (−5 oil, a shutter click and a hiss). The server never tells your screen where the monster is.
+* **Lunges and owed scares.** A monster left alone lunges after its linger time: −20 oil, and the +0.4x Horror bonus is lost for that card. It lunges at most twice a card, at least 2 seconds apart. Linger time follows your bell-curve z: players who are behind get 1.5 s more, strong players 1.5 s less, and it never drops under 3.8 s. Jumpscares are owed, not instant. The penalty lands at once and the scare comes 1.5 to 6 seconds later, after an escalation sound. The creature then peers over the top edge of the card, which is cut out of the scare, so the word and answers are never covered.
+* **Your face.** A Doom-style mugshot sits in the middle of the ability rail. It can be calm, strained (oil under 40), agitated (something is in a breach, or a scare is owed), flinching (a lunge or a blackout) or relieved (a catch). Its eyes follow your ring. Players who are behind or average get a brief nervous glance toward the monster late in its linger; strong players never do. In Settings you can pick the face's style, skin tone, hair, glasses and hat, saved on this device.
+* **Darkness.** The room is dark and the card is dark around a warm pool of light where your ring is. The word stays crisp. Bombs and breaches have a rim of light. On normal cards the four answers stay bright. On Dark-Room Recall cards the answers sit in shadow except where the lantern ring lights them.
+* **Sound and light.** Everything is synthesized with Web Audio:
+  * Edge prop sounds panned to their side.
+  * A seeded ambience: a drone, stereo wind, creaks, a far wolf, whispers. It gets denser below 40 percent oil.
+  * Thunder with a cool, dim lightning flash at the edges of the room, on by default.
+  * Escalation sounds before a scare.
+
+  The No flash switch and reduce motion turn off the flicker and the lightning, and soften the scare. The mute switch silences all of it. Nothing plays until your first tap.
+* **Balance.** A bot simulation (`npx tsx scripts/horror-sim.ts`) showed that stacked drains blacked out trailing players about 3.6 times a game. The bomb-hit drain dropped from 25 to 10, and the hesitation drain (after 10 s) from 3 to 1.5 percent a second. Now about 2 blackouts a game for trailing players, 0.3 for average and 0.1 for strong. The −20 lunge stays, so ignoring the monster always hurts more than a −5 empty check.
+* **Reveal.** Nothing new starts during the Reveal and nothing drains. A scare that was already owed may still fire.
 
 ### Voice host
-Clean or Spicy tone, a speed-up in the final seconds, blind-round whispers and a card-10 outro. No microphone is needed.
-
----
-
-## Roadmap (in progress)
-
-Horror Mode is being reworked on the `wip/horror-rework` branch, which is not merged yet:
-* Each player gets their own monster and four edge breaches: chains left and right, an overhead hook and grate, and an iron floor bar.
-* Breaches widen with wrong guesses, spins and lifelines, and narrow with catches and clean Recalls.
-* Checks are blind, done by tap. Linger time scales with skill (z-score).
-* An ignored lunge costs 20 percent, at most twice a card.
-* Jumpscares are owed and come 1.5 to 6 seconds later.
-* Dark-Room Recall cards hide the answers in shadow unless the lantern ring lights them.
-* New original creature art and a Doom-style mugshot of your own face, with a simple avatar picker.
-* A full Web Audio horror suite: edge cues, a stinger, seeded ambience, thunder with a cool lightning flash, and escalation sounds.
-* Balance tuned with a bot simulation (`scripts/horror-sim.ts`): stacked drains blacked out trailing players about 3.6 times a game, so the bomb-hit drain drops from 25 to 10 and the hesitation drain from 3 to 1.5 percent per second. The −20 lunge stays, so ignoring the monster always hurts more than a −5 empty check.
-
-The voice host upgrades come after that:
-* An option to read only the word aloud.
-* A "Read card aloud" switch.
-* New late-night DJ callouts.
-* A glitchy horror voice.
+* **The card:** the host reads only the card's word (no card number, no English choices). Each player can turn **Read card aloud** off in Settings. Then the clock waits only for players still listening, capped by the server.
+* **Tone:** Clean or Spicy. Spicy also changes the verdict lines.
+* **Queued lines:** the trap line after a false friend and the rematch outro wait for the verdict instead of cutting it off.
+* **DJ callouts:** short late-night lines, two or three takes each and never the same take twice in a row, for:
+  * a shield bought and the card still missed,
+  * a streak of 3 or more lost,
+  * Team Up falling apart,
+  * a bomb caught or a bomb that hit,
+  * the lead changing hands, or the leader slipping in a blind round,
+  * a vow kept or broken,
+  * dead air and a whisper when something climbs into a breach.
+* **Horror voice:** in Horror rooms the voice is low, slow and quiet. Now and then it catches mid-word, with a burst of static on one side.
+* No microphone is needed.
 
 ---
 
@@ -122,7 +127,7 @@ src/
 │   ├── components/
 │   │   ├── kit/          # icons, KitButton, KitSwitch, KitSelect, Sheet (own controls, no browser defaults)
 │   │   ├── table/        # TableScreen (card, ring, bombs, abilities, reveal), CardTop (word, local Hint), perks
-│   │   ├── horror/       # lantern, hatches, monster art, horror layer
+│   │   ├── horror/       # lantern, edge breaches, creature and mugshot art, horror layer, useHorror
 │   │   └── home/         # menu doorway art
 │   ├── data/wordPool.js  # 340 words with meanings, notes and clues
 │   ├── lib/              # room.ts (client state), host.ts (voice), hints.ts, daily.ts, settings.tsx
@@ -135,12 +140,14 @@ src/
 └── server/
     ├── rooms.ts          # Hono routes, room state machine, bots, bombs, horror, privacy per seat
     ├── room-logic.js     # pure rules: bell curve, vows, perks, horror oil events
+    ├── horror.ts         # per-player monster, breaches, checks, lunges, owed scares
     ├── bot-ai.js         # bell-curve bot roster and human-like bot decisions
     ├── daily.ts          # Daily challenge, streaks, leaderboard
     └── store.ts          # Redis access with optimistic locking
 tests/
-├── *.test.mjs, *.test.ts # node unit tests (rules, bombs, killer, bots, server privacy)
-└── e2e/                  # Playwright: real-server two-player specs, table states, horror, shell layout
+├── *.test.mjs, *.test.ts # node unit tests (rules, bombs, killer, bots, horror, host, server privacy)
+└── e2e/                  # Playwright: real-server two-player specs, table states, horror, host voice, shell layout
+scripts/horror-sim.ts     # horror balance simulation
 ```
 
 ---

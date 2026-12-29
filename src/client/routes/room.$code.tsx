@@ -16,7 +16,7 @@ import { TableScreen, LobbyTools } from "@/components/table/TableScreen";
 import { CardTop } from "@/components/table/CardTop";
 import { PageCard } from "@/components/PageCard";
 import { Deck } from "@/components/Deck";
-import { LINES, speak, SPICY_EN, CLEAN_OUTRO_REMATCH, type SpeakDelivery, type SpeakResult } from "@/lib/host";
+import { LINES, speak, speakAfter, cardLine, pickCallout, SPICY_EN, CLEAN_OUTRO_REMATCH, type CalloutKind, type SpeakDelivery, type SpeakResult } from "@/lib/host";
 import { useSettings } from "@/lib/settings";
 import { createRoom, useRoom, wordOf, TOTAL_ROUNDS, REACTIONS, REVEAL_BEAT1_SECONDS, SLOT_PERK, SLOT_COOLDOWN_MS, type Ink, type Player, type Reaction, type RoomState, type Fx, type BellCurve } from "@/lib/room";
 import type { Word } from "@/lib/words";
@@ -78,7 +78,7 @@ function RoomPage() {
   const isSpectator = meP?.role === "spectator";
   const [settingsOpen, setSettingsOpen] = useState(false);
   const inTable = state.phase === "question" || state.phase === "reveal";
-  useHostVoice(state, me.id, name, hostDone);
+  useHostVoice(state, me.id, name, hostDone, fx);
   useSoundEffects(state, me.id);
 
   return (
@@ -158,62 +158,38 @@ function PlayerTable({ state, meId, meName, spectator, reactions, ink, handlers,
   );
 }
 
-function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (round: number) => void) {
+function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (round: number) => void, fx: Fx[] = []) {
   const { s } = useSettings();
   const L = LINES[s.lang];
+  // The DJ lines are written in English: other host languages keep their own lines only.
+  const en = s.lang === "en";
+  const spicy = en && s.hostTone === "spicy";
+  const horror = !!state.horrorMode;
   // The card's word is read in the language it's shown in (the Chinese form for Chinese-direction players).
   const say = useCallback(
-    (text: string, opts: { isBluffOrTease?: boolean; onDone?: () => void } = {}): Promise<SpeakResult> => {
-      if (s.muted) {
-        opts.onDone?.();
-        return Promise.resolve({ ok: false, usedFallback: false });
-      }
+    (text: string, opts: { isBluffOrTease?: boolean | undefined; queue?: boolean | undefined } = {}): Promise<SpeakResult> => {
+      if (s.muted) return Promise.resolve({ ok: false, usedFallback: false });
       const secondsLeft = state?.deadline ? Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000)) : undefined;
-      const delivery: SpeakDelivery = {
-        tone: s.hostTone,
-        round: state.round,
-        totalRounds: state.total ?? 10,
-      };
+      const delivery: SpeakDelivery = { tone: s.hostTone, round: state.round, totalRounds: state.total ?? 10, horror };
       if (secondsLeft !== undefined) delivery.secondsLeft = secondsLeft;
-      const p = speak(text, s.lang, s.voice, s.muted, state.view === "zh" ? "zh" : "ja", delivery, opts.isBluffOrTease);
-      opts.onDone?.();
-      return p;
+      // A queued line waits for the one being spoken (it no longer cuts the trap line or the outro off).
+      const fn = opts.queue ? speakAfter : speak;
+      return fn(text, s.lang, s.voice, s.muted, state.view === "zh" ? "zh" : "ja", delivery, opts.isBluffOrTease);
     },
-    [s.muted, s.hostTone, s.lang, s.voice, state?.deadline, state.round, state.total],
+    [s.muted, s.hostTone, s.lang, s.voice, state?.deadline, state.round, state.total, state.view, horror],
   );
-
-  // Wire SPICY_EN / CLEAN_OUTRO_REMATCH cues on round start, final-5s, reveal, and Card 10.
-  const spokenCueRef = useRef<string>("");
-  useEffect(() => {
-    if (!state || s.muted) return;
-    const secondsLeft = state.deadline ? Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000)) : null;
-    const isSpicy = s.hostTone === "spicy";
-
-    if (state.phase === "question" && !state.reading && secondsLeft === 5) {
-      const key = `${state.code}:${state.round}:final5`;
-      if (spokenCueRef.current !== key) {
-        spokenCueRef.current = key;
-        say(isSpicy ? SPICY_EN.final5s() : "Five seconds leftâ€”lock it in!");
-      }
-    } else if (state.phase === "reveal" && state.word?.relation === "false") {
-      const key = `${state.code}:${state.round}:reveal`;
-      if (spokenCueRef.current !== key) {
-        spokenCueRef.current = key;
-        say(isSpicy ? SPICY_EN.trapReveal() : "Classic false friend trapâ€”check the meaning!", { isBluffOrTease: true });
-      }
-    } else if (state.phase === "final" && state.round >= (state.total ?? 10)) {
-      const key = `${state.code}:final:outro`;
-      if (spokenCueRef.current !== key) {
-        spokenCueRef.current = key;
-        say(isSpicy ? SPICY_EN.outroRematch(name) : CLEAN_OUTRO_REMATCH(name));
-      }
-    }
-  }, [state, s.muted, s.hostTone, say]);
   const meP = state.players.find((p) => p.id === meId);
   const prevRole = useRef<string | undefined>(undefined);
   const warned = useRef<string>("");
   // True while the host reads the card aloud: short announcements wait instead of cutting it off.
   const reading = useRef(false);
+  // DJ callouts: at most one every 4 seconds, never over the card being read.
+  const lastCallout = useRef(0);
+  const callout = useCallback((kind: CalloutKind, opts: { queue?: boolean } = {}) => {
+    if (!en || reading.current || Date.now() - lastCallout.current < 4000) return;
+    lastCallout.current = Date.now();
+    void say(pickCallout(kind), { queue: opts.queue, isBluffOrTease: kind === "deadAir" });
+  }, [en, say]);
 
   useEffect(() => {
     if (!meP) return;
@@ -222,26 +198,92 @@ function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (r
     prevRole.current = meP.role;
   }, [meP?.role]);
 
+  // What happened on this card, remembered while it is live, for the Reveal callouts.
+  const card = useRef({ round: 0, shield: false, streak: 0, leader: false });
+  const ranked = state.players.filter((p) => p.role === "player").slice().sort((a, b) => b.score - a.score);
+  if (state.phase === "question" && meP) {
+    if (card.current.round !== state.round) card.current = { round: state.round, shield: false, streak: meP.streak ?? 0, leader: ranked[0]?.id === meId };
+    if (meP.shield) card.current.shield = true;
+  }
+
   useEffect(() => {
-    if (state.phase === "question" && meP?.role === "player" && state.options.length === 4) {
+    if (state.phase === "question" && meP?.role === "player" && state.options.length === 4 && s.readCard) {
       const w = wordOf(state);
       const round = state.round;
-      // The countdown only starts once this host has finished reading (the server caps the wait).
+      // Only the word, nothing else. The countdown starts once this host has finished (the server caps the wait).
       reading.current = true;
-      say(`${L.round(round)} ${L.question(state.view === "zh" ? w.zhForm : w.form, state.options)}`).finally(() => { reading.current = false; hostDone(round); });
+      say(cardLine(state.view === "zh" ? w.zhForm : w.form)).finally(() => { reading.current = false; hostDone(round); });
     } else if (state.phase === "question") {
+      // Not reading the card aloud: tell the server at once, so the clock waits only for players still listening.
       hostDone(state.round);
     }
     if (state.phase !== "question") reading.current = false;
     if (state.phase === "reveal" && meP?.role === "player") {
-      const verdict = meP.choice === null ? L.timeUp : meP.choice === state.correct ? L.correct : L.wrong;
-      say(`${verdict} ${L.answer(state.options[state.correct] ?? "")}`);
+      const right = state.view === "zh" ? (state.zh?.correct ?? state.correct) : state.correct;
+      const timeUp = meP.choice === null || meP.choice === -1 && !state.recallAssembly?.enabled;
+      const good = meP.choice === right;
+      const verdict = timeUp ? (spicy ? SPICY_EN.timeUp : L.timeUp) : good ? (spicy ? SPICY_EN.correct : L.correct) : (spicy ? SPICY_EN.wrong : L.wrong);
+      say(`${verdict} ${L.answer(state.options[right] ?? "")}`);
+      if (en && state.word?.relation === "false") say(spicy ? SPICY_EN.trapReveal() : "Classic false friend trap. Check the meaning!", { queue: true, isBluffOrTease: true });
+      // one DJ callout for what just happened to me, after the verdict
+      const c = card.current;
+      const nowLeader = ranked[0]?.id === meId;
+      const vow = meP.activeVow;
+      const kind: CalloutKind | null = !good && c.shield ? "shieldStillMissed"
+        : !good && c.streak >= 3 ? "streakLost"
+        : vow?.targetRound === state.round ? (vow.honored ? "vowHonored" : "vowBusted")
+        : c.leader && !good && state.round >= Math.max(8, (state.total ?? 10) - 2) ? "blindChoke"
+        : c.leader !== nowLeader ? "leadChange" : null;
+      if (kind && en) { lastCallout.current = 0; callout(kind, { queue: true }); }
     }
     if (state.phase === "final") {
       const top = Math.max(...state.players.map((p) => p.score));
       say(meP && meP.score === top && top > 0 ? L.won(name) : L.lost(name));
+      if (en && state.round >= (state.total ?? 10)) say(spicy ? SPICY_EN.outroRematch(name) : CLEAN_OUTRO_REMATCH(name), { queue: true });
     }
   }, [state.phase, state.round]);
+
+  // The last five seconds (spicy tone): a nudge, never over the card being read.
+  const final5 = useRef("");
+  useEffect(() => {
+    if (state.phase !== "question" || state.reading || !state.deadline || !spicy) return;
+    const id = setInterval(() => {
+      const left = Math.ceil((state.deadline - Date.now()) / 1000);
+      const key = `${state.round}`;
+      if (left === 5 && final5.current !== key && meP?.choice === null && !reading.current) { final5.current = key; say(SPICY_EN.final5s()); }
+    }, 200);
+    return () => clearInterval(id);
+  }, [state.phase, state.reading, state.round, state.deadline, spicy, meP?.choice]);
+
+  // Bombs on me: caught or hit.
+  const seenFx = useRef(new Set<string>());
+  useEffect(() => {
+    for (const f of fx) {
+      if (seenFx.current.has(f.id) || f.toId !== meId) continue;
+      seenFx.current.add(f.id);
+      if (f.kind === "bomb-catch") callout("bombParried");
+      else if (f.kind === "bomb-hit") callout("bombHit");
+    }
+  }, [fx, meId, callout]);
+
+  // Team Up fell apart: the bot left without being beaten while I was helping.
+  const teamUpKey = useRef("");
+  useEffect(() => {
+    const k = state.killer;
+    if (!k || !k.helpers.includes(meId) || (k.gone !== "top" && k.gone !== "time")) return;
+    const key = `${state.code}:${k.spawnRound}`;
+    if (teamUpKey.current === key) return;
+    teamUpKey.current = key;
+    callout("teamUpBroken");
+  }, [state.killer?.gone, state.killer?.helpers.length]);
+
+  // Horror: dead air, then a whisper, when something climbs into one of my breaches.
+  const threat = !!state.mine?.hz?.threat && state.phase === "question";
+  const hadThreat = useRef(false);
+  useEffect(() => {
+    if (horror && threat && !hadThreat.current) callout("deadAir");
+    hadThreat.current = threat;
+  }, [threat, horror]);
 
   const usedKey = (meP?.hints ?? []).join(",");
   const spokenHints = useRef<string>("");

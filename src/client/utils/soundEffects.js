@@ -151,7 +151,7 @@ export function playFinale(won) {
 }
 
 /** Subtle dead-air radio static burst before host bluffs/teases. Resolves when it has finished playing. */
-export function playDeadAirStatic(durationSec = 0.35) {
+export function playDeadAirStatic(durationSec = 0.35, pan = 0) {
   const a = audio();
   if (!a || muted) return Promise.resolve();
   const len = Math.floor(a.sampleRate * durationSec);
@@ -169,7 +169,8 @@ export function playDeadAirStatic(durationSec = 0.35) {
   filter.Q.value = 2.4;
   const g = a.createGain();
   g.gain.value = 0.14;
-  src.connect(filter).connect(g).connect(a.destination);
+  const out = pan && typeof a.createStereoPanner === "function" ? (() => { const p = a.createStereoPanner(); p.pan.value = pan; p.connect(a.destination); return p; })() : a.destination;
+  src.connect(filter).connect(g).connect(out);
   src.start();
   return new Promise((resolve) => { src.onended = () => resolve(); setTimeout(resolve, durationSec * 1000 + 200); });
 }
