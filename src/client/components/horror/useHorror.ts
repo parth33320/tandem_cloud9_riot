@@ -23,8 +23,12 @@ export type Horror = {
   live: boolean;
   /** This player's four breaches: 0 = sealed, 1..3 = how wide. */
   edges: Record<HorrorEdge, number>;
-  /** Something is in one of my breaches (I am never told which). */
+  /** Something is in one of my breaches. */
   threat: boolean;
+  /** Which edge prop is rattling (so player knows where to look). */
+  threatEdge: HorrorEdge | null;
+  /** Which hole (0..width-1) on that edge hides the monster (eyes show only when lit by the lantern ring). */
+  threatSlot: number | null;
   /** 0..1: how far through its linger time it is. */
   rise: number;
   /** A late nervous glance toward it (behind and average players only), or null. */
@@ -124,7 +128,12 @@ export function useHorror(state: RoomState, noFlash: boolean): Horror {
 
   return {
     on, oil, low: on && oil > 0 && oil < 25, flicker: on && oil < 40 && !calm, live,
-    edges: hz?.edges ?? NO_EDGES, threat, rise, glance: threat ? hz?.glance ?? null : null,
+    edges: hz?.edges ?? NO_EDGES,
+    threat,
+    threatEdge: threat ? (hz?.threatEdge ?? null) : null,
+    threatSlot: threat ? (hz?.threatSlot ?? 0) : null,
+    rise,
+    glance: threat ? hz?.glance ?? null : null,
     scareAt, scaring, lungeAt: hz?.lungeAt ?? 0, lungeEdge: hz?.lungeEdge ?? null, lunging,
     caughtAt: hz?.caughtAt ?? 0, emptyAt: hz?.emptyAt ?? 0, owed, escalateAt, mood,
     lightning: on && !calm && lightningAt > 0 && now - lightningAt < FLASH_MS, lightningAt,

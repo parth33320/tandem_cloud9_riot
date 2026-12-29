@@ -179,7 +179,10 @@ export type HorrorEdge = "left" | "right" | "top" | "bottom";
 /** Mirrors hzView in src/server/horror.ts. */
 export type HzView = {
   edges: Record<HorrorEdge, number>;
-  threat: boolean; threatAgeMs: number; lingerMs: number;
+  threat: boolean;
+  threatEdge?: HorrorEdge | null;
+  threatSlot?: number | null;
+  threatAgeMs: number; lingerMs: number;
   /** A late nervous glance toward the monster (behind and average players only). */
   glance: HorrorEdge | null;
   lunges: number; lungeAt: number; lungeEdge: HorrorEdge | null; caughtAt: number; emptyAt: number;
@@ -482,7 +485,7 @@ export function useRoom(code: string, me: Player) {
     react: (emoji: string) => void send("react", { emoji }),
     // Prompt 3: Horror Mode Amnesia Peek.
     /** Tap one edge to check it for the monster (the server decides what was there). */
-    horrorCheck: (edge: HorrorEdge) => void send("horror-check", { edge }),
+    horrorCheck: (edge: HorrorEdge, slot?: number) => void send("horror-check", slot !== undefined ? { edge, slot } : { edge }),
     /** Old name kept for callers that still hold a hatch: a press is now a check. */
     horrorPeek: (side: "left" | "right" | null) => { if (side) void send("horror-check", { edge: side }); },
     // Prompt 5 + v2: Overclock rapid spin (rolls a perk & tracks heat / hazard bomb).

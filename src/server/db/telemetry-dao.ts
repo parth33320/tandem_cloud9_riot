@@ -117,12 +117,30 @@ const memoryMatchLogs: Array<MatchTelemetryPayload & { created_at: string }> = [
 const memoryExperiments: DirectorExperiment[] = [];
 let memoryExpSeq = 1;
 
+let telemetryBackoffUntil = 0;
+let telemetryUnreachableLogged = false;
+const TELEMETRY_RETRY_BACKOFF_MS = 60_000;
+
+function isConnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { message?: string; code?: string; sourceError?: unknown; cause?: unknown };
+  const msg = String(e.message ?? '');
+  const code = String(e.code ?? '');
+  if (['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'ECONNRESET'].includes(code)) return true;
+  if (/fetch failed|error connecting to database|econnrefused|enotfound|etimedout/i.test(msg)) return true;
+  if (e.sourceError && isConnError(e.sourceError)) return true;
+  if (e.cause && isConnError(e.cause)) return true;
+  return false;
+}
+
 export function configureTelemetryDao(options: {
   executor?: SqlExecutor | null;
   resetMemory?: boolean;
 }) {
   if (options.executor !== undefined) {
     customExecutor = options.executor;
+    telemetryBackoffUntil = 0;
+    telemetryUnreachableLogged = false;
   }
   if (options.resetMemory) {
     memoryMatchLogs.length = 0;
@@ -133,12 +151,29 @@ export function configureTelemetryDao(options: {
 
 function getExecutor(): SqlExecutor | null {
   if (customExecutor) return customExecutor;
-  const url = process.env.DATABASE_URL;
+  if (Date.now() < telemetryBackoffUntil) return null;
+  const url = process.env.DATABASE_URL?.trim();
   if (!url) return null;
+  try {
+    new URL(url);
+  } catch {
+    return null;
+  }
   const sql = neon(url);
   return async (query: string, params: unknown[] = []) => {
-    const rows = await sql(query, params);
-    return rows as Record<string, unknown>[];
+    try {
+      const rows = await sql(query, params);
+      return rows as Record<string, unknown>[];
+    } catch (err) {
+      if (isConnError(err)) {
+        telemetryBackoffUntil = Date.now() + TELEMETRY_RETRY_BACKOFF_MS;
+        if (!telemetryUnreachableLogged) {
+          telemetryUnreachableLogged = true;
+          console.info('[telemetry-dao] Optional Postgres unreachable; using in-memory fallback.');
+        }
+      }
+      throw err;
+    }
   };
 }
 

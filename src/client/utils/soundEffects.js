@@ -182,257 +182,478 @@ export function playHeartbeat() {
   tone(54, 0.2, 0.16, { gain: 0.26, to: 36 });
 }
 
-// ---- Horror Mode sounds (all synthesized with Web Audio, nothing downloaded) ----
+// ---- Horror Mode sounds (cinema-grade procedural Web Audio, zero 8-bit raw beeps) ----
 const count = (k) => { if (typeof window !== "undefined") window[k] = (window[k] || 0) + 1; };
 /** Seeded random numbers (mulberry32), so each game gets its own repeatable ambience. */
 function seeded(seed) {
   let s = seed >>> 0;
   return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-function noiseBuffer(a, seconds) {
+function noiseBuffer(a, seconds, color = "white") {
   const n = Math.floor(a.sampleRate * seconds);
   const b = a.createBuffer(1, n, a.sampleRate);
   const d = b.getChannelData(0);
-  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  if (color === "brown") {
+    let last = 0;
+    for (let i = 0; i < n; i++) {
+      const w = Math.random() * 2 - 1;
+      last = (last + 0.02 * w) / 1.02;
+      d[i] = Math.max(-1, Math.min(1, last * 3.4));
+    }
+  } else if (color === "pink") {
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < n; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179;
+      b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522;
+      b5 = -0.7616 * b5 - w * 0.0168980;
+      d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.085;
+      b6 = w * 0.115926;
+    }
+  } else {
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  }
   return b;
 }
-/** A stereo output at pan -1..1 (falls back to the centre on old browsers). */
-function panned(a, pan, into) {
-  const dest = into ?? a.destination;
-  if (typeof a.createStereoPanner !== "function") return dest;
-  const p = a.createStereoPanner();
-  p.pan.value = Math.max(-1, Math.min(1, pan));
-  p.connect(dest);
-  return p;
+
+// Shared concrete-hallway reverb & analog saturation bus for realistic dark acoustics.
+let horrorBus = null;
+function makeImpulse(a, seconds = 2.6, decay = 2.8) {
+  const len = Math.floor(a.sampleRate * seconds);
+  const ir = a.createBuffer(2, len, a.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const w = (Math.random() * 2 - 1) * Math.pow(1 - t, decay);
+      // Darken late reflections like wet concrete
+      const alpha = 0.12 + 0.55 * (1 - t);
+      lp += alpha * (w - lp);
+      d[i] = lp * (i < 400 ? i / 400 : 1);
+    }
+  }
+  return ir;
+}
+function makeSatCurve(amount = 14) {
+  const n = 1024, c = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    c[i] = Math.tanh(x * amount) / Math.tanh(amount);
+  }
+  return c;
+}
+function getHorrorBus(a) {
+  if (horrorBus && horrorBus.ctx === a) return horrorBus;
+  const dry = a.createGain(); dry.gain.value = 0.9;
+  const wet = a.createGain(); wet.gain.value = 0.65;
+  const conv = a.createConvolver(); conv.buffer = makeImpulse(a, 2.5, 2.6);
+  const wetLp = a.createBiquadFilter(); wetLp.type = "lowpass"; wetLp.frequency.value = 2600;
+  const comp = a.createDynamicsCompressor();
+  comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 5.5; comp.attack.value = 0.003; comp.release.value = 0.28;
+  const master = a.createGain(); master.gain.value = 0.95;
+  dry.connect(comp);
+  conv.connect(wetLp).connect(wet).connect(comp);
+  comp.connect(master).connect(a.destination);
+  horrorBus = { ctx: a, dry, wet: conv, comp, master, curve: makeSatCurve(6) };
+  return horrorBus;
+}
+/** A stereo output at pan -1..1 feeding dry + reverb sends (falls back to centre on old browsers). */
+function panned(a, pan, into, wetAmt = 0.35) {
+  const bus = into ? null : getHorrorBus(a);
+  const dryDest = into ?? bus.dry;
+  const panNode = typeof a.createStereoPanner === "function" ? a.createStereoPanner() : null;
+  if (panNode) {
+    panNode.pan.value = Math.max(-1, Math.min(1, pan));
+    panNode.connect(dryDest);
+    if (bus && wetAmt > 0) {
+      const send = a.createGain(); send.gain.value = wetAmt;
+      panNode.connect(send).connect(bus.wet);
+    }
+    return panNode;
+  }
+  return dryDest;
 }
 /** One filtered noise hit into `dest`. */
-function hiss(a, dest, t, dur, { type = "bandpass", from = 2000, to = 800, q = 1, gain = 0.2, attack = 0.005 } = {}) {
-  const src = a.createBufferSource(); src.buffer = noiseBuffer(a, dur + 0.05);
+function hiss(a, dest, t, dur, { type = "bandpass", from = 2000, to = 800, q = 1, gain = 0.2, attack = 0.005, color = "pink" } = {}) {
+  const src = a.createBufferSource(); src.buffer = noiseBuffer(a, dur + 0.08, color);
   const f = a.createBiquadFilter(); f.type = type; f.Q.value = q;
-  f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
-  const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  src.connect(f).connect(g).connect(dest); src.start(t); src.stop(t + dur + 0.05);
+  f.frequency.setValueAtTime(Math.max(20, from), t); f.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
+  const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + Math.min(attack, dur * 0.8)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f).connect(g).connect(dest); src.start(t); src.stop(t + dur + 0.08);
 }
-/** One oscillator note into `dest`. */
-function osc(a, dest, t, dur, freq, { type = "sine", gain = 0.2, to, attack = 0.01, detune = 0 } = {}) {
+/** One filtered oscillator note into `dest`. */
+function osc(a, dest, t, dur, freq, { type = "sine", gain = 0.2, to, attack = 0.01, detune = 0, lp } = {}) {
   const o = a.createOscillator(); const g = a.createGain();
-  o.type = type; o.detune.value = detune; o.frequency.setValueAtTime(freq, t);
-  if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(dest); o.start(t); o.stop(t + dur + 0.05);
+  o.type = type; o.detune.value = detune; o.frequency.setValueAtTime(Math.max(20, freq), t);
+  if (to) o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + Math.min(attack, dur * 0.85)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  if (lp) {
+    const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = lp;
+    o.connect(f).connect(g).connect(dest);
+  } else {
+    o.connect(g).connect(dest);
+  }
+  o.start(t); o.stop(t + dur + 0.06);
   return o;
 }
-const EDGE_PAN = { left: -0.85, right: 0.85, top: 0, bottom: 0 };
+/** Inharmonic FM metallic strike (chains, iron grate, steel floor bar) — sounds like real iron, not a triangle beep. */
+function fmMetal(a, dest, t, dur, baseFreq, { ratio = 2.76, index = 340, gain = 0.14 } = {}) {
+  const car = a.createOscillator();
+  const mod = a.createOscillator();
+  const mg = a.createGain();
+  const bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = baseFreq * 1.4; bp.Q.value = 1.6;
+  const g = a.createGain();
+  car.type = "sine"; mod.type = "sine";
+  car.frequency.setValueAtTime(baseFreq, t);
+  mod.frequency.setValueAtTime(baseFreq * ratio, t);
+  mg.gain.setValueAtTime(index, t);
+  mg.gain.exponentialRampToValueAtTime(1, t + dur * 0.75);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.003);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  mod.connect(mg).connect(car.frequency);
+  car.connect(bp).connect(g).connect(dest);
+  car.start(t); mod.start(t);
+  car.stop(t + dur + 0.05); mod.stop(t + dur + 0.05);
+}
+
+const EDGE_PAN = { left: -0.9, right: 0.9, top: 0, bottom: 0 };
 
 /**
- * The prop at one of the four edges, panned to where it is:
- * left / right = a chain rattle, top = the overhead hook scraping its grate, bottom = the iron floor bar clanking.
- * kind "empty" = you checked an empty edge: a lantern shutter click and a hollow hiss.
- * ("creak" and "rattle" are kept for the old two-hatch callers.)
+ * The prop at one of the four edges, panned to where it is, with real hall reverb:
+ * left / right = heavy metallic chain links rattling (FM iron), top = overhead iron hook scraping its grate,
+ * bottom = heavy bolted iron floor bar clanking.
+ * kind "empty" = subtle mechanical lantern shutter click and hollow draft.
  */
 export function playHorrorHatchCue(edge = "left", kind = "prop") {
   const a = audio();
   if (!a || muted) return;
   count("__tandemHatchCues");
-  const dest = panned(a, EDGE_PAN[edge] ?? 0);
+  const dest = panned(a, EDGE_PAN[edge] ?? 0, null, 0.55);
   const t = a.currentTime;
   if (kind === "empty") {
-    osc(a, dest, t, 0.03, 2400, { type: "square", gain: 0.08, to: 900, attack: 0.002 });
-    osc(a, dest, t + 0.035, 0.04, 1600, { type: "square", gain: 0.06, to: 700, attack: 0.002 });
-    hiss(a, dest, t + 0.05, 0.6, { type: "bandpass", from: 700, to: 260, q: 4, gain: 0.09, attack: 0.08 });
+    // Soft metallic lantern shutter click + hollow basement draft
+    hiss(a, dest, t, 0.035, { type: "bandpass", from: 1800, to: 650, q: 2.5, gain: 0.16, attack: 0.001, color: "white" });
+    osc(a, dest, t + 0.01, 0.05, 165, { type: "sine", gain: 0.14, to: 72, attack: 0.002 });
+    hiss(a, dest, t + 0.04, 0.55, { type: "bandpass", from: 520, to: 180, q: 3.2, gain: 0.14, attack: 0.07, color: "pink" });
     return;
   }
-  if (kind === "creak") { osc(a, dest, t, 0.3, 115, { type: "sawtooth", gain: 0.12, to: 62, attack: 0.03 }); return; }
+  if (kind === "creak") {
+    hiss(a, dest, t, 0.55, { type: "bandpass", from: 320, to: 140, q: 9, gain: 0.24, attack: 0.08, color: "brown" });
+    return;
+  }
   if (edge === "left" || edge === "right" || kind === "rattle") {
-    for (let i = 0; i < 5; i++) {
-      const s = t + i * 0.055 + Math.random() * 0.02;
-      osc(a, dest, s, 0.06, 900 + Math.random() * 900, { type: "triangle", gain: 0.09, to: 420, attack: 0.003 });
-      hiss(a, dest, s, 0.05, { from: 5200, to: 2600, q: 8, gain: 0.05, attack: 0.002 });
+    // Heavy rusty iron chain clinking & dragging
+    for (let i = 0; i < 6; i++) {
+      const s = t + i * 0.068 + Math.random() * 0.025;
+      fmMetal(a, dest, s, 0.14 + Math.random() * 0.08, 620 + Math.random() * 480, { ratio: 2.41 + Math.random() * 0.65, index: 420, gain: 0.12 });
+      hiss(a, dest, s, 0.065, { from: 4200, to: 2100, q: 5, gain: 0.08, attack: 0.002, color: "white" });
     }
+    hiss(a, dest, t + 0.02, 0.45, { type: "bandpass", from: 1100, to: 520, q: 4, gain: 0.09, attack: 0.04, color: "pink" });
   } else if (edge === "top") {
-    hiss(a, dest, t, 0.7, { from: 1400, to: 3400, q: 12, gain: 0.08, attack: 0.05 });
-    osc(a, dest, t + 0.05, 0.6, 1900, { type: "sawtooth", gain: 0.02, to: 2300, attack: 0.1, detune: 7 });
+    // Overhead steel hook scraping across an iron grate
+    hiss(a, dest, t, 0.82, { type: "bandpass", from: 1200, to: 2900, q: 11, gain: 0.22, attack: 0.06, color: "white" });
+    fmMetal(a, dest, t + 0.04, 0.55, 840, { ratio: 3.17, index: 260, gain: 0.09 });
+    fmMetal(a, dest, t + 0.22, 0.48, 1180, { ratio: 2.71, index: 310, gain: 0.07 });
   } else {
-    osc(a, dest, t, 0.5, 96, { gain: 0.32, to: 58, attack: 0.003 });
-    [523, 1179, 1867].forEach((f, i) => osc(a, dest, t, 0.9 - i * 0.2, f, { type: "sine", gain: 0.04, attack: 0.002 }));
-    hiss(a, dest, t, 0.08, { type: "highpass", from: 3000, to: 2000, gain: 0.08, attack: 0.001 });
+    // Heavy bolted iron floor bar thud & metallic ring
+    osc(a, dest, t, 0.55, 112, { gain: 0.42, to: 42, attack: 0.003 });
+    fmMetal(a, dest, t, 0.72, 248, { ratio: 2.93, index: 290, gain: 0.15 });
+    fmMetal(a, dest, t + 0.06, 0.55, 430, { ratio: 3.74, index: 220, gain: 0.08 });
+    hiss(a, dest, t, 0.18, { type: "lowpass", from: 1400, to: 220, gain: 0.2, attack: 0.002, color: "pink" });
   }
 }
 
 /**
- * Monster spotted: a four-layer stinger glued together by a compressor:
- * a sub slam (130 to 32 Hz), a detuned brass cluster closing down through a low-pass (2400 to 420 Hz),
- * a metallic noise burst (2.2 kHz to 900 Hz) and a dark tail of about 1.1 s.
+ * Monster spotted (FNaF-inspired shock slam): chest-punch sub drop, saturated dissonant brass/pipe-organ chord,
+ * sharp metallic electrical snap, and dark hall reverb tail.
  */
 export function playHorrorSpotted() {
   const a = audio();
   if (!a || muted) return;
   count("__tandemStingers");
+  const bus = getHorrorBus(a);
   const t = a.currentTime;
-  const comp = a.createDynamicsCompressor();
-  comp.threshold.value = -18; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.25;
-  const out = a.createGain(); out.gain.value = 0.9;
-  comp.connect(out).connect(a.destination);
-  osc(a, comp, t, 0.35, 130, { gain: 0.7, to: 32, attack: 0.004 });
-  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 3;
-  lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(420, t + 1.0);
-  lp.connect(comp);
-  [[110, -14], [116.5, 9], [164.8, -6], [174.6, 12], [220, 0]].forEach(([f, d]) => osc(a, lp, t, 1.05, f, { type: "sawtooth", gain: 0.09, attack: 0.015, detune: d }));
-  hiss(a, comp, t, 0.4, { from: 2200, to: 900, q: 6, gain: 0.32, attack: 0.002 });
-  const tail = a.createBiquadFilter(); tail.type = "lowpass"; tail.frequency.value = 300;
-  const delay = a.createDelay(1); delay.delayTime.value = 0.13;
-  const fb = a.createGain(); fb.gain.value = 0.45;
-  tail.connect(delay).connect(fb).connect(delay); delay.connect(comp);
-  hiss(a, tail, t + 0.05, 1.15, { type: "lowpass", from: 600, to: 80, gain: 0.25, attack: 0.04 });
-  setTimeout(() => { try { fb.disconnect(); out.disconnect(); } catch { /* gone */ } }, 2600);
+  const hit = a.createGain(); hit.gain.value = 1.0;
+  hit.connect(bus.dry);
+  const send = a.createGain(); send.gain.value = 0.85;
+  hit.connect(send).connect(bus.wet);
+
+  // 1) Massive sub slam
+  osc(a, hit, t, 0.52, 115, { gain: 0.82, to: 26, attack: 0.003 });
+  hiss(a, hit, t, 0.28, { type: "lowpass", from: 480, to: 60, gain: 0.55, attack: 0.002, color: "brown" });
+
+  // 2) Saturated dissonant brass/organ horror stab
+  const shaper = a.createWaveShaper(); shaper.curve = bus.curve; shaper.oversample = "2x";
+  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 3.2;
+  lp.frequency.setValueAtTime(3200, t); lp.frequency.exponentialRampToValueAtTime(280, t + 1.25);
+  shaper.connect(lp).connect(hit);
+  [[92.5, -16], [98, 12], [138.6, -8], [146.8, 15], [185, -5], [277.2, 9]].forEach(([f, d]) => {
+    osc(a, shaper, t, 1.35, f, { type: "sawtooth", gain: 0.095, attack: 0.008, detune: d });
+  });
+
+  // 3) Sharp metallic snap & eerie upper resonance
+  fmMetal(a, hit, t, 1.15, 580, { ratio: 3.14, index: 620, gain: 0.16 });
+  hiss(a, hit, t, 0.32, { type: "bandpass", from: 2600, to: 720, q: 4.5, gain: 0.36, attack: 0.002, color: "white" });
 }
 /** Kept for older callers: catching the monster plays the stinger. */
 export function playHorrorCaught() { playHorrorSpotted(); }
 
-/** Thunder rolling across the stereo field (the screen flash is drawn separately and works on a muted phone). */
+/** Thunder rolling across the stereo field (the screen flash is drawn separately). */
 export function playHorrorThunder(intensity = 1) {
   const a = audio();
   if (!a || muted) return;
   count("__tandemThunder");
   const t = a.currentTime, k = Math.max(0.3, Math.min(1, intensity));
-  hiss(a, panned(a, -0.4 + Math.random() * 0.8), t, 0.12, { type: "highpass", from: 4000, to: 1500, gain: 0.14 * k, attack: 0.001 });
-  hiss(a, panned(a, -0.7), t + 0.08, 2.6, { type: "lowpass", from: 260, to: 50, gain: 0.32 * k, attack: 0.08 });
-  hiss(a, panned(a, 0.7), t + 0.25, 2.9, { type: "lowpass", from: 210, to: 40, gain: 0.28 * k, attack: 0.2 });
-  osc(a, a.destination, t + 0.1, 1.8, 48, { gain: 0.22 * k, to: 30, attack: 0.1 });
+  // Distant crack followed by deep stereo rolling brown-noise thunder
+  hiss(a, panned(a, -0.35 + Math.random() * 0.7, null, 0.8), t, 0.18, { type: "bandpass", from: 2600, to: 520, q: 1.5, gain: 0.24 * k, attack: 0.002, color: "white" });
+  hiss(a, panned(a, -0.75, null, 0.7), t + 0.08, 3.2, { type: "lowpass", from: 290, to: 42, gain: 0.55 * k, attack: 0.12, color: "brown" });
+  hiss(a, panned(a, 0.75, null, 0.7), t + 0.32, 3.6, { type: "lowpass", from: 230, to: 36, gain: 0.48 * k, attack: 0.28, color: "brown" });
+  osc(a, getHorrorBus(a).dry, t + 0.1, 2.2, 46, { gain: 0.26 * k, to: 26, attack: 0.15 });
 }
-/** A far wolf howl, panned and filtered by distance. */
+/** A soft, reverberated distant howl in the wind (no bare triangle wave). */
 function wolfHowl(a, dest, t) {
-  const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1500; f.connect(dest);
-  const o = a.createOscillator(); const g = a.createGain(); const vib = a.createOscillator(); const vg = a.createGain();
-  o.type = "triangle"; vib.frequency.value = 5.2; vg.gain.value = 9;
-  vib.connect(vg).connect(o.frequency);
-  o.frequency.setValueAtTime(330, t); o.frequency.linearRampToValueAtTime(560, t + 0.7); o.frequency.linearRampToValueAtTime(520, t + 2.0); o.frequency.linearRampToValueAtTime(380, t + 2.6);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.4); g.gain.setValueAtTime(0.05, t + 2.0); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.7);
-  o.connect(g).connect(f); o.start(t); vib.start(t); o.stop(t + 2.8); vib.stop(t + 2.8);
+  const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1100; f.Q.value = 2; f.connect(dest);
+  const o = a.createOscillator(); const o2 = a.createOscillator();
+  const g = a.createGain(); const vib = a.createOscillator(); const vg = a.createGain();
+  o.type = "sine"; o2.type = "triangle"; o2.detune.value = 11;
+  vib.frequency.value = 4.6; vg.gain.value = 7;
+  vib.connect(vg); vg.connect(o.frequency); vg.connect(o2.frequency);
+  [o, o2].forEach((x) => {
+    x.frequency.setValueAtTime(300, t);
+    x.frequency.exponentialRampToValueAtTime(510, t + 0.85);
+    x.frequency.exponentialRampToValueAtTime(465, t + 2.2);
+    x.frequency.exponentialRampToValueAtTime(325, t + 3.0);
+  });
+  const og = a.createGain(); og.gain.value = 0.22;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.085, t + 0.5); g.gain.setValueAtTime(0.08, t + 2.1); g.gain.exponentialRampToValueAtTime(0.0001, t + 3.1);
+  o.connect(g); o2.connect(og).connect(g); g.connect(f);
+  hiss(a, f, t, 3.0, { type: "bandpass", from: 420, to: 520, q: 6, gain: 0.09, attack: 0.55, color: "pink" });
+  o.start(t); o2.start(t); vib.start(t);
+  o.stop(t + 3.2); o2.stop(t + 3.2); vib.stop(t + 3.2);
 }
-/** Whispers: short breathy bursts with shifting vowels, close to one ear. */
+/** Whispers: airy pink-noise vowel bursts right beside one ear. */
 function whispers(a, dest, t, rnd) {
-  for (let i = 0; i < 5; i++) {
-    const s = t + i * (0.16 + rnd() * 0.12);
-    const v = [[700, 1200], [400, 2200], [600, 1000], [300, 2700]][Math.floor(rnd() * 4)];
-    hiss(a, dest, s, 0.14 + rnd() * 0.1, { from: v[0], to: v[1], q: 9, gain: 0.05, attack: 0.03 });
+  for (let i = 0; i < 6; i++) {
+    const s = t + i * (0.14 + rnd() * 0.14);
+    const v = [[620, 1100], [420, 1950], [560, 920], [340, 2200]][Math.floor(rnd() * 4)];
+    hiss(a, dest, s, 0.16 + rnd() * 0.12, { from: v[0], to: v[1], q: 7.5, gain: 0.11, attack: 0.04, color: "pink" });
   }
 }
 
 let ambience = null;
 /**
- * Outlast-style ambience, different every game (seeded): a drone that breathes, stereo wind, and now and then a
- * panned event (a creak, a chain, a far wolf, whispers, a slow thunder roll). Below 40 percent oil it gets denser
- * and the drone tightens. Starts after the first tap (browsers need that). Stop with stopHorrorAmbience.
- * getOil: () => current oil 0..100.
+ * Outlast-style ambience, different every game (seeded): subterranean brown-noise ventilation bed,
+ * beating lowpass drones, concrete-hallway reverb, and panned distant events (wood/pipe groans, FM chains,
+ * far wolf howl in the wind, close ear whispers, muffled thunder). Below 40% oil it tightens and gets denser.
  */
 export function startHorrorAmbience(seed = Date.now(), getOil = () => 100) {
   const a = audio();
   if (!a || muted || ambience) return;
   count("__tandemAmbience");
+  const bus = getHorrorBus(a);
   const rnd = seeded(seed);
   const master = a.createGain();
   master.gain.value = 0.0001;
-  master.gain.exponentialRampToValueAtTime(0.5, a.currentTime + 3);
-  master.connect(a.destination);
-  const base = 40 + rnd() * 12;
-  const droneGain = a.createGain(); droneGain.gain.value = 0.05; droneGain.connect(master);
-  const lfo = a.createOscillator(); const lfoG = a.createGain(); lfo.frequency.value = 0.05 + rnd() * 0.08; lfoG.gain.value = 0.025;
-  lfo.connect(lfoG).connect(droneGain.gain); lfo.start();
-  const oscs = [base, base * 1.06, base * 2.01].map((f, i) => {
+  master.gain.exponentialRampToValueAtTime(0.62, a.currentTime + 2.8);
+  master.connect(bus.dry);
+  const revSend = a.createGain(); revSend.gain.value = 0.7;
+  master.connect(revSend).connect(bus.wet);
+
+  // Dark concrete room tone (brown noise low-pass bed)
+  const room = a.createBufferSource(); room.buffer = noiseBuffer(a, 5, "brown"); room.loop = true;
+  const roomLp = a.createBiquadFilter(); roomLp.type = "lowpass"; roomLp.frequency.value = 140 + rnd() * 60;
+  const roomG = a.createGain(); roomG.gain.value = 0.38;
+  room.connect(roomLp).connect(roomG).connect(master); room.start();
+
+  // Filtered dark sub-drone cluster that breathes slowly (Outlast hallway hum)
+  const base = 36 + rnd() * 10;
+  const droneLp = a.createBiquadFilter(); droneLp.type = "lowpass"; droneLp.frequency.value = 165; droneLp.Q.value = 2.4;
+  const droneGain = a.createGain(); droneGain.gain.value = 0.14;
+  droneLp.connect(droneGain).connect(master);
+  const lfo = a.createOscillator(); const lfoG = a.createGain();
+  lfo.frequency.value = 0.04 + rnd() * 0.06; lfoG.gain.value = 65;
+  lfo.connect(lfoG).connect(droneLp.frequency); lfo.start();
+  const oscs = [
+    { f: base, type: "sine", g: 0.7 },
+    { f: base * 1.045, type: "sawtooth", g: 0.16 },
+    { f: base * 1.498, type: "sawtooth", g: 0.1 },
+    { f: base * 2.005, type: "triangle", g: 0.14 },
+  ].map((spec) => {
     const o = a.createOscillator(); const g = a.createGain();
-    o.type = i === 2 ? "triangle" : "sine"; o.frequency.value = f; g.gain.value = i === 2 ? 0.25 : 0.8;
-    o.connect(g).connect(droneGain); o.start(); return o;
+    o.type = spec.type; o.frequency.value = spec.f; g.gain.value = spec.g;
+    o.connect(g).connect(droneLp); o.start(); return o;
   });
-  const winds = [-0.75, 0.75].map((pan) => {
-    const w = a.createBufferSource(); w.buffer = noiseBuffer(a, 4 + rnd() * 2); w.loop = true;
-    const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 300 + rnd() * 200; f.Q.value = 3;
-    const fl = a.createOscillator(); const flg = a.createGain(); fl.frequency.value = 0.07 + rnd() * 0.1; flg.gain.value = 180;
+
+  // Wide stereo pink-noise draft/wind
+  const winds = [-0.8, 0.8].map((pan) => {
+    const w = a.createBufferSource(); w.buffer = noiseBuffer(a, 5 + rnd() * 2, "pink"); w.loop = true;
+    const f = a.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 280 + rnd() * 160; f.Q.value = 1.8;
+    const fl = a.createOscillator(); const flg = a.createGain(); fl.frequency.value = 0.05 + rnd() * 0.08; flg.gain.value = 150;
     fl.connect(flg).connect(f.frequency); fl.start();
-    const g = a.createGain(); g.gain.value = 0.03;
-    w.connect(f).connect(g).connect(panned(a, pan, master)); w.start();
+    const g = a.createGain(); g.gain.value = 0.12;
+    w.connect(f).connect(g).connect(panned(a, pan, master, 0)); w.start();
     return { w, fl };
   });
+
   let timer = 0;
   const next = () => {
     const low = getOil() < 40;
     timer = setTimeout(() => {
       if (!ambience || muted) { next(); return; }
-      const t = a.currentTime, pan = rnd() * 2 - 1, dest = panned(a, pan, master);
+      const t = a.currentTime, pan = rnd() * 2 - 1, dest = panned(a, pan, master, 0);
       const roll = rnd();
-      if (roll < 0.3) { const f = 120 + rnd() * 110; osc(a, dest, t, 0.9, f, { type: "sawtooth", gain: 0.03, to: f * 0.55, attack: 0.15 }); }
-      else if (roll < 0.52) { for (let i = 0; i < 4; i++) osc(a, dest, t + i * 0.07, 0.05, 1100 + rnd() * 800, { type: "triangle", gain: 0.03, to: 500, attack: 0.003 }); }
-      else if (roll < 0.67) wolfHowl(a, panned(a, pan * 0.9, master), t);
-      else if (roll < 0.85) whispers(a, panned(a, pan > 0 ? 0.9 : -0.9, master), t, rnd);
-      else hiss(a, panned(a, pan, master), t, 3, { type: "lowpass", from: 180, to: 40, gain: 0.18, attack: 0.6 });
+      if (roll < 0.28) {
+        // Resonant hallway pipe / wood groan (filtered noise friction, NOT raw sawtooth)
+        hiss(a, dest, t, 1.35, { type: "bandpass", from: 170 + rnd() * 110, to: 85 + rnd() * 40, q: 12, gain: 0.3, attack: 0.22, color: "brown" });
+      } else if (roll < 0.5) {
+        // Distant heavy iron chain clink in the dark
+        for (let i = 0; i < 4; i++) fmMetal(a, dest, t + i * 0.1, 0.22, 520 + rnd() * 420, { ratio: 2.6 + rnd() * 0.8, index: 300, gain: 0.055 });
+      } else if (roll < 0.65) {
+        wolfHowl(a, panned(a, pan * 0.9, master, 0), t);
+      } else if (roll < 0.84) {
+        whispers(a, panned(a, pan > 0 ? 0.92 : -0.92, master, 0), t, rnd);
+      } else {
+        hiss(a, dest, t, 3.6, { type: "lowpass", from: 210, to: 38, gain: 0.38, attack: 0.7, color: "brown" });
+      }
       count("__tandemAmbienceEvents");
       next();
-    }, (low ? 2500 : 4500) + rnd() * (low ? 4000 : 6500));
+    }, (low ? 2800 : 4800) + rnd() * (low ? 3600 : 6200));
   };
   next();
-  // Low oil: the drone tightens and swells.
+  // Low oil: tighten dissonance & raise dread volume.
   const watch = setInterval(() => {
     if (!ambience) return;
     const low = getOil() < 40;
-    oscs[1].frequency.setTargetAtTime(base * (low ? 1.09 : 1.06), a.currentTime, 1.5);
-    droneGain.gain.setTargetAtTime(low ? 0.08 : 0.05, a.currentTime, 1.5);
+    oscs[1].frequency.setTargetAtTime(base * (low ? 1.072 : 1.045), a.currentTime, 1.8);
+    droneGain.gain.setTargetAtTime(low ? 0.22 : 0.14, a.currentTime, 1.8);
+    droneLp.frequency.setTargetAtTime(low ? 260 : 165, a.currentTime, 1.8);
   }, 1000);
-  ambience = { master, oscs, lfo, winds, stop: () => { clearTimeout(timer); clearInterval(watch); } };
+  ambience = { master, revSend, room, oscs, lfo, winds, stop: () => { clearTimeout(timer); clearInterval(watch); } };
 }
 export function stopHorrorAmbience() {
   const a = ctx;
   if (!ambience) return;
-  const { master, oscs, lfo, winds, stop } = ambience;
+  const { master, revSend, room, oscs, lfo, winds, stop } = ambience;
   ambience = null;
   stop();
   try {
     if (a) master.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + 0.4);
     setTimeout(() => {
+      try { room.stop(); } catch { /* already stopped */ }
+      try { revSend.disconnect(); } catch { /* gone */ }
       [...oscs, lfo].forEach((o) => { try { o.stop(); } catch { /* already stopped */ } });
       winds.forEach(({ w, fl }) => { try { w.stop(); fl.stop(); } catch { /* already stopped */ } });
     }, 500);
   } catch { /* nothing to stop */ }
 }
-/** Old two-hatch warning (chains and a groan). Kept for callers that still use it. */
+/** Old two-hatch warning upgraded to FM metal + dark groan. Kept for older callers. */
 export function playHorrorRise() {
   count("__tandemRise");
-  for (let i = 0; i < 6; i++) tone(1800 + Math.random() * 1400, 0.05 + i * 0.09 + Math.random() * 0.03, 0.05, { type: "square", gain: 0.035, to: 700 });
-  tone(70, 0, 1.2, { type: "sawtooth", gain: 0.07, to: 38 });
+  playHorrorHatchCue("left", "prop");
 }
 /**
- * Alien Isolation style escalation: tension that builds and cuts off, leading into a scare that is owed.
- * Four variants (string swell, breathing, metal scrape, a heartbeat that speeds up), picked at random unless given.
- * level 0..1: how loud (a quiet one when something climbs in, the full one just before a scare).
+ * Alien: Isolation–style escalation riser: rich atmospheric tension that swells toward an owed scare.
+ * Four distinct procedural variants (low bowed-string cluster, pressurized vent breath, hull metal groan,
+ * accelerating muffled heartbeat + icy harmonic whine), all glued through the hall reverb.
  */
 export function playHorrorEscalation(variant = -1, level = 1) {
   const a = audio();
   if (!a || muted) return;
   count("__tandemEscalations");
+  const bus = getHorrorBus(a);
   const v = variant >= 0 ? variant % 4 : Math.floor(Math.random() * 4);
   const k = Math.max(0.2, Math.min(1, level));
   const t = a.currentTime;
-  const out = a.createGain(); out.gain.value = k; out.connect(a.destination);
+  const out = a.createGain(); out.gain.value = k;
+  out.connect(bus.dry);
+  const send = a.createGain(); send.gain.value = 0.85;
+  out.connect(send).connect(bus.wet);
+
   if (v === 0) {
-    [[196, -10], [207.7, 8], [293.7, -4], [311.1, 11]].forEach(([f, d], i) => {
-      const o = osc(a, out, t, 2.0, f, { type: "sawtooth", gain: 0.035, to: f * 1.12, attack: 1.6, detune: d });
-      const trem = a.createOscillator(); const tg = a.createGain(); trem.frequency.value = 7 + i; tg.gain.value = 12;
-      trem.connect(tg).connect(o.detune); trem.start(t); trem.stop(t + 2.05);
+    // Low dissonant bowed brass/strings rising through a resonant filter
+    const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 3.5;
+    lp.frequency.setValueAtTime(180, t); lp.frequency.exponentialRampToValueAtTime(2200, t + 1.9);
+    lp.connect(out);
+    [[82.4, -14], [87.3, 12], [123.5, -7], [130.8, 10], [164.8, -5], [246.9, 13]].forEach(([f, d], i) => {
+      const o = osc(a, lp, t, 2.05, f, { type: "sawtooth", gain: 0.085, to: f * 1.14, attack: 1.55, detune: d });
+      const trem = a.createOscillator(); const tg = a.createGain();
+      trem.frequency.value = 5.5 + i * 0.8; tg.gain.value = 14;
+      trem.connect(tg).connect(o.detune); trem.start(t); trem.stop(t + 2.1);
     });
+    osc(a, out, t, 1.95, 42, { gain: 0.34, to: 62, attack: 1.4 });
   } else if (v === 1) {
-    hiss(a, panned(a, -0.3, out), t, 1.1, { from: 500, to: 1400, q: 2, gain: 0.12, attack: 0.9 });
-    hiss(a, panned(a, 0.3, out), t + 1.0, 0.9, { from: 1300, to: 400, q: 2, gain: 0.1, attack: 0.5 });
+    // Pressurized vent air & breath panning across ears with rising icy harmonic
+    hiss(a, panned(a, -0.55, out, 0), t, 1.25, { type: "bandpass", from: 260, to: 1600, q: 2.6, gain: 0.32, attack: 1.0, color: "pink" });
+    hiss(a, panned(a, 0.55, out, 0), t + 0.85, 1.1, { type: "bandpass", from: 1500, to: 320, q: 2.6, gain: 0.28, attack: 0.45, color: "pink" });
+    osc(a, out, t + 0.2, 1.7, 1180, { type: "sine", gain: 0.04, to: 2150, attack: 1.3 });
   } else if (v === 2) {
-    hiss(a, out, t, 1.8, { from: 900, to: 4200, q: 14, gain: 0.07, attack: 1.4 });
-    osc(a, out, t, 1.8, 1200, { type: "sawtooth", gain: 0.015, to: 3100, attack: 1.5, detune: 13 });
+    // Subterranean ship-hull groan & bowed steel scrape
+    hiss(a, out, t, 1.95, { type: "bandpass", from: 360, to: 2600, q: 11, gain: 0.24, attack: 1.5, color: "brown" });
+    fmMetal(a, out, t, 1.85, 310, { ratio: 2.83, index: 480, gain: 0.14 });
+    osc(a, out, t, 1.9, 68, { type: "sawtooth", gain: 0.09, to: 108, attack: 1.5, lp: 420 });
   } else {
+    // Accelerating muffled heartbeat + creeping high glass-metal harmonic
     let s = 0;
-    for (let i = 0; i < 7; i++) { const gap = 0.42 - i * 0.045; osc(a, out, t + s, 0.12, 62, { gain: 0.32, to: 40, attack: 0.005 }); osc(a, out, t + s + 0.14, 0.12, 54, { gain: 0.22, to: 36, attack: 0.005 }); s += gap; }
+    for (let i = 0; i < 7; i++) {
+      const gap = 0.4 - i * 0.042;
+      osc(a, out, t + s, 0.14, 66, { gain: 0.45, to: 34, attack: 0.006 });
+      osc(a, out, t + s + 0.13, 0.14, 54, { gain: 0.32, to: 28, attack: 0.006 });
+      s += gap;
+    }
+    osc(a, out, t, 1.85, 932, { type: "sine", gain: 0.055, to: 1620, attack: 1.5 });
+    osc(a, out, t, 1.85, 987, { type: "sine", gain: 0.04, to: 1710, attack: 1.5 });
   }
 }
-/** The jumpscare: one sharp screech and a hit. Quieter and shorter than it sounds; never louder than the other sounds by much. */
+/**
+ * Cinema horror jumpscare (NO 8-bit square waves!):
+ * chest-punch sub drop + saturated dissonant brass cluster + dual-formant vocal/metal shriek + hall reverb slam.
+ */
 export function playJumpscare() {
+  const a = audio();
+  if (!a || muted) return;
   count("__tandemJumpscares");
-  tone(520, 0, 0.55, { type: "sawtooth", gain: 0.2, to: 1900 });
-  tone(555, 0, 0.5, { type: "square", gain: 0.1, to: 2100 });
-  tone(55, 0, 0.5, { type: "sine", gain: 0.45, to: 30 });
+  const bus = getHorrorBus(a);
+  const t = a.currentTime;
+  const hit = a.createGain(); hit.gain.value = 1.0;
+  hit.connect(bus.dry);
+  const send = a.createGain(); send.gain.value = 0.9;
+  hit.connect(send).connect(bus.wet);
+
+  // 1) Chest-rattling cinema sub drop & transient punch
+  osc(a, hit, t, 0.7, 98, { gain: 0.95, to: 22, attack: 0.002 });
+  hiss(a, hit, t, 0.38, { type: "lowpass", from: 620, to: 52, gain: 0.65, attack: 0.002, color: "brown" });
+
+  // 2) Saturated dissonant horror brass/string stab
+  const shaper = a.createWaveShaper(); shaper.curve = bus.curve; shaper.oversample = "2x";
+  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 4.2;
+  lp.frequency.setValueAtTime(4200, t); lp.frequency.exponentialRampToValueAtTime(340, t + 1.1);
+  shaper.connect(lp).connect(hit);
+  [[73.4, -18], [77.8, 14], [110, -10], [116.5, 16], [155.6, -8], [233.1, 11], [311.1, -12], [466.2, 9]].forEach(([f, d]) => {
+    osc(a, shaper, t, 1.15, f, { type: "sawtooth", gain: 0.09, attack: 0.005, detune: d });
+  });
+
+  // 3) Dual-formant organic horror shriek / tearing scrape
+  const shrieker = a.createBufferSource(); shrieker.buffer = noiseBuffer(a, 1.0, "white");
+  const sg = a.createGain();
+  sg.gain.setValueAtTime(0.0001, t);
+  sg.gain.exponentialRampToValueAtTime(0.45, t + 0.012);
+  sg.gain.exponentialRampToValueAtTime(0.28, t + 0.35);
+  sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.98);
+  const f1 = a.createBiquadFilter(); f1.type = "bandpass"; f1.Q.value = 7.5;
+  f1.frequency.setValueAtTime(720, t); f1.frequency.exponentialRampToValueAtTime(2400, t + 0.25); f1.frequency.exponentialRampToValueAtTime(1100, t + 0.95);
+  const f2 = a.createBiquadFilter(); f2.type = "bandpass"; f2.Q.value = 9.0;
+  f2.frequency.setValueAtTime(1550, t); f2.frequency.exponentialRampToValueAtTime(3900, t + 0.22); f2.frequency.exponentialRampToValueAtTime(1850, t + 0.95);
+  shrieker.connect(f1).connect(sg);
+  shrieker.connect(f2).connect(sg);
+  sg.connect(shaper);
+  shrieker.start(t); shrieker.stop(t + 1.02);
+
+  // 4) Metallic screech ring-out
+  fmMetal(a, hit, t, 1.1, 690, { ratio: 2.76, index: 780, gain: 0.22 });
+  fmMetal(a, hit, t + 0.02, 0.95, 1140, { ratio: 3.41, index: 680, gain: 0.14 });
 }

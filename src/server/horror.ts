@@ -21,7 +21,7 @@ export type ScareKind = 'lunge' | 'blackout' | 'breakdown';
 
 export type HzSeat = {
   edges: Record<Edge, number>;
-  monster: { edge: Edge; at: number; linger: number } | null;
+  monster: { edge: Edge; slot: number; at: number; linger: number } | null;
   /** When the next monster may climb in. */
   nextAt: number;
   /** Card these counters belong to. */
@@ -138,18 +138,23 @@ export function tick(hz: HzSeat, c: TickCtx, rng = Math.random): 'lunge' | 'spaw
     return 'lunge';
   }
   if (hz.lunges >= MAX_LUNGES || c.now < hz.nextAt || !openEdges(hz).length) return null;
-  hz.monster = { edge: pickEdge(hz, rng), at: c.now, linger: lingerFor(c.round, c.z) };
+  const edge = pickEdge(hz, rng);
+  const holes = Math.max(1, hz.edges[edge] || 1);
+  const slot = Math.min(holes - 1, Math.floor(rng() * holes));
+  hz.monster = { edge, slot, at: c.now, linger: lingerFor(c.round, c.z) };
   return 'spawn';
 }
 
 export type CheckResult = 'caught' | 'empty' | 'closed' | 'cooldown' | 'off';
-/** The player taps an edge to check it. */
-export function check(hz: HzSeat, edge: Edge, now: number, live: boolean, rng = Math.random): CheckResult {
+/** The player checks an edge (and optionally a specific hole `slot` inside that edge). */
+export function check(hz: HzSeat, edge: Edge, now: number, live: boolean, rng = Math.random, slot?: number): CheckResult {
   if (!live) return 'off';
   if (!EDGES.includes(edge) || hz.edges[edge] === 0) return 'closed';
   if (now - hz.lastCheckAt < CHECK_COOLDOWN_MS) return 'cooldown';
   hz.lastCheckAt = now;
-  if (hz.monster?.edge === edge) {
+  const hitEdge = hz.monster?.edge === edge;
+  const hitSlot = slot === undefined || slot === (hz.monster?.slot ?? 0);
+  if (hitEdge && hitSlot) {
     hz.monster = null;
     hz.caughtAt = now;
     narrow(hz);
@@ -166,12 +171,14 @@ export function glance(hz: HzSeat, now: number, z?: number | null): Edge | null 
   return now - hz.monster.at >= hz.monster.linger * GLANCE_FROM ? hz.monster.edge : null;
 }
 
-/** What this player's screen gets. Never where the monster is (that is what checking is for), only that it is there. */
+/** What this player's screen gets, including which edge prop is rattling and which hole holds the monster (revealed only when lit). */
 export function hzView(hz: HzSeat | undefined, now: number, z?: number | null) {
   if (!hz) return null;
   return {
     edges: { ...hz.edges },
     threat: !!hz.monster,
+    threatEdge: hz.monster ? hz.monster.edge : null,
+    threatSlot: hz.monster ? (hz.monster.slot ?? 0) : null,
     threatAgeMs: hz.monster ? now - hz.monster.at : 0,
     lingerMs: hz.monster?.linger ?? 0,
     glance: glance(hz, now, z),

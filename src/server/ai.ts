@@ -8,9 +8,10 @@ import { context, redis, settings } from './devvit-shim';
 import { HttpError } from './data';
 import { getHintByWordKey, warmupHintCache } from './db/hints-dao.js';
 
-// Warm up in-memory hint Map once at module load (non-blocking, safe if DATABASE_URL is unset)
+// Warm up in-memory hint Map once at module load (non-blocking, safe if DATABASE_URL is unset/unreachable)
 warmupHintCache('ja').catch((err) => {
-  console.warn('[hints-dao] Warmup skipped (will use fallback on unseeded words):', err);
+  const msg = err instanceof Error ? err.message : String(err);
+  console.info(`[hints-dao] Warmup skipped (using fallback hints): ${msg}`);
 });
 
 export interface DeterministicHintResponse {
@@ -53,7 +54,8 @@ export async function getDeterministicHintForWord(
       };
     }
   } catch (err) {
-    console.warn('[hints-dao] Lookup failed, falling back to local hint:', err);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.info(`[hints-dao] Lookup skipped, falling back to local hint: ${msg}`);
   }
 
   return buildDeterministicFallbackHint(cleanKey, meaning);

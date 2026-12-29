@@ -714,12 +714,12 @@ export function horrorTick(r: Room, now = Date.now()) {
     } else if (p.isBot) p.botHzCheckAt = undefined;
   }
 }
-/** One tap on an edge. */
-export function horrorCheck(r: Room, p: Seat, edge: H.Edge, now = Date.now()): H.CheckResult {
+/** One tap on an edge (and optionally a specific hole `slot`). */
+export function horrorCheck(r: Room, p: Seat, edge: H.Edge, now = Date.now(), slot?: number): H.CheckResult {
   if (!r.horrorMode || !p.hasHorrorVow || p.role !== 'player') return 'off';
   p.hz ??= H.newHz(zOf(r, p.id), now, r.round);
   const live = r.phase === 'question' && !r.reading && (p.choice === null || p.choice === undefined);
-  const res = H.check(p.hz, edge, now, live);
+  const res = H.check(p.hz, edge, now, live, Math.random, slot);
   if (res === 'caught') { p.moodFlipActive = false; hzEvent(r, p, 'VALID_EDGE_TAP', now); }
   else if (res === 'empty') hzEvent(r, p, 'EMPTY_EDGE_TAP', now);
   return res;
@@ -1825,12 +1825,13 @@ rooms.post('/:code/ring', async (c) => {
 const horrorCheckRoute = async (c: any) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
   const raw = String(b['edge'] ?? b['side'] ?? '');
+  const slot = typeof b['slot'] === 'number' && Number.isInteger(b['slot']) && b['slot'] >= 0 ? (b['slot'] as number) : undefined;
   if (!(H.EDGES as string[]).includes(raw)) return c.json({ ok: false, result: 'closed' });
   let result: H.CheckResult = 'off';
   const { state } = await withRoom(code, id, (r) => {
     const p = r.players.get(id);
     if (!p) return false;
-    result = horrorCheck(r, p, raw as H.Edge);
+    result = horrorCheck(r, p, raw as H.Edge, Date.now(), slot);
     return result === 'caught' || result === 'empty';
   });
   return c.json({ ok: true, result, state });
@@ -2060,7 +2061,8 @@ export async function hydrateDeckHints<T extends Record<string, any>>(
   try {
     hintsMap = await getHintsBatch(keys);
   } catch (err) {
-    console.warn('[hints-dao] Batch deck hydration failed, using fallbacks:', err);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.info(`[hints-dao] Batch deck hydration skipped, using fallbacks: ${msg}`);
   }
 
   return deck.map((card) => {

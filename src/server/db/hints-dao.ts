@@ -77,6 +77,31 @@ export class InMemoryHintCache implements HintCache {
 
 let activeCache: HintCache = new InMemoryHintCache();
 let customExecutor: SqlExecutor | null = null;
+let dbBackoffUntil = 0;
+let dbUnreachableLogged = false;
+const DB_RETRY_BACKOFF_MS = 60_000;
+
+export function isDbConnectionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string; code?: string; sourceError?: unknown; cause?: unknown };
+  const msg = String(e.message ?? '');
+  const code = String(e.code ?? '');
+  if (['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'ECONNRESET'].includes(code)) return true;
+  if (/fetch failed|error connecting to database|econnrefused|enotfound|etimedout/i.test(msg)) return true;
+  if (e.sourceError && isDbConnectionError(e.sourceError)) return true;
+  if (e.cause && isDbConnectionError(e.cause)) return true;
+  return false;
+}
+
+function handleEnvDbError(err: unknown): boolean {
+  if (customExecutor || !isDbConnectionError(err)) return false;
+  dbBackoffUntil = Date.now() + DB_RETRY_BACKOFF_MS;
+  if (!dbUnreachableLogged) {
+    dbUnreachableLogged = true;
+    console.info('[hints-dao] Optional Postgres hint cache unreachable; using built-in hint fallbacks.');
+  }
+  return true;
+}
 
 export function configureHintsDao(options: {
   cache?: HintCache;
@@ -84,12 +109,20 @@ export function configureHintsDao(options: {
 }) {
   if (options.cache) activeCache = options.cache;
   customExecutor = options.executor ?? null;
+  dbBackoffUntil = 0;
+  dbUnreachableLogged = false;
 }
 
 function getExecutor(): SqlExecutor | null {
   if (customExecutor) return customExecutor;
-  const url = process.env.DATABASE_URL;
+  if (Date.now() < dbBackoffUntil) return null;
+  const url = process.env.DATABASE_URL?.trim();
   if (!url) return null;
+  try {
+    new URL(url);
+  } catch {
+    return null;
+  }
   const sql = neon(url);
   return async (query: string, params?: unknown[]) => {
     const rows = await sql(query, params);
@@ -119,19 +152,24 @@ export async function getHintByWordKey(wordKey: string, targetLang: 'ja' | 'zh' 
   const exec = getExecutor();
   if (!exec) return null;
 
-  const rows = await exec(
-    `SELECT id, word_key, target_lang, is_false_friend, short_hint,
-            fill_blank_prompt, answer_token, trap_note, updated_at
-     FROM word_hints
-     WHERE word_key = $1 AND target_lang = $2
-     LIMIT 1`,
-    [wordKey, targetLang],
-  );
+  try {
+    const rows = await exec(
+      `SELECT id, word_key, target_lang, is_false_friend, short_hint,
+              fill_blank_prompt, answer_token, trap_note, updated_at
+       FROM word_hints
+       WHERE word_key = $1 AND target_lang = $2
+       LIMIT 1`,
+      [wordKey, targetLang],
+    );
 
-  if (!rows.length) return null;
-  const hint = mapRow(rows[0] as Record<string, unknown>);
-  await activeCache.set(`${wordKey}:${targetLang}`, hint);
-  return hint;
+    if (!rows.length) return null;
+    const hint = mapRow(rows[0] as Record<string, unknown>);
+    await activeCache.set(`${wordKey}:${targetLang}`, hint);
+    return hint;
+  } catch (err) {
+    if (handleEnvDbError(err)) return null;
+    throw err;
+  }
 }
 
 export async function getHintsBatch(
@@ -154,18 +192,22 @@ export async function getHintsBatch(
     const exec = getExecutor();
     if (!exec) return result;
 
-    const rows = await exec(
-      `SELECT id, word_key, target_lang, is_false_friend, short_hint,
-              fill_blank_prompt, answer_token, trap_note, updated_at
-       FROM word_hints
-       WHERE (word_key, target_lang) = ANY($1::text[][])`,
-      [missing.map((k) => [k, targetLang])],
-    );
+    try {
+      const rows = await exec(
+        `SELECT id, word_key, target_lang, is_false_friend, short_hint,
+                fill_blank_prompt, answer_token, trap_note, updated_at
+         FROM word_hints
+         WHERE (word_key, target_lang) = ANY($1::text[][])`,
+        [missing.map((k) => [k, targetLang])],
+      );
 
-    const fetched = rows.map(mapRow);
-    await activeCache.setMany(fetched);
-    for (const hint of fetched) {
-      result[hint.word_key] = hint;
+      const fetched = rows.map(mapRow);
+      await activeCache.setMany(fetched);
+      for (const hint of fetched) {
+        result[hint.word_key] = hint;
+      }
+    } catch (err) {
+      if (!handleEnvDbError(err)) throw err;
     }
   }
 
@@ -216,15 +258,20 @@ export async function warmupHintCache(targetLang: 'ja' | 'zh' = 'ja'): Promise<n
   const exec = getExecutor();
   if (!exec) return 0;
 
-  const rows = await exec(
-    `SELECT id, word_key, target_lang, is_false_friend, short_hint,
-            fill_blank_prompt, answer_token, trap_note, updated_at
-     FROM word_hints
-     WHERE target_lang = $1`,
-    [targetLang],
-  );
+  try {
+    const rows = await exec(
+      `SELECT id, word_key, target_lang, is_false_friend, short_hint,
+              fill_blank_prompt, answer_token, trap_note, updated_at
+       FROM word_hints
+       WHERE target_lang = $1`,
+      [targetLang],
+    );
 
-  const allHints = rows.map(mapRow);
-  await activeCache.setMany(allHints);
-  return allHints.length;
+    const allHints = rows.map(mapRow);
+    await activeCache.setMany(allHints);
+    return allHints.length;
+  } catch (err) {
+    if (handleEnvDbError(err)) return 0;
+    throw err;
+  }
 }
