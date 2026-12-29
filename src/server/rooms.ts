@@ -14,6 +14,7 @@ import { getJSON, mutateJSON, Conflict } from './store';
 import { getHintsBatch, type WordHint } from './db/hints-dao.js';
 import { recordMatchLog, type PlayerMatchSummary } from './db/telemetry-dao.js';
 import * as botAi from './bot-ai.js';
+import * as H from './horror';
 import * as B from '../shared/bombs.js';
 import * as K from '../shared/killer.js';
 import { getDeterministicHintForWord } from './ai.js';
@@ -154,6 +155,10 @@ type Seat = {
   fatePendingOwner?: boolean | undefined;
   lastHesitationTickAt?: number | undefined;
   isBot?: boolean | undefined;
+  /** Horror Mode: this player's own monster and four edge breaches. */
+  hz?: H.HzSeat | undefined;
+  /** Bots: when they will check an edge next. */
+  botHzCheckAt?: number | undefined;
   /** Bots: bell-curve skill and how often this bot has spun the slot. */
   botZ?: number | undefined; spinCount?: number | undefined;
 };
@@ -527,6 +532,7 @@ function endRound(r: Room, fx: Effect[]) {
       const n = r.daily!, round = r.round;
       fx.push(() => countCard(n, round, isCorrect, trap));
     }
+    if (r.horrorMode && p.hasHorrorVow && isRecallCard && isCorrect && !(p.hints ?? []).length && p.hz) H.narrow(p.hz);
     if (isCorrect || isRight) {
       p.streak = (p.streak ?? 0) + 1; p.bestStreak = Math.max(p.bestStreak ?? 0, p.streak);
       const cleanBonus = cleanBonusById[p.id] ?? 0;
@@ -662,6 +668,63 @@ function onLeave(r: Room, id: string, fx: Effect[]) {
   }
 }
 /** Who is still here, and whether a deadline has passed. Runs on every request. */
+/** z-score of a seat on the room's bell curve (0 when there is none). */
+const zOf = (r: Room, id: string): number => Number(getRoomBellCurve(r)?.byId?.[id]?.zScore ?? 0);
+/** A horror oil event for one player. A blackout (oil hit 0, reset to 30) owes them a delayed jumpscare. */
+export function hzEvent(r: Room, p: Seat, event: string, now = Date.now(), extra: Record<string, unknown> = {}) {
+  if (!r.horrorMode || !p.hasHorrorVow) return null;
+  const res = (logic as any).applyHorrorEvent(p, { phase: r.phase, event, now, ...extra });
+  if (res?.blackoutTriggered) { p.hz ??= H.newHz(zOf(r, p.id), now, r.round); H.owe(p.hz, now, 'blackout'); }
+  if (res?.lanternPct !== undefined && !p.isBot) r.lanternPct = res.lanternPct;
+  return res;
+}
+/** Widen one of this player's breaches (wrong guess, slot spin, paid lifeline). */
+export function hzWiden(r: Room, p: Seat) {
+  if (!r.horrorMode || !p.hasHorrorVow) return;
+  p.hz ??= H.newHz(zOf(r, p.id), Date.now(), r.round);
+  H.widen(p.hz, zOf(r, p.id));
+}
+/** Per-player horror loop, run on every room update. */
+export function horrorTick(r: Room, now = Date.now()) {
+  const live = r.phase === 'question' && !r.reading;
+  const roundStart = r.baseDeadline ? r.baseDeadline - ROUND_MS : now;
+  const elapsedMs = Math.max(0, now - roundStart);
+  for (const p of r.players.values()) {
+    if (!p.hasHorrorVow || p.role !== 'player') continue;
+    const z = zOf(r, p.id);
+    p.hz ??= H.newHz(z, now, r.round);
+    const answered = p.choice !== null && p.choice !== undefined;
+    // Hesitation drain past 10 s (time-based, not per request).
+    if (live && !answered && elapsedMs >= (logic as any).HORROR_HESITATION_START_MS) {
+      const lastTick = p.lastHesitationTickAt ?? (roundStart + (logic as any).HORROR_HESITATION_START_MS);
+      const dt = Math.max(0, now - lastTick);
+      if (dt >= 500) { p.lastHesitationTickAt = now; hzEvent(r, p, 'HESITATION_TICK', now, { deltaMs: dt }); }
+    }
+    const silenced = (p.silenceUntil ?? 0) > now;
+    const res = H.tick(p.hz, { now, round: r.round, z, live: live && !silenced, answered });
+    if (res === 'lunge') hzEvent(r, p, 'LUNGE', now);
+    // Bots check edges like people: after a skill-scaled pause, usually the right edge.
+    if (p.isBot && live && p.hz.monster) {
+      if (!p.botHzCheckAt) p.botHzCheckAt = p.hz.monster.at + (botAi as any).botEdgeCheckDelayMs(z);
+      else if (now >= p.botHzCheckAt) {
+        const edge = (botAi as any).botPickEdge(p.hz.monster.edge, H.openEdges(p.hz), z) as H.Edge;
+        horrorCheck(r, p, edge, now);
+        p.botHzCheckAt = p.hz.monster ? now + 900 : undefined;
+      }
+    } else if (p.isBot) p.botHzCheckAt = undefined;
+  }
+}
+/** One tap on an edge. */
+export function horrorCheck(r: Room, p: Seat, edge: H.Edge, now = Date.now()): H.CheckResult {
+  if (!r.horrorMode || !p.hasHorrorVow || p.role !== 'player') return 'off';
+  p.hz ??= H.newHz(zOf(r, p.id), now, r.round);
+  const live = r.phase === 'question' && !r.reading && (p.choice === null || p.choice === undefined);
+  const res = H.check(p.hz, edge, now, live);
+  if (res === 'caught') { p.moodFlipActive = false; hzEvent(r, p, 'VALID_EDGE_TAP', now); }
+  else if (res === 'empty') hzEvent(r, p, 'EMPTY_EDGE_TAP', now);
+  return res;
+}
+
 function catchUp(r: Room, fx: Effect[]) {
   const now = Date.now();
   for (const p of r.players.values()) {
@@ -700,90 +763,8 @@ function catchUp(r: Room, fx: Effect[]) {
     (botAi as any).tickBotsVowsAndHorror(r, now, isRecallNow, getRoomBellCurve(r));
   }
   if (r.phase === 'question' || r.phase === 'reveal') tickBotsHuman(r, fx, now);
-  // Prompt 3 + v2: Horror Mode monster spawning (escalated), hesitation drain past 10s, silenceUntil, 0% blackout reset
-  if (r.horrorMode && r.phase === 'question' && !r.reading) {
-    const esc = (logic as any).getHorrorEscalation(r.round ?? 1);
-    const roundStart = r.baseDeadline ? r.baseDeadline - ROUND_MS : now;
-    const elapsedMs = Math.max(0, now - roundStart);
-
-    // Per-player v2 hesitation drain past 10s & blackout check
-    for (const p of r.players.values()) {
-      if (!p.hasHorrorVow || p.role !== 'player' || p.choice !== null) continue;
-      if (elapsedMs >= (logic as any).HORROR_HESITATION_START_MS) {
-        const lastTick = p.lastHesitationTickAt ?? (roundStart + (logic as any).HORROR_HESITATION_START_MS);
-        const dt = Math.max(0, now - lastTick);
-        if (dt >= 500) {
-          p.lastHesitationTickAt = now;
-          const res = (logic as any).applyHorrorEvent(p, { phase: 'question', event: 'HESITATION_TICK', deltaMs: dt, now });
-          if (typeof p.lanternPct === 'number') {
-            if (res.blackoutTriggered || !p.isBot) {
-              r.lanternPct = p.lanternPct;
-            }
-          }
-        }
-      }
-    }
-
-    const humanSilenced = [...r.players.values()].some((p) => !p.isBot && (p.silenceUntil ?? 0) > now);
-    if (!humanSilenced) {
-      if (!r.mugshotState?.active) {
-        if (!r.nextMonsterAt) {
-          r.nextMonsterAt = now + esc.minSpawnMs + Math.floor(Math.random() * Math.max(200, esc.maxSpawnMs - esc.minSpawnMs));
-        } else if (now >= r.nextMonsterAt) {
-          const side: 'left' | 'right' = esc.activeEdges === 1
-            ? ((r.round ?? 1) % 2 === 1 ? 'left' : 'right')
-            : (Math.random() < 0.5 ? 'left' : 'right');
-          r.mugshotState = { side, active: true, caught: false };
-          r.monsterSpawnedAt = now;
-          r.nextMonsterAt = undefined;
-          for (const p of r.players.values()) {
-            if (p.hasHorrorVow) {
-              p.activePeekSide = side;
-              p.mugshotStateCode = (logic as any).computeMugshotStateCode({
-                activePeekSide: side,
-                lanternPct: p.lanternPct ?? r.lanternPct ?? 100,
-                overclockHeat: p.overclockHeat ?? 40,
-              });
-            }
-          }
-        }
-      } else if (r.monsterSpawnedAt && now - r.monsterSpawnedAt >= esc.lingerMs) {
-        // Uncaught monster lunges — drains lantern and respawns per escalation schedule.
-        r.lanternPct = Math.max(0, (r.lanternPct ?? 100) - 8);
-        for (const p of r.players.values()) {
-          if (p.hasHorrorVow && !p.isBot) {
-            p.lanternPct = r.lanternPct;
-            p.activePeekSide = 'none';
-            if ((p.lanternPct ?? 100) <= 0) {
-              p.horrorBonusCanceled = true;
-              p.horrorBlackoutUntil = now + 1200;
-              p.mugshotStateCode = 4;
-              const resetPct: number = Number((logic as any).LANTERN_BLACKOUT_RESET ?? 30);
-              p.lanternPct = resetPct;
-              r.lanternPct = resetPct;
-            }
-          }
-        }
-        r.mugshotState = { side: r.mugshotState.side, active: false, caught: false };
-        r.monsterSpawnedAt = undefined;
-        r.nextMonsterAt = now + esc.minSpawnMs + Math.floor(Math.random() * Math.max(200, esc.maxSpawnMs - esc.minSpawnMs));
-      }
-    }
-    // Oil drains while a hatch is held, by the time that really passed (not once per request).
-    if (r.activePeekSide) {
-      if (r.lastPeekTickAt === undefined) r.lastPeekTickAt = now;
-      else if (now - r.lastPeekTickAt >= 500) {
-        (logic as any).updateHorrorLantern(r, { action: 'TICK', deltaMs: Math.min(2000, now - r.lastPeekTickAt) });
-        r.lastPeekTickAt = now;
-      }
-    } else r.lastPeekTickAt = undefined;
-  }
-  if (r.horrorMode && r.phase === 'reveal') {
-    (logic as any).updateHorrorLantern(r, { action: 'PEEK_END' });
-    r.mugshotState = null;
-    r.monsterSpawnedAt = undefined;
-    r.nextMonsterAt = undefined;
-  }
+  // Horror Mode: each player's own monster and breaches, the hesitation drain past 10 s, and owed jumpscares.
+  if (r.horrorMode) horrorTick(r, now);
   // Clear expired cursorHexes
   for (const p of r.players.values()) {
     if (p.cursorHex && now >= p.cursorHex.until) p.cursorHex = null;
@@ -982,8 +963,8 @@ export function executeSlotSpin(
 
   // v2 Horror Mode slot spin drain (-10..-15%)
   if (room.horrorMode && player.hasHorrorVow) {
-    const hRes = (logic as any).applyHorrorEvent(player, { phase: room.phase, event: 'SLOT_SPIN', now });
-    if (!player.isBot) room.lanternPct = hRes.lanternPct;
+    hzEvent(room as Room, player as Seat, 'SLOT_SPIN', now);
+    hzWiden(room as Room, player as Seat);
   }
 
   const curve = getRoomBellCurve(room);
@@ -1327,6 +1308,7 @@ export function mineView(r: Room, viewerId: string) {
     shortBet: (r.shortBets ?? []).some((s) => s.bettorId === viewerId),
     defaultTarget: def ? { id: def.id, name: def.name } : null,
     perkPlan: perkPlan(r, me),
+    hz: r.horrorMode && me.hasHorrorVow ? H.hzView(me.hz, Date.now(), zOf(r, me.id)) : null,
   };
 }
 function fxPush(r: Room, fx: Effect[], kind: string, fromId: string | null, toId: string | null, extra: Record<string, unknown> = {}) {
@@ -1371,7 +1353,7 @@ export function resolveBombs(r: Room, fx: Effect[], now: number) {
       const out = B.judge({ bomb, target: t, ring: r.rings?.[t.id], radius, magnet: t.magnetRound === r.round, botCatches });
       if (out === 'caught') {
         fxPush(r, fx, 'bomb-catch', bomb.throwerId, t.id);
-        if (r.horrorMode && t.hasHorrorVow) { const h = (logic as any).applyHorrorEvent(t, { phase: r.phase, event: 'PADDLE_PARRY', now }); if (!t.isBot) r.lanternPct = h.lanternPct; }
+        hzEvent(r, t, 'PADDLE_PARRY', now);
         // The catch sends it back to the thrower, once. A hazard bomb is just stopped.
         if (!hazard && !bomb.returned && thrower && thrower.role === 'player' && B.here(thrower as any) && thrower.id !== t.id) {
           const back = B.spawnBomb({ id: `${bomb.id}_back`, throwerId: t.id, targetId: thrower.id, source: 'return', returned: true, now,
@@ -1384,8 +1366,12 @@ export function resolveBombs(r: Room, fx: Effect[], now: number) {
       } else if (out === 'hit') {
         t.inkUntil = now + logic.INK_DURATION_MS;
         t.bombHitRound = r.round;
-        if (r.horrorMode && t.hasHorrorVow) { const h = (logic as any).applyHorrorEvent(t, { phase: r.phase, event: 'BOMB_HIT', now }); if (!t.isBot) r.lanternPct = h.lanternPct; }
-        if (hazard) (logic as any).triggerStage2Breakdown(t, now);
+        hzEvent(r, t, 'BOMB_HIT', now);
+        if (hazard) {
+          const bd = (logic as any).triggerStage2Breakdown(t, now);
+          // The breakdown hits at once; its jumpscare comes a little later.
+          if (bd?.jumpscare && r.horrorMode) { t.hz ??= H.newHz(zOf(r, t.id), now, r.round); H.owe(t.hz, now, 'breakdown'); }
+        }
         fxPush(r, fx, 'bomb-hit', bomb.throwerId, t.id, { hazard });
         // The player who got hit sees the ink on their own card for four seconds (taps pass through).
         fx.push(() => push(tableChannel(r.code), { t: 'item', e: { kind: 'bomb', from: hazard ? 'Overclock' : (thrower?.name ?? ''), fromId: bomb.throwerId, to: t.name, toId: t.id, blocked: false, hitId: t.id, ms: logic.INK_DURATION_MS } }));
@@ -1579,17 +1565,8 @@ rooms.post('/:code/answer', async (c) => {
       const roundStart = r.baseDeadline ? r.baseDeadline - ROUND_MS : nowMs;
       const answerMs = Math.max(0, (p.answeredAt ?? nowMs) - roundStart);
       const isRight = p.choice === R.rightFor(r, p);
-      const hRes = (logic as any).applyHorrorEvent(p, {
-        phase: r.phase,
-        event: isRight ? 'RIGHT_ANSWER' : 'WRONG_ANSWER',
-        answerMs,
-        now: nowMs,
-      });
-      if (!p.isBot) r.lanternPct = hRes.lanternPct;
-      if (hRes.recoiled) {
-        r.mugshotState = { side: r.mugshotState?.side ?? null, active: false, caught: false };
-        r.monsterSpawnedAt = undefined;
-      }
+      hzEvent(r, p, isRight ? 'RIGHT_ANSWER' : 'WRONG_ANSWER', nowMs, { answerMs });
+      if (!isRight && p.choice !== -1) hzWiden(r, p);
     }
     if (R.everyoneAnswered(r)) endRound(r, fx);
   })).state });
@@ -1615,6 +1592,8 @@ rooms.post('/:code/hint', async (c) => {
       p.freeHints = [...(p.freeHints ?? []), kind];
     }
     p.hints.push(kind); p.hintsTotal = (p.hintsTotal ?? 0) + 1;
+    // A free hint (from a loan) does not open the dark any wider.
+    if (!(p.freeHints ?? []).includes(kind)) hzWiden(r, p);
   })).state });
 });
 
@@ -1843,46 +1822,21 @@ rooms.post('/:code/ring', async (c) => {
   return c.json({ ok: true, ...(result ?? {}) });
 });
 // Prompt 3 + v2: Horror Mode Amnesia Peek & 1-Tap Edge Check (POST /:code/horror-peek).
-rooms.post('/:code/horror-peek', async (c) => {
+const horrorCheckRoute = async (c: any) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
-  const side = (b['side'] === 'left' || b['side'] === 'right') ? b['side'] : null;
-  const event = String(b['event'] ?? '');
-  return c.json({ state: (await withRoom(code, id, (r) => {
+  const raw = String(b['edge'] ?? b['side'] ?? '');
+  if (!(H.EDGES as string[]).includes(raw)) return c.json({ ok: false, result: 'closed' });
+  let result: H.CheckResult = 'off';
+  const { state } = await withRoom(code, id, (r) => {
     const p = r.players.get(id);
-    if (!p || !r.horrorMode) return false;
-    const now = Date.now();
-    if (r.phase === 'reveal') {
-      r.activePeekSide = null;
-      p.activePeekSide = 'none';
-      return false;
-    }
-    let action = event || (side === null ? 'PEEK_END' : 'PEEK_START');
-    if (side && r.phase === 'question' && !r.reading) {
-      if (r.mugshotState?.active && r.mugshotState.side === side) {
-        // Caught the monster peeking! +15% Lantern + 1.5s silenceUntil (or harmless Mood Flip puff).
-        p.moodFlipActive = false;
-        const hRes = (logic as any).applyHorrorEvent(p, { phase: r.phase, event: 'VALID_EDGE_TAP', now });
-        (logic as any).updateHorrorLantern(r, { action: 'CATCH', side });
-        if (!p.isBot) r.lanternPct = hRes.lanternPct;
-        r.monsterSpawnedAt = undefined;
-        r.nextMonsterAt = now + 3800 + Math.floor(Math.random() * 2600);
-        r.wrongPeekCharged = false;
-        r.activePeekSide = side;
-        return true;
-      }
-      if (!r.wrongPeekCharged) {
-        const hRes = (logic as any).applyHorrorEvent(p, { phase: r.phase, event: 'EMPTY_EDGE_TAP', now });
-        (logic as any).updateHorrorLantern(r, { action: 'WRONG_PEEK', side });
-        if (!p.isBot) r.lanternPct = hRes.lanternPct;
-        r.wrongPeekCharged = true;
-      }
-      action = 'PEEK_START';
-    }
-    if (side === null) r.wrongPeekCharged = false;
-    const res = (logic as any).updateHorrorLantern(r, { action, side, deltaMs: 1000 });
-    return res !== null;
-  })).state });
-});
+    if (!p) return false;
+    result = horrorCheck(r, p, raw as H.Edge);
+    return result === 'caught' || result === 'empty';
+  });
+  return c.json({ ok: true, result, state });
+};
+rooms.post('/:code/horror-check', horrorCheckRoute);
+rooms.post('/:code/horror-peek', horrorCheckRoute);
 
 // Prompt 5 + v2: Overclock rapid spin (0.3s cooldown, rolls a perk & adds heat / hazard bomb) (POST /:code/overclock).
 rooms.post('/:code/overclock', async (c) => {

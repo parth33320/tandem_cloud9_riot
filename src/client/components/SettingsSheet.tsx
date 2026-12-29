@@ -6,6 +6,7 @@ import { EDGE_VOICES } from "@/lib/edge-voices";
 import { THEMES, useSettings } from "@/lib/settings";
 import { useAuth } from "@/lib/auth";
 import { KitSwitch } from "@/components/kit/controls";
+import { AVATAR_GLASSES, AVATAR_HAIR, AVATAR_HATS, AVATAR_SKINS, AVATAR_STYLES, ThreatFace, type Avatar, type Mood } from "@/components/horror/art";
 
 /** Minimal slide-out settings panel. */
 export function SettingsSheet({ className = "", open, onOpenChange, hideTrigger }: { className?: string; open?: boolean; onOpenChange?: (o: boolean) => void; hideTrigger?: boolean }) {
@@ -63,7 +64,11 @@ export function SettingsSheet({ className = "", open, onOpenChange, hideTrigger 
               <span>Scary sounds</span>
               <KitSwitch on={!s.muted} onChange={(v) => set({ muted: !v })} name="Scary sounds" />
             </div>
-          </Group>          <Group label="Theme">
+          </Group>
+
+          <AvatarPicker avatar={s.avatar} onChange={(a) => set({ avatar: a })} />
+
+          <Group label="Theme">
             <div className="grid grid-cols-2 gap-2">
               {THEMES.map((t) => (
                 <Chip key={t.id} active={s.theme === t.id} onClick={() => set({ theme: t.id })}>
@@ -139,6 +144,41 @@ export function SettingsSheet({ className = "", open, onOpenChange, hideTrigger 
         </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+const MOODS: Mood[] = ["calm", "strained", "agitated", "flinch", "relief"];
+/** One-tap picker for the face in the ability rail: a live preview, then a row of chips per part. Saved with the settings. */
+function AvatarPicker({ avatar, onChange }: { avatar: Avatar; onChange: (a: Avatar) => void }) {
+  const row = (label: string, key: keyof Avatar, names: readonly string[], swatch?: (i: number) => string) => (
+    <div className="mt-2">
+      <p className="mb-1 text-xs text-muted-foreground">{label}</p>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
+        {names.map((n, i) => (
+          <button key={n} type="button" aria-pressed={avatar[key] === i} aria-label={`${label}: ${n}`} data-testid={`avatar-${key}-${i}`}
+            onClick={() => onChange({ ...avatar, [key]: i })}
+            className={`flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-md border px-2 text-xs transition-colors ${avatar[key] === i ? "border-primary bg-primary/20" : "border-input hover:bg-secondary"}`}>
+            {swatch && <span aria-hidden="true" className="inline-block h-4 w-4 rounded-sm border border-black/40" style={{ background: swatch(i) }} />}
+            <span>{n}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <Group label="Your face (Horror mode)">
+      <div className="flex items-center gap-3" data-testid="avatar-preview">
+        <ThreatFace avatar={avatar} mood="calm" size={48} />
+        <div className="flex gap-1" aria-label="How it reacts">
+          {MOODS.map((m) => <ThreatFace key={m} avatar={avatar} mood={m} size={28} />)}
+        </div>
+      </div>
+      {row("Style", "style", AVATAR_STYLES)}
+      {row("Skin", "skin", AVATAR_SKINS.map((x) => x.name), (i) => AVATAR_SKINS[i]!.fill)}
+      {row("Hair", "hair", AVATAR_HAIR)}
+      {row("Glasses", "glasses", AVATAR_GLASSES)}
+      {row("Hat", "hat", AVATAR_HATS)}
+    </Group>
   );
 }
 

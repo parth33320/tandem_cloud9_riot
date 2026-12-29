@@ -12,8 +12,8 @@ import { HINT_COST, ITEM_COST, pointsFor, streakBonus, type HintKind } from "@/l
 import { PERK_INFO, VOTE_PERKS, FATE_PERKS, perkInfo } from "./perks";
 import { playHeartbeat } from "@/utils/soundEffects.js";
 import { HorrorLayer } from "@/components/horror/HorrorLayer";
-import { HatchBand, LanternHud } from "@/components/horror/HatchBand";
-import { ThreatFace } from "@/components/horror/art";
+import { EdgeBreaches, LanternHud, RailFace } from "@/components/horror/Breaches";
+import type { HorrorEdge } from "@/lib/room";
 import { useHorror, type Horror } from "@/components/horror/useHorror";
 import { bombX, bombProgress, ringRadius, RING_LINE_Y, RING_MAX_SPEED, MAGNET_PULL } from "../../../shared/bombs";
 
@@ -33,7 +33,9 @@ export type TableProps = {
   onRevealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void;
   onUsePerk: () => void; onToggleVow2: (a: boolean) => void; onAssignFate: (perk: string) => void; onRespondLetItHit: (a: boolean) => void;
   onSendChat: (t: string) => void; onReact: (k: string) => void;
-  /** Horror Mode: press and hold a hatch (side) or let go (null). */
+  /** Horror Mode: tap an edge breach to check it for the monster. */
+  onCheck?: (edge: HorrorEdge) => void;
+  /** Old two-hatch callers. */
   onPeek?: (side: "left" | "right" | null) => void;
   /** Spectators watch: no answer rows, no abilities. */
   spectator?: boolean;
@@ -48,6 +50,9 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 /** The drawn lane is inset 4% from each side so a bomb at the rail is never cut off. Bombs and the ring use the same mapping. */
 const lane = (x: number) => `${4 + x * 92}%`;
 
+/** A seed for the horror ambience: the same table and game always sound the same. */
+const seedOf = (code: string, game: number) => [...`${code}-${game}`].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7);
+
 /** Who is on the table, best score first. */
 function useRanked(state: RoomState) {
   return useMemo(() => state.players.filter((p) => p.role === "player").slice().sort((a, b) => b.score - a.score), [state.players]);
@@ -56,6 +61,8 @@ function useRanked(state: RoomState) {
 export function TableScreen(props: TableProps) {
   const { state, meId, spectator } = props;
   const posRef = useRef(0.5);
+  // Height of the ring on the card (1 = the thin line). Shared with the face in the rail, whose eyes follow the ring.
+  const posYRef = useRef(RING_LINE_Y);
   const meP = state.players.find((p) => p.id === meId);
   const reveal = state.phase === "reveal";
   const ranked = useRanked(state);
@@ -80,7 +87,7 @@ export function TableScreen(props: TableProps) {
 
   return (
     <div className="tbl-shell" data-testid="table-screen">
-      {h.on && <HorrorLayer h={h} muted={s.muted} />}
+      {h.on && <HorrorLayer h={h} muted={s.muted} seed={seedOf(state.code, state.daily ?? 1)} />}
       <aside className="tbl-side tbl-side-l" aria-label="Table chat">
         <ChatBody chat={state.chat} onSend={props.onSendChat} disabled={!!state.daily} />
       </aside>
@@ -104,11 +111,11 @@ export function TableScreen(props: TableProps) {
         <RankStrip state={state} meId={meId} ranked={ranked} onOpen={() => setSheet("full")} reveal={reveal} fx={props.fx} />
 
         <div className="tbl-main">
-          <Card {...props} hex={hex} meP={meP} posRef={posRef} h={h} />
+          <Card {...props} hex={hex} meP={meP} posRef={posRef} posYRef={posYRef} h={h} />
           {!spectator && meP && (reveal ? (
             <RevealPanel {...props} meP={meP} ranked={ranked} open={setSheet} />
           ) : (
-            <Abilities {...props} meP={meP} open={setSheet} h={h} />
+            <Abilities {...props} meP={meP} open={setSheet} h={h} posRef={posRef} posYRef={posYRef} />
           ))}
           {spectator && <p className="tbl-small tbl-center">Watching. You will play next card.</p>}
         </div>
@@ -242,15 +249,15 @@ function topPlusMe(ranked: Player[], meId: string, n: number) {
 
 /* ---------------- the card: word on top, thin line, four rows ---------------- */
 
-function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: React.MutableRefObject<number>; h: Horror }) {
-  const { state, meId, meP, ink, spectator, posRef } = props;
+function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: React.MutableRefObject<number>; posYRef: React.MutableRefObject<number>; h: Horror }) {
+  const { state, meId, meP, ink, spectator, posRef, posYRef } = props;
   const reveal = state.phase === "reveal";
   const cardRef = useRef<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
   const ringRef = useRef<HTMLDivElement | null>(null);
   // The ring moves in 2D: x across the card (0..1), y down it in heights of the area above the thin line
   // (0 = top, 1 = the line, more = over the answer rows, where it is the lantern spotlight).
-  const posYRef = useRef(RING_LINE_Y);
+  const rowsRef = useRef<HTMLDivElement | null>(null);
   const aimRef = useRef({ x: posRef.current, y: RING_LINE_Y });
   const sent = useRef({ t: 0, x: posRef.current, y: RING_LINE_Y });
   const moveRef = useRef(props.onMoveRing);
@@ -301,6 +308,9 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
         // The Horror spotlight and the Dark-Room mask read these.
         const cs = cardRef.current?.style;
         if (cs) { cs.setProperty("--ring-x", `${px}px`); cs.setProperty("--ring-y", `${py}px`); cs.setProperty("--ring-r", `${d / 2}px`); }
+        // The same spot measured from the answer area, for the Dark-Room Recall mask.
+        const rows = rowsRef.current?.getBoundingClientRect();
+        if (cs && rows) { cs.setProperty("--ring-rx", `${px - (rows.left - g.card.left)}px`); cs.setProperty("--ring-ry", `${py - (rows.top - g.card.top)}px`); }
         const t = Date.now();
         const moved = Math.hypot(posRef.current - sent.current.x, (posYRef.current - sent.current.y) * g.k);
         if (t - sent.current.t >= 100 && moved >= 0.008) {
@@ -339,9 +349,10 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
       onPointerDownCapture={(e) => { drag.current = { down: true, x: e.clientX, y: e.clientY, moved: false }; }}
       onClickCapture={(e) => { if (drag.current.moved) { drag.current.moved = false; e.stopPropagation(); e.preventDefault(); } }}
     >
-      {props.h.on && !reveal && <div className="hz-corner" data-testid="hz-corner"><ThreatFace look={props.h.threat} alarmed={!!props.h.threat} /></div>}
       <div className="tbl-top" data-testid="card-top" ref={topRef}>
         {props.cardTop}
+        {/* Horror: the four edge breaches around the card. Tap one to check it. */}
+        {props.h.on && !reveal && !spectator && <EdgeBreaches h={props.h} onCheck={props.onCheck ?? ((e) => { if (e === "left" || e === "right") props.onPeek?.(e); })} />}
         {/* Bombs and the ring are in a front layer: above the word, stopping at the thin line, never over the answer rows. */}
         {!reveal && !spectator && bombs.map((b) => {
           const prog = bombProgress(b, frame);
@@ -363,8 +374,10 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
         <div ref={ringRef} data-testid="catch-ring" aria-hidden="true" className={`tbl-ring ${state.mine?.wide ? "is-wide" : ""}`} />
       )}
       {ink && !reveal && <InkSplat ink={ink} />}
-      <div className={`tbl-rows ${reveal ? "" : "is-q"}`} data-testid="answer-rows">
+      <div ref={rowsRef} className={`tbl-rows ${reveal ? "" : "is-q"}`} data-testid="answer-rows">
         {reveal ? <ResultRows state={state} meP={meP} /> : spectator ? <SpectatorPicks state={state} /> : <Answers {...props} drag={drag} />}
+        {/* Dark-Room Recall: the answers sit in shadow except where the lantern ring lights them. Taps still pass through. */}
+        {props.h.darkRoom && !spectator && <div aria-hidden="true" data-testid="hz-darkroom" className="hz-darkroom" />}
       </div>
     </section>
   );
@@ -519,7 +532,8 @@ function ResultRows({ state, meP }: { state: RoomState; meP: Player | undefined 
 
 /* ---------------- abilities (question) ---------------- */
 
-function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h: Horror }) {
+function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h: Horror; posRef: React.MutableRefObject<number>; posYRef: React.MutableRefObject<number> }) {
+  const { s: settings } = useSettings();
   const { state, meP, used, onHint, open } = props;
   const answered = meP.choice !== null;
   const recall = !!state.recallAssembly?.enabled;
@@ -559,6 +573,7 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
       <div className="kit-rail" role="toolbar" aria-label="Abilities" data-testid="ability-rail">
         {!solo && state.bellCurve && <KitButton testId="ability-spin" icon="spin" name="Spin" size={44} disabled={!!spinReason} reason={spinReason} onClick={props.onSpin} />}
         {!solo && <KitButton testId="ability-overclock" icon="overclock" name="Overclock" size={44} badge={`${heat}`} disabled={ocLocked} reason={ocReason} onClick={props.onOverclockSpin} />}
+        {props.h.on && <RailFace h={props.h} avatar={settings.avatar} posRef={props.posRef} posYRef={props.posYRef} />}
         <KitButton testId="ability-eliminate" icon="eliminate" name="Eliminate" size={44} badge={`-${HINT_COST.eliminate}`} on={used.includes("eliminate")} disabled={used.includes("eliminate") || !!hintReason} reason={used.includes("eliminate") ? "Already used" : hintReason} onClick={() => onHint("eliminate")} />
         <KitButton testId="ability-category" icon="category" name="Category" size={44} badge={`-${HINT_COST.category}`} on={used.includes("category")} disabled={used.includes("category") || !!hintReason} reason={used.includes("category") ? "Already used" : hintReason} onClick={() => onHint("category")} />
         <KitButton testId="ability-ai" icon="ai" name="Hint" size={44} badge={`-${HINT_COST.ai}`} on={used.includes("ai")} disabled={used.includes("ai") || !!hintReason} reason={used.includes("ai") ? "Already used" : hintReason} onClick={() => onHint("ai")} />
@@ -595,7 +610,6 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
         {killer && <TeamUp killer={killer} joined={joined} onJoin={props.onJoinKiller} />}
         {letItHit && <KitButton variant="plank" name="Let it hit" className="tbl-mini" onClick={() => props.onRespondLetItHit(true)}>Let it hit +{letItHit.netGain}</KitButton>}
       </div>
-      {props.h.on && !solo && <HatchBand h={props.h} onPeek={props.onPeek ?? (() => {})} />}
     </div>
   );
 }

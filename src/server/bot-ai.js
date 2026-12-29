@@ -152,25 +152,19 @@ export function tickBotsVowsAndHorror(room, now = Date.now(), isRecallCard = fal
       if (rng() < 0.3) p.hasVow3AllIn = true;
     }
 
-    // Horror Mode edge checks, scaled by skill: strong bots check sooner and waste fewer taps.
-    if (room.horrorMode && p.hasHorrorVow) {
-      if (p.activePeekSide && p.activePeekSide !== 'none') {
-        if (!p.botPeekDueAt) {
-          p.botPeekDueAt = now + botEdgeCheckDelayMs(z, rng);
-        } else if (now >= p.botPeekDueAt) {
-          p.activePeekSide = 'none';
-          p.lanternPct = Math.min(100, (p.lanternPct ?? 100) + 15);
-          p.silenceUntil = now + 1500;
-          p.botPeekDueAt = 0;
-        }
-      } else if (rng() < botEmptyTapChance(z)) {
-        // Empty edge tap: weaker bots check edges that hold nothing more often.
-        p.lanternPct = Math.max(0, (p.lanternPct ?? 100) - 5);
-      }
-    }
   }
 }
 
+/**
+ * Which edge a bot checks when its monster is in a breach. Bots do not read the server's answer for free:
+ * the right edge with a skill-scaled chance (about 55 percent at z 0), otherwise another open edge (an empty check).
+ */
+export function botPickEdge(rightEdge, open = [], z = 0, rng = Math.random) {
+  const p = Math.max(0.3, Math.min(0.92, 0.55 + Math.max(-2.5, Math.min(2.5, z)) * 0.15));
+  if (rng() < p || open.length <= 1) return rightEdge;
+  const others = open.filter((e) => e !== rightEdge);
+  return others[Math.floor(rng() * others.length)] ?? rightEdge;
+}
 /** How long a bot takes to check the edge the monster is on: ~1.0s for elite (z 2.5), ~3.4s for the weakest. */
 export function botEdgeCheckDelayMs(z = 0, rng = Math.random) {
   const base = 2200 - Math.max(-2.5, Math.min(2.5, z)) * 480;

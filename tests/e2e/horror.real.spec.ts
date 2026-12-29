@@ -1,8 +1,9 @@
 import { test, expect, type Page, type Browser } from '@playwright/test';
 
 /**
- * Horror Mode on the real server with two real players. The server decides the oil: an empty peek costs 5 percent,
- * catching the monster gives 15 percent, and the Reveal pauses everything.
+ * Horror Mode on the real server with two real players. Each player has their own monster and breaches; the
+ * server never tells the screen where the monster is. A check on the right edge catches it, an empty check costs
+ * oil, and the Reveal pauses everything.
  */
 async function newPlayer(browser: Browser) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 740 }, hasTouch: false, reducedMotion: 'reduce' });
@@ -25,23 +26,17 @@ async function createHorrorRoom(a: Page, b: Page): Promise<string> {
   await expect(b.getByText(/Waiting for the host/)).toBeVisible({ timeout: 20_000 });
   return code;
 }
+type Hz = { edges: Record<string, number>; threat: boolean; caughtAt: number; emptyAt: number; glance: string | null } & Record<string, unknown>;
 // Read the server's own view through Playwright's request client (a page's fetch can queue behind its open realtime connections).
 const seatIds = new Map<Page, string>();
 const serverView = async (p: Page, code: string) => {
   if (!seatIds.has(p)) seatIds.set(p, await p.evaluate((c) => (JSON.parse(localStorage.getItem('tandem-seat-' + c) || '{}') as { id: string }).id, code));
   const r = await p.request.get('/api/rooms/' + code + '/state?playerId=' + encodeURIComponent(seatIds.get(p)!));
   const s = (await r.json()).state;
-  return { phase: s.phase as string, oil: s.lanternPct as number, mug: s.mugshotState as { side: string; active: boolean; caught: boolean } | null };
+  return { phase: s.phase as string, oil: s.lanternPct as number, hz: (s.mine?.hz ?? null) as Hz | null };
 };
-async function hold(page: Page, side: 'left' | 'right', ms: number) {
-  const b = (await page.getByTestId(`hatch-${side}`).boundingBox())!;
-  await page.mouse.move(b.x + 55, b.y + 32);
-  await page.mouse.down();
-  await page.waitForTimeout(ms);
-  await page.mouse.up();
-}
 
-test('horror room: lantern and both hatches show, an empty peek costs 5, catching the monster pays 15, and the Reveal pauses it all', async ({ browser }) => {
+test('horror room: four breaches, blind tap checks (the server never says where), a catch pays, an empty check costs, and the Reveal pauses it all', async ({ browser }) => {
   test.setTimeout(300_000);
   const A = await newPlayer(browser), B = await newPlayer(browser);
   try {
@@ -49,36 +44,55 @@ test('horror room: lantern and both hatches show, an empty peek costs 5, catchin
     await A.page.getByRole('button', { name: /start game/i }).click();
     await expect(A.page.getByTestId('timer')).toBeVisible({ timeout: 60_000 });
     await expect(A.page.getByTestId('hz-lantern')).toBeVisible();
-    await expect(A.page.getByTestId('hatch-left')).toBeVisible();
-    await expect(A.page.getByTestId('hatch-right')).toBeVisible();
-    expect(await A.page.locator('main').first().getAttribute('data-skin')).toBe('horror');
-    const fits = await A.page.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
-    expect(fits).toBe(true);
+    for (const e of ['left', 'right', 'top', 'bottom']) await expect(A.page.getByTestId(`breach-${e}`)).toBeVisible();
+    await expect(A.page.getByTestId('hz-corner')).toBeVisible();
+    expect(await A.page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
 
-    // wait for the monster to rise somewhere
-    await expect(A.page.locator('[data-testid^="hatch-"][data-rising="true"]')).toHaveCount(1, { timeout: 40_000 });
-    const rising = (await A.page.locator('[data-testid^="hatch-"][data-rising="true"]').getAttribute('data-testid'))!.replace('hatch-', '') as 'left' | 'right';
-    const empty = rising === 'left' ? 'right' : 'left';
-    await expect(A.page.getByTestId('hz-corner').locator('svg')).toHaveAttribute('data-look', rising);
+    // each player has their own breaches; the first card opens one or two narrow ones
+    const first = (await serverView(A.page, code)).hz!;
+    const open = Object.entries(first.edges).filter(([, w]) => w > 0).map(([e]) => e);
+    expect(open.length).toBeGreaterThanOrEqual(1);
+    expect(open.length).toBeLessThanOrEqual(2);
+    expect((await serverView(B.page, code)).hz, 'Bob has his own').not.toBeNull();
 
-    // the hatch with the monster behind it: hold it to catch it (the server says caught, not jumpscared)
-    await hold(A.page, rising, 400);
-    await expect.poll(async () => (await serverView(A.page, code)).mug?.active ?? false, { timeout: 8000 }).toBe(false);
-    expect((await serverView(A.page, code)).mug?.caught, 'caught, not jumpscared').toBe(true);
+    // Play it like a person, while the card is live: an empty check when nothing is there, and blind checks of the
+    // open edges when something is (the screen only learns that it is there, never where).
+    let caught = false, emptied = false, sawThreat = false;
+    const deadline = Date.now() + 150_000;
+    while (Date.now() < deadline && !(caught && emptied)) {
+      const v = await serverView(A.page, code);
+      if (v.phase !== 'question' || !v.hz) { await A.page.waitForTimeout(400); continue; }
+      const openNow = Object.entries(v.hz.edges).filter(([, w]) => w > 0).map(([e]) => e);
+      if (v.hz.threat) {
+        sawThreat = true;
+        const { edges: _e, ...rest } = v.hz;
+        expect(JSON.stringify(rest), 'no monster edge in the view').not.toMatch(/"edge"|monster/);
+      } else if (emptied) { await A.page.waitForTimeout(400); continue; }
+      const edge = openNow[Math.floor(Math.random() * openNow.length)]!;
+      const box = await A.page.getByTestId(`breach-${edge}`).boundingBox().catch(() => null);
+      if (!box) { await A.page.waitForTimeout(400); continue; }
+      await A.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      const changed = await expect.poll(async () => { const n = (await serverView(A.page, code)).hz; return !!n && (n.caughtAt !== v.hz!.caughtAt || n.emptyAt !== v.hz!.emptyAt); }, { timeout: 5000 }).toBe(true).then(() => true, () => false);
+      if (changed) {
+        const n = await serverView(A.page, code);
+        if (n.hz!.caughtAt !== v.hz.caughtAt) { caught = true; expect(n.hz!.threat, 'caught: it is gone').toBe(false); }
+        else if (!v.hz.threat) { emptied = true; expect(n.oil, 'an empty check costs oil').toBeLessThan(v.oil); }
+      }
+      await A.page.waitForTimeout(450);
+    }
+    expect(sawThreat, 'the monster came').toBe(true);
+    expect(caught, 'a blind check found it').toBe(true);
+    expect(emptied, 'an empty check happened').toBe(true);
 
-    // an empty hatch: cracking it open costs oil (5 percent from the peek itself; bombs and the slow drain only add to it)
-    const before = (await serverView(A.page, code)).oil;
-    await hold(A.page, empty, 400);
-    await expect.poll(async () => (await serverView(A.page, code)).oil, { timeout: 8000 }).toBeLessThan(before);
     // answer; the Reveal pauses everything
     for (const [p, row] of [[A.page, 0], [B.page, 1]] as const) await p.getByTestId(`answer-row-${row}`).click().catch(() => {});
     await expect(A.page.getByTestId('next-card')).toBeVisible({ timeout: 60_000 });
-    await expect(A.page.getByTestId('hatch-left')).toHaveCount(0);
+    await expect(A.page.locator('[data-testid^="breach-"]')).toHaveCount(0);
     const paused = (await serverView(A.page, code)).oil;
     await A.page.waitForTimeout(3500);
-    expect((await serverView(A.page, code)).oil, 'no drain during the Reveal').toBe(paused);
-    expect((await serverView(A.page, code)).mug, 'no monster during the Reveal').toBeNull();
-    await expect(A.page.getByTestId('hz-scare')).toHaveCount(0);
+    const after = await serverView(A.page, code);
+    expect(after.oil, 'no drain during the Reveal').toBe(paused);
+    expect(after.hz?.threat, 'no monster during the Reveal').toBe(false);
   } finally {
     await A.ctx.close();
     await B.ctx.close();

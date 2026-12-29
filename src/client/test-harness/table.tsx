@@ -16,6 +16,8 @@ import type { RoomState, Player } from "../lib/room";
  * Calls made by the screen are recorded in window.__calls.
  *
  * Query: s = scene, h = 1 for the horror skin, rs = seconds since the Reveal began.
+ * Horror: oil = lantern percent, edges = four breach widths "left,right,top,bottom" (default 1,1,0,0),
+ * threat = 1 when something is in a breach. window.__hz({ ... }) changes this player's horror view live.
  */
 const q = new URLSearchParams(location.search);
 const scene = q.get("s") ?? "normal";
@@ -76,6 +78,11 @@ const state = {
     perkPlan: scene === "perk-disarm" ? { perk: "DISARM", target: { id: "p2", name: "Bob" } }
       : scene === "perk-none" ? { perk: "DISARM", target: null, reason: "Nobody holds a shield or a bomb" }
       : scene === "perk-peek-plan" ? { perk: "MIND_PEEK", target: { id: "p2", name: "Bob" } } : null,
+    hz: horror ? {
+      edges: (() => { const [l, r, t, b] = (q.get("edges") ?? "1,1,0,0").split(",").map(Number); return { left: l ?? 1, right: r ?? 1, top: t ?? 0, bottom: b ?? 0 }; })(),
+      threat: !!q.get("threat"), threatAgeMs: 0, lingerMs: 8000, glance: null, lunges: 0, lungeAt: 0, lungeEdge: null,
+      caughtAt: 0, emptyAt: 0, scareInMs: null, scareKey: 0, scareKind: null,
+    } : null,
   },
   bombs: scene === "bombs" ? [
     { id: "b1", fromId: "p2", fromName: "Bob", source: "shop", returned: false, hazard: false, spawnedAt: now - 800, landAt: now + 1600, x0: 0.3, vx: 0.4 },
@@ -89,6 +96,7 @@ const state = {
 function Harness() {
   const [st, setSt] = useState<RoomState>(state);
   (window as unknown as { __patch: (p: Partial<RoomState>) => void }).__patch = (p) => setSt((s) => ({ ...s, ...p }));
+  (window as unknown as { __hz: (p: Record<string, unknown>) => void }).__hz = (p) => setSt((s) => ({ ...s, mine: { ...s.mine!, hz: { ...s.mine!.hz!, ...p } } }));
   return (
     <main data-skin={horror ? "horror" : "parlor"} style={{ height: "100dvh", background: horror ? "#000" : "#143022" }}>
       <KitDefs />
@@ -100,7 +108,7 @@ function Harness() {
         onMoveRing={rec("ring")} onHover={rec("hover")} fx={(window as unknown as { __fx?: never[] }).__fx ?? fxFor(scene)} onSubmitRecall={rec("recall")} onJoinKiller={rec("killer")} onOverclockSpin={rec("overclock")}
         onToggleVow3={rec("vow3")} onVote={rec("vote")} onNext={rec("next")} onRevealAction={rec("lock")} onUsePerk={rec("perk")}
         onToggleVow2={rec("vow2")} onAssignFate={rec("fate")} onRespondLetItHit={rec("letithit")} onSendChat={rec("chat")} onReact={rec("react")}
-        onPeek={rec("peek")}
+        onPeek={rec("peek")} onCheck={rec("check")}
       />
     </main>
   );
