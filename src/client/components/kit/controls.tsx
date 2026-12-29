@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./icons";
 
 /** Drawn once per page: the rough-edge filter used by the horror theme. */
@@ -73,15 +74,92 @@ export function tipText(name: string, description?: string, reason?: string, gre
   return description ? `${name}: ${description}` : name;
 }
 
+/**
+ * Portaled tooltip that wraps text cleanly, flips below near the top edge (or inside top bars),
+ * and clamps horizontally inside the viewport so it never clips inside scrolling sheets or borders.
+ */
+export function KitTip({ anchorRef, text }: { anchorRef: RefObject<HTMLElement | null>; text: string }) {
+  const tipRef = useRef<HTMLSpanElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; below: boolean; skin?: string | undefined; ready: boolean }>({
+    left: 0, top: 0, below: false, ready: false,
+  });
+
+  useLayoutEffect(() => {
+    const update = () => {
+      const anchor = anchorRef.current;
+      const tip = tipRef.current;
+      if (!anchor || !tip) return;
+      const ar = anchor.getBoundingClientRect();
+      const tr = tip.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const pad = 10;
+      const gap = 8;
+      const forceBelow = !!anchor.closest(".tbl-bar, .home-top") || ar.top < 90 || ar.top < tr.height + gap + pad;
+      const rawLeft = ar.left + ar.width / 2 - tr.width / 2;
+      const left = Math.max(pad, Math.min(vw - tr.width - pad, rawLeft));
+      const rawTop = forceBelow ? ar.bottom + gap : ar.top - tr.height - gap;
+      const top = Math.max(pad, Math.min(vh - tr.height - pad, rawTop));
+      const skin = anchor.closest("[data-skin]")?.getAttribute("data-skin") ?? undefined;
+      setPos({ left, top, below: forceBelow, skin, ready: true });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [anchorRef, text]);
+
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <span
+      ref={tipRef}
+      className={`kb-tip ${pos.below ? "is-below" : ""}`}
+      data-skin={pos.skin}
+      role="status"
+      style={{ left: pos.left, top: pos.top, visibility: pos.ready ? "visible" : "hidden" }}
+    >
+      {text}
+    </span>,
+    document.body,
+  );
+}
+
+/** Hover/focus wrapper that shows a wrapped tooltip for non-button labels (e.g., perk names in sheets). */
+export function KitTipAnchor({ text, className = "", children }: { text?: string | undefined; className?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const hide = () => setOpen(false);
+    window.addEventListener("scroll", hide, true);
+    return () => window.removeEventListener("scroll", hide, true);
+  }, [open]);
+  return (
+    <span
+      ref={ref}
+      className={className}
+      tabIndex={text ? 0 : undefined}
+      onPointerEnter={(e) => { if (e.pointerType === "mouse" && text) setOpen(true); }}
+      onPointerLeave={() => setOpen(false)}
+      onFocus={(e) => { if (text && e.currentTarget.matches(":focus-visible")) setOpen(true); }}
+      onBlur={() => setOpen(false)}
+    >
+      {children}
+      {open && text && <KitTip anchorRef={ref} text={text} />}
+    </span>
+  );
+}
+
 export function KitButton({ variant = "token", icon, name, children, sub, disabled, reason, waiting, on, onClick, className = "", size, letter, testId, dataset, badge, overlay, staticRow, description }: KitButtonProps) {
   const [tip, setTip] = useState(false);
   // Hover (mouse) and keyboard focus show the tooltip for as long as they last; a tap or long press shows it briefly.
   const [hover, setHover] = useState(false);
-  const [below, setBelow] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   // Answer rows already show their text: they only explain themselves when greyed.
   const answerRow = variant === "tag" && !!letter;
-  const place = () => { const r = wrapRef.current?.getBoundingClientRect(); setBelow(!!r && r.top < 90); };
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shown = useRef(false);
   const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
@@ -94,7 +172,7 @@ export function KitButton({ variant = "token", icon, name, children, sub, disabl
   const down = () => {
     shown.current = false;
     clear();
-    timer.current = setTimeout(() => { shown.current = true; place(); setTip(true); }, LONG_PRESS_MS);
+    timer.current = setTimeout(() => { shown.current = true; setTip(true); }, LONG_PRESS_MS);
   };
   const up = () => clear();
   const grey = !!disabled;
@@ -114,15 +192,15 @@ export function KitButton({ variant = "token", icon, name, children, sub, disabl
         title={undefined}
         onPointerDown={down}
         onPointerUp={up}
-        onPointerEnter={(e) => { if (e.pointerType === "mouse" && !staticRow && !answerRow) { place(); setHover(true); } }}
+        onPointerEnter={(e) => { if (e.pointerType === "mouse" && !staticRow && !answerRow) setHover(true); }}
         onPointerLeave={() => { up(); setHover(false); }}
         onPointerCancel={up}
-        onFocus={(e) => { if (!staticRow && !answerRow && e.currentTarget.matches(":focus-visible")) { place(); setHover(true); } }}
+        onFocus={(e) => { if (!staticRow && !answerRow && e.currentTarget.matches(":focus-visible")) setHover(true); }}
         onBlur={() => setHover(false)}
         onContextMenu={(e) => { if (variant === "token") e.preventDefault(); }}
         onClick={(e) => {
           if (shown.current) { shown.current = false; e.preventDefault(); return; }
-          if (grey || waiting) { if (reason) { place(); setTip(true); } return; }
+          if (grey || waiting) { if (reason) setTip(true); return; }
           onClick?.();
         }}
         style={size ? { width: size, height: size } : undefined}
@@ -151,7 +229,7 @@ export function KitButton({ variant = "token", icon, name, children, sub, disabl
         {grey && <span className="kb-slash" aria-hidden="true" />}
       </button>
       {(tip || hover) && (!answerRow || (grey && reason)) && (
-        <span className={`kb-tip ${below ? "is-below" : ""}`} role="status">{tipText(name, description, reason, grey)}</span>
+        <KitTip anchorRef={wrapRef} text={tipText(name, description, reason, grey)} />
       )}
     </span>
   );
@@ -160,9 +238,10 @@ export function KitButton({ variant = "token", icon, name, children, sub, disabl
 /** Our own on/off switch (no browser checkbox). */
 export function KitSwitch({ on, onChange, name, description }: { on: boolean; onChange: (v: boolean) => void; name: string; description?: string | undefined }) {
   const [hover, setHover] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
   return (
-    <span className="kb-wrap">
-    {hover && description && <span className="kb-tip" role="status">{`${name}: ${description}`}</span>}
+    <span ref={wrapRef} className="kb-wrap">
+    {hover && description && <KitTip anchorRef={wrapRef} text={`${name}: ${description}`} />}
     <button type="button" role="switch" aria-checked={on} aria-label={name} onClick={() => onChange(!on)} className="kit-switch"
       onPointerEnter={(e) => { if (e.pointerType === "mouse") setHover(true); }} onPointerLeave={() => setHover(false)}
       onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) setHover(true); }} onBlur={() => setHover(false)}>

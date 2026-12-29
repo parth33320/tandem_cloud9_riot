@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { Icon, type IconName } from "@/components/kit/icons";
-import { KitButton, Sheet } from "@/components/kit/controls";
+import { KitButton, KitTipAnchor, Sheet } from "@/components/kit/controls";
 import { SettingsSheet } from "@/components/SettingsSheet";
 import { useSettings } from "@/lib/settings";
 import {
@@ -749,8 +749,10 @@ function VotesSheet({ open, onClose, state, meId, onVote }: { open: boolean; onC
           const tally = state.revealTally?.[perk] ?? 0;
           return (
             <div key={perk} className="tbl-vote-row" data-testid={`vote-${perk}`}>
-              <Icon name={info.icon} size={22} />
-              <span className="tbl-vote-name">{info.name}<small data-testid={`vote-text-${perk}`}>{n} of {cap}, {leftAll} left</small></span>
+              <KitTipAnchor className="tbl-vote-info" text={PERK_WHAT[perk] ? `${info.name}: ${PERK_WHAT[perk]}` : info.name}>
+                <Icon name={info.icon} size={22} />
+                <span className="tbl-vote-name">{info.name}<small data-testid={`vote-text-${perk}`}>{n} of {cap}, {leftAll} left</small></span>
+              </KitTipAnchor>
               <KitButton icon="close" name={`Remove a vote from ${info.name}`} description={PERK_WHAT[perk]} size={44} disabled={n <= 0} reason="No votes here" onClick={() => onVote(perk, -1)} />
               <KitButton icon="check" name={`Add a vote to ${info.name}`} description={PERK_WHAT[perk]} size={44} disabled={leftAll <= 0 || n >= cap} reason={leftAll <= 0 ? "No votes left" : "Most for this perk"} onClick={() => onVote(perk, 1)} />
               {tally > 0 && <span className="tbl-tally" title="Votes from the table"><Icon name="teamup" size={14} />{tally}</span>}

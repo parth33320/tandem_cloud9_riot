@@ -575,38 +575,40 @@ export function playHorrorEscalation(variant = -1, level = 1) {
   out.connect(send).connect(bus.wet);
 
   if (v === 0) {
-    // Low dissonant bowed brass/strings rising through a resonant filter
-    const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 3.5;
-    lp.frequency.setValueAtTime(180, t); lp.frequency.exponentialRampToValueAtTime(2200, t + 1.9);
+    // Low dissonant bowed brass/strings rising through a resonant filter (low -> loud -> very loud)
+    const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 3.8;
+    lp.frequency.setValueAtTime(140, t);
+    lp.frequency.exponentialRampToValueAtTime(680, t + 1.0);
+    lp.frequency.exponentialRampToValueAtTime(2800, t + 2.15);
     lp.connect(out);
     [[82.4, -14], [87.3, 12], [123.5, -7], [130.8, 10], [164.8, -5], [246.9, 13]].forEach(([f, d], i) => {
-      const o = osc(a, lp, t, 2.05, f, { type: "sawtooth", gain: 0.085, to: f * 1.14, attack: 1.55, detune: d });
+      const o = osc(a, lp, t, 2.25, f, { type: "sawtooth", gain: 0.1, to: f * 1.16, attack: 1.75, detune: d });
       const trem = a.createOscillator(); const tg = a.createGain();
       trem.frequency.value = 5.5 + i * 0.8; tg.gain.value = 14;
-      trem.connect(tg).connect(o.detune); trem.start(t); trem.stop(t + 2.1);
+      trem.connect(tg).connect(o.detune); trem.start(t); trem.stop(t + 2.3);
     });
-    osc(a, out, t, 1.95, 42, { gain: 0.34, to: 62, attack: 1.4 });
+    osc(a, out, t, 2.15, 42, { gain: 0.4, to: 66, attack: 1.6 });
   } else if (v === 1) {
     // Pressurized vent air & breath panning across ears with rising icy harmonic
-    hiss(a, panned(a, -0.55, out, 0), t, 1.25, { type: "bandpass", from: 260, to: 1600, q: 2.6, gain: 0.32, attack: 1.0, color: "pink" });
-    hiss(a, panned(a, 0.55, out, 0), t + 0.85, 1.1, { type: "bandpass", from: 1500, to: 320, q: 2.6, gain: 0.28, attack: 0.45, color: "pink" });
-    osc(a, out, t + 0.2, 1.7, 1180, { type: "sine", gain: 0.04, to: 2150, attack: 1.3 });
+    hiss(a, panned(a, -0.55, out, 0), t, 1.35, { type: "bandpass", from: 220, to: 1800, q: 2.6, gain: 0.34, attack: 1.1, color: "pink" });
+    hiss(a, panned(a, 0.55, out, 0), t + 0.9, 1.25, { type: "bandpass", from: 1700, to: 320, q: 2.6, gain: 0.32, attack: 0.55, color: "pink" });
+    osc(a, out, t + 0.15, 1.95, 1180, { type: "sine", gain: 0.05, to: 2350, attack: 1.5 });
   } else if (v === 2) {
     // Subterranean ship-hull groan & bowed steel scrape
-    hiss(a, out, t, 1.95, { type: "bandpass", from: 360, to: 2600, q: 11, gain: 0.24, attack: 1.5, color: "brown" });
-    fmMetal(a, out, t, 1.85, 310, { ratio: 2.83, index: 480, gain: 0.14 });
-    osc(a, out, t, 1.9, 68, { type: "sawtooth", gain: 0.09, to: 108, attack: 1.5, lp: 420 });
+    hiss(a, out, t, 2.15, { type: "bandpass", from: 320, to: 2800, q: 11, gain: 0.28, attack: 1.7, color: "brown" });
+    fmMetal(a, out, t, 2.05, 310, { ratio: 2.83, index: 520, gain: 0.16 });
+    osc(a, out, t, 2.1, 68, { type: "sawtooth", gain: 0.11, to: 112, attack: 1.65, lp: 460 });
   } else {
     // Accelerating muffled heartbeat + creeping high glass-metal harmonic
     let s = 0;
-    for (let i = 0; i < 7; i++) {
-      const gap = 0.4 - i * 0.042;
-      osc(a, out, t + s, 0.14, 66, { gain: 0.45, to: 34, attack: 0.006 });
-      osc(a, out, t + s + 0.13, 0.14, 54, { gain: 0.32, to: 28, attack: 0.006 });
+    for (let i = 0; i < 8; i++) {
+      const gap = Math.max(0.14, 0.4 - i * 0.04);
+      osc(a, out, t + s, 0.14, 66, { gain: 0.48, to: 34, attack: 0.006 });
+      osc(a, out, t + s + 0.12, 0.14, 54, { gain: 0.34, to: 28, attack: 0.006 });
       s += gap;
     }
-    osc(a, out, t, 1.85, 932, { type: "sine", gain: 0.055, to: 1620, attack: 1.5 });
-    osc(a, out, t, 1.85, 987, { type: "sine", gain: 0.04, to: 1710, attack: 1.5 });
+    osc(a, out, t, 2.05, 932, { type: "sine", gain: 0.06, to: 1760, attack: 1.65 });
+    osc(a, out, t, 2.05, 987, { type: "sine", gain: 0.045, to: 1850, attack: 1.65 });
   }
 }
 /**
@@ -661,6 +663,55 @@ export function playJumpscare() {
   // 4) Metallic screech ring-out
   fmMetal(a, hit, t, 1.22, 690 * shift, { ratio: 2.76, index: 800, gain: 0.22 });
   fmMetal(a, hit, t + 0.02, 1.02, 1140 * shift, { ratio: 3.41, index: 690, gain: 0.14 });
+
+  // 5) Pounding sprint footstep impacts synced to the monster charging toward the lens
+  [0.14, 0.32, 0.49, 0.62].forEach((offset, idx) => {
+    const pan = idx % 2 === 0 ? -0.25 : 0.25;
+    const dest = panned(a, pan, hit, 0.4);
+    const vol = 0.26 + idx * 0.13;
+    osc(a, dest, t + offset, 0.18, 92 - idx * 6, { gain: vol, to: 28, attack: 0.004 });
+    hiss(a, dest, t + offset, 0.09, { type: "bandpass", from: 260, to: 90, q: 1.8, gain: vol * 0.55, attack: 0.003, color: "brown" });
+  });
+
+  // 6) Alien: Isolation–style lingering tension aftermath (~6.8 s):
+  //    low -> false-alarm secondary swell ("is another one coming?") -> slow anxious die-down
+  const tail = a.createGain();
+  tail.gain.setValueAtTime(0.0001, t);
+  tail.gain.exponentialRampToValueAtTime(0.32, t + 0.9);
+  tail.gain.exponentialRampToValueAtTime(0.18, t + 1.85);
+  tail.gain.exponentialRampToValueAtTime(0.38, t + 3.05); // subtle false-alarm swell
+  tail.gain.exponentialRampToValueAtTime(0.15, t + 4.4);
+  tail.gain.exponentialRampToValueAtTime(0.0001, t + 6.9);
+  tail.connect(bus.dry);
+  const tailSend = a.createGain(); tailSend.gain.value = 0.95;
+  tail.connect(tailSend).connect(bus.wet);
+
+  const tailLp = a.createBiquadFilter();
+  tailLp.type = "lowpass";
+  tailLp.Q.value = 2.6;
+  tailLp.frequency.setValueAtTime(980, t);
+  tailLp.frequency.exponentialRampToValueAtTime(320, t + 1.9);
+  tailLp.frequency.exponentialRampToValueAtTime(1180, t + 3.0);
+  tailLp.frequency.exponentialRampToValueAtTime(180, t + 6.85);
+  tailLp.connect(tail);
+
+  // Dissonant minor-second / tritone bowed string drone that refuses to cut off cleanly
+  [[55, -10], [58.3, 11], [82.4, -7], [116.5, 9], [155.6, -12]].forEach(([f, d], i) => {
+    const o = osc(a, tailLp, t + 0.35, 6.6, f * shift, { type: "sawtooth", gain: 0.085, to: f * shift * (i % 2 ? 0.98 : 1.02), attack: 0.45, detune: d });
+    const lfo = a.createOscillator(); const lg = a.createGain();
+    lfo.frequency.value = 0.9 + i * 0.35; lg.gain.value = 11;
+    lfo.connect(lg).connect(o.detune); lfo.start(t + 0.35); lfo.stop(t + 7.0);
+  });
+
+  // High trembling metallic/glass shimmer echoing overhead
+  osc(a, tail, t + 0.95, 5.7, 1318 * shift, { type: "sine", gain: 0.022, to: 1244 * shift, attack: 1.1 });
+  osc(a, tail, t + 1.15, 5.4, 1396 * shift, { type: "sine", gain: 0.018, to: 1318 * shift, attack: 1.3 });
+
+  // Lingering slow heartbeat fading out in the dark
+  [[1.55, 0.3], [2.3, 0.34], [2.98, 0.38], [3.8, 0.24], [4.85, 0.14], [5.9, 0.07]].forEach(([at, g]) => {
+    osc(a, tail, t + at, 0.16, 62, { gain: g, to: 29, attack: 0.008 });
+    osc(a, tail, t + at + 0.14, 0.14, 50, { gain: g * 0.65, to: 24, attack: 0.008 });
+  });
 }
 
 /**

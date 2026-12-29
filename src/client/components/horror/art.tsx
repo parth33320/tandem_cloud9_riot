@@ -1,5 +1,17 @@
 import type { CSSProperties } from "react";
-import jumpscareImg from "../../../assets/images/monster_fullbody_jumpscare_1798534399195.jpg";
+import jumpscareChargeImg from "../../../assets/images/monster_jumpscare_charge_1798540541629.jpg";
+import jumpscareLungeImg from "../../../assets/images/monster_run_lunge_1798541356903.jpg";
+import scareCrawlImg from "../../../assets/images/monster_scare_crawl_1798541947295.jpg";
+import scareHeadImg from "../../../assets/images/monster_scare_head_1798541947837.jpg";
+import scareClawImg from "../../../assets/images/monster_scare_claw_1798541948619.jpg";
+
+export const SCARE_ASSETS = {
+  charge: jumpscareChargeImg,
+  lunge: jumpscareLungeImg,
+  crawl: scareCrawlImg,
+  head: scareHeadImg,
+  claw: scareClawImg,
+} as const;
 
 /**
  * Original horror art for Tandem, drawn here in SVG (nothing copied or traced; reference stills were mood only).
@@ -224,66 +236,146 @@ export function BreachArt({ edge, width, caught = false, lunge = false, classNam
 }
 
 /**
- * The prop that runs along one edge: a rusty chain down the left and right sides, an iron hook and grate across the
- * top, an iron floor bar with bolted hinges along the thin line. It rattles when the monster is at that edge.
+ * The prop that runs along one edge: a heavy rusted iron chain down the left and right sides, a full-width iron
+ * grate with hanging butcher hook across the top, and a bolted iron floor bar along the bottom seam.
+ * It rattles when the monster is at that edge.
  */
 export function EdgeProp({ edge, className = "" }: { edge: BreachEdge; className?: string }) {
   if (edge === "left" || edge === "right") {
     return (
-      <svg viewBox="0 0 16 200" preserveAspectRatio="xMidYMid meet" className={className} aria-hidden="true" data-art={`prop-${edge}`}>
-        {Array.from({ length: 13 }, (_, i) => <Link key={i} x={i % 2 ? 4 : 1.5} y={i * 15.4} w={i % 2 ? 8 : 13} h={i % 2 ? 15 : 10} />)}
-        <path d="M5 2V30" stroke="#e6eef2" strokeWidth=".7" opacity=".6" />
+      <svg viewBox="0 0 20 220" preserveAspectRatio="xMidYMid slice" className={className} aria-hidden="true" data-art={`prop-${edge}`}>
+        <path d="M10 0V220" stroke="#180d07" strokeWidth="1.4" opacity=".45" />
+        {Array.from({ length: 14 }, (_, i) => (
+          <Link key={i} x={i % 2 ? 6.5 : 3.5} y={i * 15.8 - 2} w={i % 2 ? 7 : 13} h={i % 2 ? 15 : 10} />
+        ))}
+        <path d="M7 2V22M13 66V88M7 148V172" stroke="#d9c6b4" strokeWidth=".7" opacity=".45" strokeLinecap="round" />
       </svg>
     );
   }
   if (edge === "top") {
     return (
-      <svg viewBox="0 0 240 30" preserveAspectRatio="xMidYMid meet" className={className} aria-hidden="true" data-art="prop-top">
-        <path d="M4 6H236" stroke="#2a2f33" strokeWidth="5" strokeLinecap="round" />
-        <path d="M4 5H236" stroke="#7e878c" strokeWidth="1.6" />
-        <g stroke="#4c5357" strokeWidth="2">{Array.from({ length: 19 }, (_, i) => <path key={i} d={`M${12 + i * 12} 6V16`} />)}</g>
-        <path d="M120 6V18C120 30 106 30 106 22" fill="none" stroke="#2a2f33" strokeWidth="4.2" strokeLinecap="round" />
-        <path d="M120 6V18C120 30 106 30 106 22" fill="none" stroke="#8e979c" strokeWidth="1.6" strokeLinecap="round" />
+      <svg viewBox="0 0 320 26" preserveAspectRatio="none" className={className} aria-hidden="true" data-art="prop-top">
+        {/* Top iron lintel rail */}
+        <rect x="0" y="0" width="320" height="6" fill="#1e2225" />
+        <path d="M0 1.2H320" stroke="#8a9399" strokeWidth=".9" opacity=".65" />
+        {/* Bottom horizontal grate bar */}
+        <rect x="0" y="13" width="320" height="3.2" fill="#2c3135" stroke="#0d0f10" strokeWidth=".7" />
+        <path d="M0 14H320" stroke="#7d868c" strokeWidth=".6" opacity=".55" />
+        {/* Evenly spaced wrought-iron grate bars spanning full width */}
+        <g stroke="#141719" strokeWidth="4">
+          {Array.from({ length: 19 }, (_, i) => <path key={`s${i}`} d={`M${8 + i * 16.8} 4V17`} />)}
+        </g>
+        <g stroke="#4c5357" strokeWidth="2.1">
+          {Array.from({ length: 19 }, (_, i) => <path key={`b${i}`} d={`M${8 + i * 16.8} 4V16.5`} />)}
+        </g>
+        <g stroke="#9ca6ac" strokeWidth=".6" opacity=".5">
+          {Array.from({ length: 19 }, (_, i) => <path key={`h${i}`} d={`M${7.3 + i * 16.8} 5V14`} />)}
+        </g>
+        {/* Heavy iron hook mounted at top rail */}
+        <path d="M160 2V17C160 24.5 149 24.5 149 18.5" fill="none" stroke="#121416" strokeWidth="5.2" strokeLinecap="round" />
+        <path d="M160 2V17C160 24.5 149 24.5 149 18.5" fill="none" stroke="#6f787e" strokeWidth="2.2" strokeLinecap="round" />
+        <path d="M160.6 4V14.5" stroke="#cfd8dc" strokeWidth=".7" opacity=".7" strokeLinecap="round" />
+        {/* Corner bolts */}
+        {[6, 314].map((x) => (
+          <g key={x}><circle cx={x} cy="3.5" r="1.8" fill="#5e656a" stroke="#111" strokeWidth=".6" /></g>
+        ))}
       </svg>
     );
   }
   return (
-    <svg viewBox="0 0 240 24" preserveAspectRatio="xMidYMid meet" className={className} aria-hidden="true" data-art="prop-bottom">
-      <rect x="4" y="9" width="232" height="7" rx="1.5" fill="#3b4044" stroke="#15181a" strokeWidth="1" />
-      <path d="M6 10.5H234" stroke="#c9d2d6" strokeWidth=".8" opacity=".75" />
-      {[10, 230].map((x) => (
-        <g key={x}><rect x={x - 7} y="4" width="14" height="16" rx="1.5" fill="#2e3235" stroke="#111" strokeWidth=".8" /><circle cx={x - 3} cy="8" r="1.4" fill="#8b9499" /><circle cx={x + 3} cy="16" r="1.4" fill="#8b9499" /></g>
+    <svg viewBox="0 0 320 18" preserveAspectRatio="none" className={className} aria-hidden="true" data-art="prop-bottom">
+      {/* Dark recessed floor rail shadow */}
+      <rect x="0" y="0" width="320" height="4" fill="#070403" opacity=".6" />
+      {/* Heavy bolted iron floor bar hugging the bottom seam */}
+      <rect x="0" y="6" width="320" height="8" rx="1" fill="#2e3336" stroke="#0c0e0f" strokeWidth="1" />
+      <path d="M0 7.6H320" stroke="#aeb8be" strokeWidth=".8" opacity=".65" />
+      <path d="M0 12.6H320" stroke="#121416" strokeWidth="1.2" opacity=".75" />
+      {/* Bolted hinge plates & rivets along the bar */}
+      {[12, 108, 212, 308].map((x) => (
+        <g key={x}>
+          <rect x={x - 7} y="3" width="14" height="14" rx="1" fill="#222629" stroke="#0b0c0d" strokeWidth=".9" />
+          <circle cx={x - 3} cy="7" r="1.2" fill="#8b9499" />
+          <circle cx={x + 3} cy="13" r="1.2" fill="#6f777c" />
+        </g>
       ))}
     </svg>
   );
 }
 
-/** One hole's splintered wooden frame around a black opening. A sealed hole has boards nailed across it. */
+/** One hole's recessed splintered dark-oak & wrought-iron frame around a pitch-black crawlspace opening. A sealed hole has heavy crossed planks nailed over it. */
 export function HoleFrame({ edge, sealed = false, className = "" }: { edge: BreachEdge; sealed?: boolean; className?: string }) {
   const v = edge === "left" || edge === "right";
   return v ? (
-    <svg viewBox="0 0 40 52" className={className} aria-hidden="true">
-      <path d="M4 3L36 1L38 26L35 50L5 51L2 27Z" fill="#3a2414" stroke="#140a04" strokeWidth="1.4" />
-      <path d="M9 8L31 6L33 26L30 45L10 46L8 26Z" fill="#020102" />
-      <path d="M9 8L13 14M31 6L27 13M30 45L26 39M10 46L14 40" stroke="#5a3519" strokeWidth="1.2" />
-      {sealed && <g stroke="#6b4a2b" strokeWidth="5"><path d="M5 16L35 22" /><path d="M5 34L35 30" /></g>}
+    <svg viewBox="0 0 44 52" className={className} aria-hidden="true">
+      {/* Outer dark-oak casing */}
+      <path d="M3 2L40 1L42 26L40 50L4 51L2 26Z" fill="#24160d" stroke="#0b0603" strokeWidth="1.6" />
+      {/* Inner wood bevel + splinter marks */}
+      <path d="M6 5L38 4L39 26L37 47L6 48L5 26Z" fill="#352013" stroke="#160c06" strokeWidth="1" />
+      {/* Pitch-black opening */}
+      <path d="M9 8L35 7L36 26L34 44L9 45L8 26Z" fill="#020102" />
+      <path d="M9 8L13 13M35 7L31 12M34 44L30 39M9 45L13 40" stroke="#5b371d" strokeWidth="1" opacity=".8" />
+      {/* Iron corner rivets */}
+      {[[6, 6], [37, 5], [37, 46], [6, 47]].map(([x, y], i) => (
+        <circle key={i} cx={x} cy={y} r="1.2" fill="#697176" stroke="#111" strokeWidth=".5" />
+      ))}
+      {sealed && (
+        <g>
+          <path d="M4 13L40 21L39 27L3 19Z" fill="#523722" stroke="#1b1109" strokeWidth="1" />
+          <path d="M3 31L39 25L40 31L4 37Z" fill="#462f1c" stroke="#1b1109" strokeWidth="1" />
+          {[[8, 17], [36, 23], [8, 33], [36, 28]].map(([x, y], i) => (
+            <circle key={i} cx={x} cy={y} r="1" fill="#9ea6ab" />
+          ))}
+        </g>
+      )}
     </svg>
   ) : (
-    <svg viewBox="0 0 64 40" className={className} aria-hidden="true">
-      <path d="M3 4L32 2L61 4L62 36L32 38L2 36Z" fill="#3a2414" stroke="#140a04" strokeWidth="1.4" />
-      <path d="M9 9L32 8L55 9L56 31L32 32L8 31Z" fill="#020102" />
-      <path d="M9 9L14 13M55 9L50 13M56 31L51 27M8 31L13 27" stroke="#5a3519" strokeWidth="1.2" />
-      {sealed && <g stroke="#6b4a2b" strokeWidth="5"><path d="M14 6L20 34" /><path d="M44 6L50 34" /></g>}
+    <svg viewBox="0 0 64 44" className={className} aria-hidden="true">
+      {/* Outer dark-oak casing */}
+      <path d="M2 3L32 1L62 3L63 40L32 42L1 40Z" fill="#24160d" stroke="#0b0603" strokeWidth="1.6" />
+      {/* Inner wood bevel */}
+      <path d="M5 6L32 4L59 6L60 37L32 39L4 37Z" fill="#352013" stroke="#160c06" strokeWidth="1" />
+      {/* Pitch-black opening */}
+      <path d="M9 9L32 8L55 9L56 34L32 35L8 34Z" fill="#020102" />
+      <path d="M9 9L14 13M55 9L50 13M56 34L51 29M8 34L13 29" stroke="#5b371d" strokeWidth="1" opacity=".8" />
+      {/* Iron corner rivets */}
+      {[[6, 7], [58, 7], [58, 36], [6, 36]].map(([x, y], i) => (
+        <circle key={i} cx={x} cy={y} r="1.2" fill="#697176" stroke="#111" strokeWidth=".5" />
+      ))}
+      {sealed && (
+        <g>
+          <path d="M10 6L21 40L15 41L4 7Z" fill="#523722" stroke="#1b1109" strokeWidth="1" />
+          <path d="M44 4L58 38L52 40L38 6Z" fill="#462f1c" stroke="#1b1109" strokeWidth="1" />
+          {[[10, 11], [17, 35], [44, 9], [52, 33]].map(([x, y], i) => (
+            <circle key={i} cx={x} cy={y} r="1" fill="#9ea6ab" />
+          ))}
+        </g>
+      )}
     </svg>
   );
 }
 
+/** Preload all jumpscare assets so every randomized variant plays with zero blank decode delay. */
+export function preloadJumpscareFrames() {
+  if (typeof Image === "undefined") return;
+  for (const src of Object.values(SCARE_ASSETS)) {
+    const img = new Image();
+    img.src = src;
+  }
+}
+
 /**
- * The jumpscare picture: the full-body creature lunging at you (an original image on pure black, 9:16).
- * It fills the screen (object-fit: cover) and the black melts into the dark backdrop (mix-blend-mode: screen).
+ * The jumpscare animation: a genuine multi-frame sprint rushing toward and through the camera
+ * (alternating left/right running strides via charge + mirrored charge, ending in the airborne double-claw lunge).
+ * All frames stay on pure black (#000000) and melt seamlessly into the dark backdrop with mix-blend-mode: screen.
  */
 export function MonsterPeering({ className = "", style }: { className?: string; style?: CSSProperties }) {
-  return <img src={jumpscareImg} alt="" aria-hidden="true" className={className} style={style} data-art="monster-jumpscare" draggable={false} />;
+  return (
+    <>
+      <img src={jumpscareChargeImg} alt="" aria-hidden="true" className={`${className} hz-run-a`} style={style} data-art="monster-jumpscare" draggable={false} />
+      <img src={jumpscareChargeImg} alt="" aria-hidden="true" className="hz-scare-layer hz-run-b" style={style} draggable={false} />
+      <img src={jumpscareLungeImg} alt="" aria-hidden="true" className="hz-scare-layer hz-run-lunge" style={style} draggable={false} />
+    </>
+  );
 }
 
 /** The lantern: a drawn object with a flame that shrinks with the oil. viewBox 0 0 40 52. */

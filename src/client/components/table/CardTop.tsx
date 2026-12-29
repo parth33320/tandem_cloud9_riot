@@ -97,20 +97,27 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
           <b className="tbl-meaning">{w.ja}</b>
         </div>
       ) : (
-        <div className="tbl-mean-two">
-          <div className="tbl-col">
-            <span className="tbl-lang">JP</span>
-            <span lang="ja" className="tbl-form f-ja">{w.form}</span>
-            <span className="tbl-reading">{w.reading}</span>
-            <b className="tbl-meaning" lang="en">{w.ja}</b>
+        <>
+          {sameForm && (
+            <div className="tbl-forms">
+              <span lang="ja" className="tbl-form f-ja">{w.form}</span>
+            </div>
+          )}
+          <div className="tbl-mean-two">
+            <div className="tbl-col">
+              <span className="tbl-lang">JP</span>
+              {!sameForm && <span lang="ja" className="tbl-form f-ja">{w.form}</span>}
+              <span className="tbl-reading">{w.reading}</span>
+              <b className="tbl-meaning" lang="en">{w.ja}</b>
+            </div>
+            <div className="tbl-col">
+              <span className="tbl-lang">ZH</span>
+              {!sameForm && <span lang="zh-Hans" className="tbl-form f-zh">{w.zhForm}</span>}
+              <span className="tbl-reading">{w.pinyin}</span>
+              <b className="tbl-meaning" lang="en">{w.zh}</b>
+            </div>
           </div>
-          <div className="tbl-col">
-            <span className="tbl-lang">ZH</span>
-            <span lang="zh-Hans" className="tbl-form f-zh">{w.zhForm}</span>
-            <span className="tbl-reading">{w.pinyin}</span>
-            <b className="tbl-meaning" lang="en">{w.zh}</b>
-          </div>
-        </div>
+        </>
       )}
       <button type="button" className="tbl-note" onClick={() => setNoteOpen(true)} aria-label="Open the full note">
         <span>{fact}</span>

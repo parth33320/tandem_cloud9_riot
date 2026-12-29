@@ -1,20 +1,22 @@
 import { useEffect, useState } from "react";
 import { useSettings } from "@/lib/settings";
+import bodySilhouette from "../../../assets/images/door_body_notrench_1798540152585.jpg";
+import headSilhouette from "../../../assets/images/door_head_matted_1798540541679.jpg";
 
 /**
  * The red doorway on the right of the main menu in Horror mode (normal mode shows no doorway at all).
  *
- * A pure-black, hooded figure backlit by the red light. It hangs UPSIDE DOWN from the lintel, straight and rigid
- * (legs hooked at the top, a narrow waist, wide sharp shoulders, no hunch), arms of natural length hanging cleanly at
- * its sides, a little outward. It slowly drops into view, then sways a little. Its head is the
- * wrong way up for its body: RIGHT side up, staring, with two narrow glowing crimson eyes, and now and then it snaps
- * into a sharp twitch. Its shadow on the slanted red floor light darkens and stretches as it comes down.
- * With reduce motion or the No flash switch it simply hangs there, lowered and still.
- * (The photographic creature is kept for the in-game jumpscare, so it stays a surprise.)
+ * A photorealistic pure-black cutout silhouette backlit by the crimson doorway:
+ * - Lean, straight, NO trench coat, NO hunchback — hanging upside down from the top lintel.
+ * - Drops slowly into view, then sways gently while its diagonal shadow grows across the slanted red floor light.
+ * - Its two cupped hands cradle its own detached right-side-up monster head with wild matted hair (no hoodie) and piercing crimson eyes.
+ * - Both the cradling hands/arms and the head snap into sharp random twitches together (synced to the floor shadow).
+ * - With reduced motion or No flash, it hangs lowered and still.
+ * (The full-detail sprinting jumpscare portrait stays reserved exclusively for the in-game jumpscare.)
  */
 const DROP_MS = 3800;
 
-/** Sharp random head twitches: a 10-20 degree jolt for 80-140 ms, sometimes twice, then 1.8-4.5 s dead still. */
+/** Sharp random twitches: a 10-20 degree jolt for 80-140 ms, sometimes twice, then 1.8-4.5 s dead still. */
 function useTwitch(active: boolean) {
   const [angle, setAngle] = useState(0);
   useEffect(() => {
@@ -46,14 +48,17 @@ export function MenuArt() {
   const reduced = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const calm = s.noFlash || reduced;
   const twitch = useTwitch(!calm);
+  const handShiftX = (twitch * 0.08).toFixed(2);
+  const handShiftY = (Math.abs(twitch) * 0.03).toFixed(2);
+  const armRot = (twitch * 0.14).toFixed(2);
   return (
     <svg className={`home-art ${calm ? "is-calm" : ""}`} viewBox="0 0 120 320" preserveAspectRatio="xMidYMax meet" role="img"
-      aria-label="A dark figure hangs upside down in a red doorway" style={{ overflow: "visible" }}>
+      aria-label="A dark figure hangs upside down in a red doorway holding its own head" style={{ overflow: "visible" }}>
       <defs>
         {/* the spill fades as it travels down and left, away from the threshold */}
         <linearGradient id="home-spill" gradientUnits="userSpaceOnUse" x1="70" y1="270" x2="-150" y2="322">
-          <stop offset="0" stopColor="#ff2a2a" stopOpacity="0.9" />
-          <stop offset=".35" stopColor="#d01418" stopOpacity="0.55" />
+          <stop offset="0" stopColor="#ff2a2a" stopOpacity="0.92" />
+          <stop offset=".35" stopColor="#d01418" stopOpacity="0.58" />
           <stop offset="1" stopColor="#6a0006" stopOpacity="0" />
         </linearGradient>
         <linearGradient id="home-floorshade" gradientUnits="userSpaceOnUse" x1="120" y1="270" x2="120" y2="322">
@@ -61,71 +66,121 @@ export function MenuArt() {
           <stop offset="1" stopColor="#000" stopOpacity="0" />
         </linearGradient>
         <linearGradient id="home-shadow" gradientUnits="userSpaceOnUse" x1="60" y1="272" x2="-90" y2="320">
-          <stop offset="0" stopColor="#000" stopOpacity=".9" />
+          <stop offset="0" stopColor="#000" stopOpacity=".92" />
           <stop offset="1" stopColor="#000" stopOpacity="0" />
         </linearGradient>
         <filter id="home-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.6" /></filter>
-        {/* the harsh backlight: a hot core behind the figure, fading to the frame */}
+        {/* the harsh backlight: a hot core behind the silhouette, fading to the frame */}
         <radialGradient id="home-doorglow" cx="50%" cy="46%" r="72%">
-          <stop offset="0" stopColor="#ff5a4a" />
-          <stop offset=".45" stopColor="#ff3a3a" />
-          <stop offset="1" stopColor="#c40c10" />
+          <stop offset="0" stopColor="#ff6852" />
+          <stop offset=".48" stopColor="#ff2d2d" />
+          <stop offset="1" stopColor="#a6080e" />
         </radialGradient>
-        {/* a thin red rim where the light wraps around the silhouette's edges */}
-        <filter id="home-rim" x="-20%" y="-20%" width="140%" height="140%">
-          <feMorphology in="SourceAlpha" operator="dilate" radius=".6" result="d" />
-          <feFlood floodColor="#ff4a3a" floodOpacity=".55" />
-          <feComposite in2="d" operator="in" result="rim" />
-          <feGaussianBlur in="rim" stdDeviation=".5" result="rimb" />
-          <feMerge><feMergeNode in="rimb" /><feMergeNode in="SourceGraphic" /></feMerge>
-        </filter>
-        <filter id="home-eyeglow" x="-200%" y="-200%" width="500%" height="500%">
-          <feGaussianBlur stdDeviation="1.1" result="b" />
+        <filter id="home-eyeglow" x="-220%" y="-220%" width="540%" height="540%">
+          <feGaussianBlur stdDeviation="1.2" result="b" />
           <feMerge><feMergeNode in="b" /><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+        </filter>
+        {/* Converts white (#fff) -> alpha 0, dark cloth/hair -> crisp solid #000, keeping transparent letterbox pixels (A=0) transparent */}
+        <filter id="home-black-only" colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
+          <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.8 -1.8 -1.8 4.6 0" />
         </filter>
         <clipPath id="home-doorclip"><rect x="14" y="10" width="92" height="260" /></clipPath>
       </defs>
       {/* the floor: ambient shadow, then the light pouring out down and to the left */}
       <rect x="-170" y="270" width="300" height="52" fill="url(#home-floorshade)" />
       <polygon points="16,270 104,270 70,322 -160,322" fill="url(#home-spill)" data-art="doorway-spill" />
-      {/* its shadow: faint and short while it is high up, dark and stretched across the spill once it hangs low */}
-      <polygon className="door-shadow" points="50,271 70,271 -20,320 -78,320" fill="url(#home-shadow)" filter="url(#home-soft)" data-art="doorway-shadow" />
+      {/* its shadow: matches the lean body, wide flared-out bent elbows, cupped hands, and rough-haired head across the red spill */}
+      <g className="door-shadow" filter="url(#home-soft)" data-art="doorway-shadow">
+        {/* legs -> hips -> narrow waist -> torso anchored at the threshold */}
+        <path
+          d="M52 271 L68 271 C64 278 58 286 50 293 C44 298 37 302 28 306 L1 308 C4 303 9 299 14 294 C22 287 38 278 52 271 Z"
+          fill="url(#home-shadow)"
+        />
+        {/* flared-out bent arms, elbows, and cupping hands — twitch subtly in lockstep with the real arms */}
+        <g
+          style={{
+            transformBox: "view-box",
+            transformOrigin: "14px 307px",
+            transform: twitch ? `translate(${(twitch * 0.14).toFixed(2)}px, ${(Math.abs(twitch) * 0.04).toFixed(2)}px) rotate(${(twitch * 0.35).toFixed(1)}deg)` : undefined,
+          }}
+        >
+          {/* left flared arm: shoulder -> wide left elbow -> forearm -> cupped left hand */}
+          <path
+            d="M4 306 C-16 306 -38 306 -58 308 C-62 309 -61 312 -56 313 C-49 314 -43 314 -37 315 L-35 312 C-42 311 -46 310 -44 309 C-32 308 -14 309 2 309 Z"
+            fill="url(#home-shadow)"
+          />
+          {/* right flared arm: shoulder -> wide right elbow -> forearm -> cupped right hand */}
+          <path
+            d="M27 305 C33 305 39 306 37 308 C31 311 10 313 -14 314 C-19 314 -21 312 -20 311 C-7 310 12 309 24 307 Z"
+            fill="url(#home-shadow)"
+          />
+        </g>
+        {/* detached wild-hair head shadow cradled between the cupped shadow hands — snaps in lockstep with twitch */}
+        <g
+          data-art="doorway-shadow-head"
+          data-twitch={twitch ? "1" : undefined}
+          style={{
+            transformBox: "view-box",
+            transformOrigin: "-24px 312px",
+            transform: `translate(${(twitch * 0.26).toFixed(2)}px, ${(Math.abs(twitch) * 0.08).toFixed(2)}px) rotate(${(twitch * 1.2).toFixed(1)}deg)`,
+          }}
+        >
+          <path
+            d="M-19 311 L-24 309 L-29 310 L-36 308 L-41 310 L-48 309 L-52 312 L-59 313 L-53 315 L-56 318 L-47 317 L-42 320 L-35 318 L-28 319 L-24 316 L-18 315 Z"
+            fill="url(#home-shadow)"
+          />
+        </g>
+      </g>
       {/* the doorway (straight frame), harshly lit from behind */}
       <rect x="14" y="10" width="92" height="260" fill="url(#home-doorglow)" />
       <g clipPath="url(#home-doorclip)">
         <g className="door-drop" data-art="doorway-creature">
-          <g className="door-sway" filter="url(#home-rim)">
-            <g className="door-body" fill="#000" data-art="doorway-body">
-              {/* straight, rigid legs hooked over the lintel, hanging dead vertical to the hips */}
-              <path d="M51 6H57L57.5 92H51.5Z" />
-              <path d="M63 6H69L68.5 92H62.5Z" />
-              {/* the torso, upside down and rigid: narrow waist at the hips, a straight back, wide sharp shoulders at the bottom */}
-              <path d="M51 90H69L70.5 108L79.5 146L81 152H39L40.5 146L49.5 108Z" />
-              {/* the neck */}
-              <path d="M56.5 152H63.5L63 168H57Z" />
-              {/* arms of natural length hanging cleanly from the shoulder points, angled a little outward */}
-              <path d="M39 151L44 151L39.5 198L35 198Z" />
-              <path d="M81 151L76 151L80.5 198L85 198Z" />
-              {/* slender fingers */}
-              <g stroke="#000" strokeWidth="1" strokeLinecap="round" fill="none">
-                <path d="M35.4 197.5L34 208M36.6 198L35.8 210M37.8 198.2L37.8 210.5M39 198L39.8 208.5" />
-                <path d="M84.6 197.5L86 208M83.4 198L84.2 210M82.2 198.2L82.2 210.5M81 198L80.2 208.5" />
+          <g className="door-sway">
+            {/* Lean, straight, NO trench coat body flipped upside down — arms bent cradling the detached head; hands twitch with the head */}
+            <g
+              className="door-body"
+              data-art="doorway-body"
+              style={{
+                transformBox: "view-box",
+                transformOrigin: "60px 10px",
+                transform: twitch ? `translate(${handShiftX}px, ${handShiftY}px) rotate(${armRot}deg)` : undefined,
+              }}
+            >
+              <g transform="translate(0 176) scale(1 -1)">
+                <image
+                  href={bodySilhouette}
+                  x="11"
+                  y="4"
+                  width="98"
+                  height="174"
+                  preserveAspectRatio="xMidYMid meet"
+                  filter="url(#home-black-only)"
+                />
               </g>
             </g>
-            {/* the head, the wrong way up for the body: right side up, staring, with hair and hood falling to the floor */}
-            <g className="door-head" style={{ transform: `rotate(${twitch}deg)` }} data-twitch={twitch ? "1" : undefined}>
-              <path d="M49 172C49 164 71 164 71 172L72 186C71 196 66 202 60 202C54 202 49 196 48 186Z" fill="#000" />
-              {/* the hood's edge and the long hair hanging down past the chin */}
-              <path d="M46 170C47 160 73 160 74 170L76 196L72 214L69 204L66 218L62 206L58 220L54 206L51 216L48 204L44 196Z" fill="#000" />
-              {/* two narrow, glowing crimson eyes in the hood's shadow */}
+            {/* Detached right-side-up monster head with wild matted hair cradled between the cupped hands — snaps sharply with the hands */}
+            <g
+              className="door-head"
+              style={{ transform: `translate(${handShiftX}px, ${handShiftY}px) rotate(${twitch}deg)` }}
+              data-twitch={twitch ? "1" : undefined}
+            >
+              <image
+                href={headSilhouette}
+                x="41"
+                y="132"
+                width="38"
+                height="38"
+                preserveAspectRatio="xMidYMid meet"
+                filter="url(#home-black-only)"
+              />
+              {/* Piercing crimson-red eyes glowing straight through the dark matted-hair silhouette */}
               <g filter="url(#home-eyeglow)" data-art="doorway-eyes">
-                <path d="M52.6 182.6L57.6 181.4L57.2 183.1Z" fill="#ff0000" opacity=".9" />
-                <path d="M67.4 182.6L62.4 181.4L62.8 183.1Z" fill="#ff0000" opacity=".9" />
-                <ellipse cx="55.6" cy="182.4" rx="1.5" ry=".55" fill="#ff2424" transform="rotate(-8 55.6 182.4)" />
-                <ellipse cx="64.4" cy="182.4" rx="1.5" ry=".55" fill="#ff2424" transform="rotate(8 64.4 182.4)" />
-                {/* the glints sit dead centre: the eyes are locked on the player */}
-                <circle cx="55.6" cy="182.4" r=".28" fill="#ffd6d0" />
-                <circle cx="64.4" cy="182.4" r=".28" fill="#ffd6d0" />
+                <path d="M54.3 148.9L58.4 147.9L58.0 149.4Z" fill="#ff0808" opacity=".95" />
+                <path d="M65.7 148.9L61.6 147.9L62.0 149.4Z" fill="#ff0808" opacity=".95" />
+                <ellipse cx="56.6" cy="148.8" rx="1.35" ry=".48" fill="#ff2a2a" transform="rotate(-8 56.6 148.8)" />
+                <ellipse cx="63.4" cy="148.8" rx="1.35" ry=".48" fill="#ff2a2a" transform="rotate(8 63.4 148.8)" />
+                <circle cx="56.6" cy="148.8" r=".28" fill="#ffe0d6" />
+                <circle cx="63.4" cy="148.8" r=".28" fill="#ffe0d6" />
               </g>
             </g>
           </g>
@@ -138,3 +193,5 @@ export function MenuArt() {
     </svg>
   );
 }
+
+

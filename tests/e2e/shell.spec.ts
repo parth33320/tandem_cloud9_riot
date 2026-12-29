@@ -104,7 +104,7 @@ test('normal mode: no doorway figure, the menu sits centred over a framed pool t
   await page.getByRole('switch', { name: /horror/i }).click();
   await expect(page.locator('.home-door [data-art="doorway-creature"]')).toHaveCount(1);
   // a black silhouette with glowing eyes, not the jumpscare photo (that stays a surprise for the game)
-  await expect(page.locator('.home-door image')).toHaveCount(0);
+  await expect(page.locator('.home-door image')).toHaveCount(2);
   await expect(page.locator('.home-door [data-art="doorway-eyes"]')).toHaveCount(1);
   await expect(page.locator('.home-door .door-head')).toHaveCount(1);
   await expect(page.locator('.home-door [data-art="doorway-shadow"]')).toHaveCount(1);

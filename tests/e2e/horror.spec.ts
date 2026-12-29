@@ -79,13 +79,13 @@ test('layers: the breaches (45) are above the card, the lantern ring (50) is abo
   await hz(page, { scareKey: 3, scareInMs: 0 });
   await expect(page.getByTestId('hz-scare')).toBeVisible();
   expect(await z('[data-testid="hz-scare"]')).toBe(95);
-  // the photo fills the whole screen
+  // the photo fills the whole screen (check layout box height since the rush-at-camera transform starts scaled back)
   const img = page.locator('.hz-scare-face');
   await expect(img).toHaveCSS('object-fit', 'cover');
-  const b = (await img.boundingBox())!;
+  const h = await img.evaluate((e) => (e as HTMLElement).offsetHeight);
   const vp = page.viewportSize()!;
-  expect(b.height).toBeGreaterThanOrEqual(vp.height - 1);
-  expect(await img.evaluate((e) => (e as HTMLImageElement).src)).toMatch(/monster_fullbody_jumpscare/);
+  expect(h).toBeGreaterThanOrEqual(vp.height - 1);
+  expect(await img.evaluate((e) => (e as HTMLImageElement).src)).toMatch(/monster_(jumpscare_charge|run_lunge|scare_)/);
   // it is in front of the word, and taps still pass through to the answers
   const word = (await page.locator('.tbl-word-text').boundingBox())!;
   const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.className ?? '', [word.x + word.width / 2, word.y + word.height / 2]);

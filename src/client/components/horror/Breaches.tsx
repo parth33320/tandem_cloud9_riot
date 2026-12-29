@@ -23,13 +23,17 @@ function useEdgeBoxes(on: boolean) {
       const top = document.querySelector('[data-testid="card-top"]')?.getBoundingClientRect();
       const line = document.querySelector(".tbl-line")?.getBoundingClientRect();
       if (!col || !card || !top || !line) return;
-      const side = 44, band = 46;
+      const side = 44, band = 44;
+      const leftX = Math.max(0, col.left);
+      const rightX = Math.min(window.innerWidth, col.right) - side;
+      const spanLeft = leftX + side - 8;
+      const spanRight = rightX + 8;
       const next: Record<BreachEdge, Box> = {
-        left: { left: Math.max(0, col.left), top: top.top, width: side, height: top.height },
-        right: { left: Math.min(window.innerWidth, col.right) - side, top: top.top, width: side, height: top.height },
-        top: { left: card.left + side, top: card.top - 4, width: card.width - side * 2, height: band },
-        // the floor bar: its bottom is the bottom of the thin line, so it never reaches the answer rows
-        bottom: { left: card.left + side, top: line.bottom - band, width: card.width - side * 2, height: band },
+        left: { left: leftX, top: top.top, width: side, height: top.height },
+        right: { left: rightX, top: top.top, width: side, height: top.height },
+        top: { left: spanLeft, top: card.top - 2, width: Math.max(64, spanRight - spanLeft), height: band },
+        // the floor bar: its bottom is flush with the bottom of the thin line, never touching the answer rows
+        bottom: { left: spanLeft, top: line.bottom - band, width: Math.max(64, spanRight - spanLeft), height: band },
       };
       setBoxes((p) => (JSON.stringify(p) === JSON.stringify(next) ? p : next));
     };
