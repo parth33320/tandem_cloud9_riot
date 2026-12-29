@@ -19,6 +19,8 @@ export type Word = {
   /** Category clue: how the two languages relate. */
   category: string;
   facts: string[];
+  /** Built-in words: [Japanese-meaning hint, Chinese-meaning hint], each a sentence with the word blanked out. */
+  clues?: [string, string] | undefined;
   /** Reddit username of the player who added a community word. */
   by?: string;
   /** In a practice game: this card is one of the room creator's trap words (the rest are "neighbors"). */
@@ -47,6 +49,7 @@ export function toWord(p: PoolWord): Word {
     id: p.id, form: p.kanji, zhForm: p.zh_form || p.kanji, reading: p.jp_reading, pinyin: p.zh_pinyin, ja, zh, relation,
     category: CATEGORY[relation],
     facts: [p.fun_fact],
+    clues: p.clues,
   };
 }
 

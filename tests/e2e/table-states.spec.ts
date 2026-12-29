@@ -256,3 +256,12 @@ test('Killer Bot: chips and buttons still fit with the bot on the table', async 
   expect(r.sh).toBeLessThanOrEqual(r.ih);
   for (const el of await page.locator('button').all()) { const b = await el.boundingBox(); if (b) { expect(b.height).toBeGreaterThanOrEqual(43.5); } }
 });
+test('the Hint reads its sentence from the word pool: the Japanese meaning for a Japanese card, the Chinese one for a Chinese card', async ({ page }) => {
+  await page.route(/generativelanguage|\/api\/ai\//, (r) => { throw new Error('the Hint must not call an AI service: ' + r.request().url()); });
+  await open(page, 'hint', '&w=0');
+  await expect(page.getByTestId('hint-text')).toHaveText('She kept every _____ from her pen pal inside a wooden box.');
+  await open(page, 'hint', '&w=0&view=zh');
+  await expect(page.getByTestId('hint-text')).toHaveText('Please check the cabinet to see if we need another roll of _____.');
+  await expect(page.getByRole('button', { name: 'Hint', exact: true })).toBeVisible();
+  expect(await page.locator('body').innerText()).not.toMatch(/AI Hint/);
+});

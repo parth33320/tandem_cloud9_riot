@@ -4,10 +4,22 @@ import { Icon, type IconName } from "@/components/kit/icons";
 import { KitButton, Sheet } from "@/components/kit/controls";
 import { useSettings } from "@/lib/settings";
 import { wordOf, type RoomState } from "@/lib/room";
-import { RELATION_LABEL } from "@/lib/words";
-import { generateContextSentence, generateLanguageMnemonic, type AiResult } from "@/lib/ai";
+import { RELATION_LABEL, WORDS, type Word } from "@/lib/words";
+import { generateLanguageMnemonic, type AiResult } from "@/lib/ai";
 
 const REL_ICON: Record<string, IconName> = { true: "link", false: "eliminate", partial: "swap" };
+
+/**
+ * The paid Hint: a sentence with the meaning blanked out, read from the word pool (no network, no quota).
+ * clues[0] hints the Japanese meaning, clues[1] the Chinese one. A community word has no sentences,
+ * so it gets the first letter and length of the meaning instead.
+ */
+export function hintFor(w: Word, showZh: boolean): string {
+  const built = w.clues ?? WORDS.find((x) => x.id === w.id && x.form === w.form)?.clues;
+  if (built) return showZh ? built[1] : built[0];
+  const m = (showZh ? w.zh : w.ja).split(/[/,;]/)[0]!.trim();
+  return m ? `Starts with "${m[0]!.toUpperCase()}", ${m.length} letters` : "";
+}
 
 /** The top of the single card: the word and its reading, or on Reveal the two meanings side by side. */
 export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState; meId: string; meName: string; aiRound?: number }) {
@@ -17,34 +29,15 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
   const me = state.players.find((p) => p.id === meId);
   const dir = me?.dir ?? s.dir;
   const showZh = (state.view ?? (dir === "ja2zh" ? "zh" : "ja")) === "zh";
-  const [sentenceOut, setSentenceOut] = useState<AiResult<string> | null>(null);
   const [mnemonicOut, setMnemonicOut] = useState<AiResult<string> | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const fact = w.facts[0] ?? "";
 
-  useEffect(() => { setSentenceOut(null); setMnemonicOut(null); setAiBusy(false); setNoteOpen(false); }, [state.round]);
+  useEffect(() => { setMnemonicOut(null); setAiBusy(false); setNoteOpen(false); }, [state.round]);
 
-  const handleContext = async () => {
-    setAiBusy(true);
-    try {
-      const res = await generateContextSentence(
-        showZh ? w.zhForm : w.form, showZh ? w.pinyin : w.reading, showZh ? w.zh : w.ja, showZh ? w.ja : w.zh,
-        showZh ? "Chinese" : "Japanese", s.forceCloud,
-      );
-      setSentenceOut(res);
-    } catch (err) {
-      console.error("AI sentence failed:", err);
-      toast.error("The AI hint is not available right now.");
-    } finally { setAiBusy(false); }
-  };
-
-  // The AI Hint is a paid clue; show its sentence once it has been taken.
+  // The Hint is a paid clue; show its sentence once it has been taken.
   const aiPaid = !reveal && (aiRound === state.round || !!me?.hints?.includes("ai"));
-  const aiAsked = useRef(0);
-  useEffect(() => {
-    if (aiPaid && aiAsked.current !== state.round) { aiAsked.current = state.round; void handleContext(); }
-  }, [aiPaid, state.round]);
 
   const handleMnemonic = async () => {
     setAiBusy(true);
@@ -68,9 +61,9 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
           )}
         </div>
         {state.fillBlankPrompt && <p className="tbl-prompt">{state.fillBlankPrompt}</p>}
-        {(aiPaid || sentenceOut) && (
-          <div className="tbl-ai" role="status">
-            {!sentenceOut ? <span className="tbl-ai-wait"><Icon name="ai" size={16} /> Writing your hint</span> : <span lang={showZh ? "zh-Hans" : "ja"} className={showZh ? "f-zh" : "f-ja"}>{sentenceOut.data}</span>}
+        {aiPaid && (
+          <div className="tbl-ai" role="status" data-testid="hint-text">
+            <span lang="en">{hintFor(w, showZh)}</span>
           </div>
         )}
         {finalCard && <span className="tbl-final"><Icon name="crown" size={16} /> x2</span>}

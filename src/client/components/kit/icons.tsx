@@ -53,7 +53,7 @@ const PATHS = {
 export type IconName = keyof typeof PATHS;
 
 export const ICON_NAMES: Record<string, string> = {
-  bomb: "Bomb", shield: "Shield", eliminate: "Eliminate", category: "Category", ai: "AI Hint", spin: "Spin",
+  bomb: "Bomb", shield: "Shield", eliminate: "Eliminate", category: "Category", ai: "Hint", spin: "Spin",
   overclock: "Overclock", peek: "Peek", disarm: "Disarm", swap: "Swap", stealpts: "Steal points", stealtime: "Steal time",
   shortbet: "Short bet", link: "Link", debt: "Debt", cursor: "Cursor trick", teamup: "Team up", boss: "Boss",
   wide: "Wide catch", magnet: "Bomb magnet", lantern: "Lantern", chat: "Chat", react: "Reactions", settings: "Settings", mute: "Mute", sound: "Sound",

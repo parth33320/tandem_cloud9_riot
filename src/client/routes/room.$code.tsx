@@ -26,7 +26,6 @@ import { similarity, similaritySentence, type Direction } from "@/lib/content";
 import { SiteNav } from "@/components/PageShell";
 import { MASTER_AFTER } from "@/lib/api";
 import { HINT_COST, HINT_LABEL, HINT_ORDER, ITEM_COST, eliminated, pointsFor, streakBonus, type HintKind } from "@/lib/hints";
-import { generateContextSentence, generateLanguageMnemonic, type AiResult } from "@/lib/ai";
 import { getDaily, percent, shareDaily, untilNext, type CardStat, type DailyInfo } from "@/lib/daily";
 import table from "@/assets/table-felt.svg";
 import { Countdown, Flame, Marks } from "@/components/DailyBits";
@@ -139,7 +138,7 @@ function PlayerTable({ state, meId, meName, spectator, reactions, ink, handlers,
   };
 }) {
   const meP = state.players.find((p) => p.id === meId);
-  // The AI Hint starts on this device at once (so Gemini Nano works offline); the charge goes to the server in the same click.
+  // The Hint shows at once from the word pool; the charge goes to the server in the same click.
   const [aiRound, setAiRound] = useState(0);
   const serverUsed = meP?.hints ?? [];
   const used: HintKind[] = aiRound === state.round && !serverUsed.includes("ai") ? [...serverUsed, "ai"] : serverUsed;

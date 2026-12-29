@@ -46,6 +46,7 @@ const me: Record<string, Partial<Player>> = {
   vow: { activeVow: { category: "OFFENSIVE", rule: "NO_LIFELINE", bonusPts: 155, honored: true, targetRound: 3 } },
   inverted: { cursorHex: { type: "INVERTED_CONTROLS", until: now + 60000 } },
   heavy: { cursorHex: { type: "HEAVY_CURSOR", until: now + 60000 } },
+  hint: { hints: ["ai"] },
 };
 const players: Player[] = [
   mk("me", "Alice", scene === "bomb" ? 150 : 120, me[scene] ?? {}),
@@ -59,7 +60,7 @@ const reveal = scene.startsWith("reveal");
 const state = {
   code: "TEST1", phase: reveal ? "reveal" : "question", round: scene === "recall" ? 4 : 3, total: 10,
   options: ["guidance/tour or invitation", "casting a ballot / voting", "immediate household family", "bonsai / potted dwarf tree"],
-  correct: reveal ? 2 : -1, deadline: now + 17000, players, chat: [], word: WORDS[Number(q.get("w") ?? 4)]!, creatorId: "me", view: "ja",
+  correct: reveal ? 2 : -1, deadline: now + 17000, players, chat: [], word: WORDS[Number(q.get("w") ?? 4)]!, creatorId: "me", view: (q.get("view") === "zh" ? "zh" : "ja"),
   bellCurve: { mean: 100, stdDev: 50, spread: 300, spreadFactor: 1, byId },
   recallIndices: scene === "recall" ? [3] : [],
   recallAssembly: scene === "recall" ? { enabled: true, targetLength: 3, tiles: ["盆", "栽", "手", "紙", "大", "家", "水", "火", "木", "土"] } : null,
