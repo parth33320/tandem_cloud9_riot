@@ -14,7 +14,7 @@ async function createAndJoin(a: Page, b: Page) {
   await a.getByTestId('menu-friends').click();
   await a.getByLabel('Your name').fill('Alice');
   await a.getByRole('button', { name: /create room/i }).click();
-  await expect(a.getByText(/Share code/)).toBeVisible({ timeout: 20_000 });
+  await expect(a.getByTestId('waiting-room')).toBeVisible({ timeout: 20_000 });
   const code = /Room ([A-Z0-9]+)/.exec(await a.locator('body').innerText())![1]!;
   await b.goto('/');
   await b.getByTestId('menu-friends').click();

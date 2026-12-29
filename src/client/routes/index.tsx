@@ -12,7 +12,7 @@ import { DIRECTIONS, useSettings } from "@/lib/settings";
 import { createRoom, findRoom, hasServer } from "@/lib/room";
 import { useAuth } from "@/lib/auth";
 import { getDaily, openDaily, type DailyInfo } from "@/lib/daily";
-import table from "@/assets/table-felt.jpg";
+import table from "@/assets/table-felt.svg";
 import { Countdown, Flame, Marks } from "@/components/DailyBits";
 
 export const Route = createFileRoute("/")({
@@ -74,7 +74,7 @@ function Index() {
     const who = name.trim().length >= 2 ? name.trim() : "Guest";
     try {
       set({ name: who });
-      const c = await openDaily(who, s.dir);
+      const c = await openDaily(who, s.dir, undefined, horrorMode);
       void nav({ to: "/room/$code", params: { code: c } });
     } catch { setError(CONNECTION_ERROR); setBusy(""); }
   };
@@ -129,7 +129,7 @@ function Index() {
             const on = pick === m.id;
             return (
               <li key={m.id} className={`home-row ${on ? "is-on" : ""}`}>
-                <div className="home-ribbon" style={{ width: on ? 180 : 148 }}>
+                <div className="home-ribbon">
                   <KitButton variant="tag" name={m.label} testId={`menu-${m.id}`} on={on} onClick={() => { setPick(m.id); setError(""); }}>{m.label}</KitButton>
                 </div>
                 {on && (
@@ -140,6 +140,12 @@ function Index() {
               </li>
             );
           })}
+          <li className="home-horror">
+            <span className="home-switch">
+              <KitSwitch on={horrorMode} onChange={setHorrorMode} name="Horror mode" />
+              <span>Horror</span>
+            </span>
+          </li>
         </ul>
         <div className="home-door"><MenuArt horror={horrorMode} /></div>
       </section>
@@ -183,10 +189,6 @@ function Index() {
               <KitButton variant="plank" name="Join" waiting={busy === "join"} disabled={offline} reason="No server" onClick={() => void join()}>Join</KitButton>
             </form>
             <div className="home-join">
-              <span className="home-switch">
-                <KitSwitch on={horrorMode} onChange={setHorrorMode} name="Horror mode" />
-                <span>Horror</span>
-              </span>
               <KitButton variant="plank" icon="spin" name="Create room" waiting={busy === "create"} disabled={offline} reason="No server" onClick={() => void create()}>Create room</KitButton>
             </div>
           </>

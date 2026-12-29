@@ -8,7 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { DIRECTIONS, useSettings } from "@/lib/settings";
 import { getArchive, getDaily, openDaily, type ArchiveDay, type DailyInfo } from "@/lib/daily";
 import { warmUpOnDeviceModel } from "@/lib/ai";
-import table from "@/assets/table-felt.jpg";
+import table from "@/assets/table-felt.svg";
 import { Countdown, Flame, Marks } from "@/components/DailyBits";
 
 export const Route = createFileRoute("/daily")({ component: DailyStart });

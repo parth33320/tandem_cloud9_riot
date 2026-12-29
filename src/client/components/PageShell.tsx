@@ -3,7 +3,7 @@ import { Menu, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useAuth } from "@/lib/auth";
 import { SettingsSheet } from "./SettingsSheet";
-import table from "@/assets/table-felt.jpg";
+import table from "@/assets/table-felt.svg";
 
 const LINKS = [
   { to: "/", label: "Play" },

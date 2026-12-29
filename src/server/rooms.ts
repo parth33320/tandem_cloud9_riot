@@ -241,6 +241,8 @@ const tot = (r: { total?: number | undefined }) => r.total ?? TOTAL;
 const hiddenNow = (r: Room) => !r.daily && R.scoresHidden(r, tot(r));
 /** A daily game counts (streak, boards, card stats) only when played on its own day, not from the archive. */
 const counts = (r: { daily?: number | undefined; archive?: boolean | undefined }) => !!r.daily && !r.archive && r.daily === dayNumber();
+/** A Horror Daily keeps the streak alive but has no board and no card stats, so its +0.4x bonus never touches normal scores. */
+const onBoard = (r: { daily?: number | undefined; archive?: boolean | undefined; horrorMode?: boolean | undefined }) => counts(r) && !r.horrorMode;
 const cleanCode = (c: unknown) => String(c ?? '').slice(0, 8).toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 function newRoom(code: string): Stored {
@@ -334,7 +336,7 @@ function publicState(r: Room, viewerId: string | null = null) {
     parallelFuturePreview: r.parallelFuturePreview && r.parallelFuturePreview.expiresAt > Date.now() ? r.parallelFuturePreview : null,
     // The daily result screen lists every card of the game, even if this browser joined partway through.
     deck: r.daily && r.phase === 'final' ? r.seenIds.map((id) => WORDS.find((w) => w.id === id) ?? Object.values(r.queue).find((w) => w.id === id)).filter(Boolean) : undefined,
-    archive: r.daily ? !counts(r) : undefined,
+    archive: r.daily ? !onBoard(r) : undefined,
     // Same card for everyone; the right answers stay hidden until the reveal.
     content: r.content ? buildServedCard(r) : undefined,
     correct: r.phase === 'question' ? -1 : r.correct,
@@ -509,7 +511,7 @@ function endRound(r: Room, fx: Effect[]) {
       ? (p.assembledWord ?? '') === (r.content?.word?.form ?? '')
       : p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
     const isRight = p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
-    if (live && word && r.content) {
+    if (live && !r.horrorMode && word && r.content) {
       const zh = p.dir === 'ja2zh' || (p.dir === 'en' && p.lang === 'zh');
       const options = zh ? r.content.zh.options : r.content.options;
       const trapText = word.relation === 'true' ? null : zh ? word.ja : word.zh;
@@ -629,15 +631,15 @@ function finish(r: Room, fx: Effect[]) {
 }
 /** Daily challenge: the player's result goes on today's board, streak and flair (once per day). */
 function finishDaily(r: Room, fx: Effect[]) {
-  const n = r.daily!;
+  const n = r.daily!, horror = !!r.horrorMode;
   if (!counts(r)) return; // archive replays are just for fun
   for (const p of r.players.values()) {
     if (p.role !== 'player' || !p.played) continue;
     const seat = { ...p };
     fx.push(async () => {
-      if (!seat.accountId) return countGuestPlay(n);
+      if (!seat.accountId) return horror ? undefined : countGuestPlay(n);
       const acc = (await accountsById([seat.accountId])).get(seat.accountId);
-      if (acc) await recordDaily(acc, n, { score: seat.score, correct: seat.correct ?? 0, marks: seat.marks ?? '', dir: seat.dir });
+      if (acc) await recordDaily(acc, n, { score: seat.score, correct: seat.correct ?? 0, marks: seat.marks ?? '', dir: seat.dir }, horror);
       return push(seatChannel(r.code, seat.id), { t: 'daily' });
     });
   }
@@ -1418,10 +1420,13 @@ rooms.post('/daily', async (c) => {
   const today = dayNumber(), want = Number(b['day']);
   // An earlier day can be replayed from the archive.
   const n = Number.isInteger(want) && want >= 1 && want < today ? want : today;
-  const code = (n < today ? 'A' : 'D') + (hash(`daily-${n}-${id}`) % 32 ** 6).toString(32).toUpperCase().padStart(6, '0').replace(/[^A-Z0-9]/g, '');
+  // Horror dailies get their own table code: they keep the streak alive but have no board.
+  const horror = b['horrorMode'] === true;
+  const code = (horror ? (n < today ? 'B' : 'H') : (n < today ? 'A' : 'D')) + (hash(`daily-${n}-${id}${horror ? '-h' : ''}`) % 32 ** 6).toString(32).toUpperCase().padStart(6, '0').replace(/[^A-Z0-9]/g, '');
   if (!(await redis.exists(roomKey(code)))) {
     const room = newRoom(code);
     room.daily = n; room.isDaily = true; room.total = DAILY_CARDS; room.archive = n < today;
+    if (horror) room.horrorMode = true;
     (await dailyDeck(n)).forEach((w, i) => { room.queue[String(i + 1)] = w; });
     // Only the first request creates it, so two taps can't make two different tables.
     await redis.set(roomKey(code), JSON.stringify(room), { expiration: new Date(Date.now() + ROOM_TTL * 1000), nx: true });

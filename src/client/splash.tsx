@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { context, requestExpandedMode } from './lib/devvit-shim';
 import { getDaily, OPEN_DAILY_KEY, type DailyInfo } from './lib/daily';
 import { Countdown, Flame, Marks } from './components/DailyBits';
-import table from './assets/table-felt.jpg';
+import table from './assets/table-felt.svg';
 
 /** Use the colour theme the player picked in the game's Settings (the feed card and the game share storage). */
 function savedTheme() {

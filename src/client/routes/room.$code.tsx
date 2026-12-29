@@ -28,16 +28,16 @@ import { MASTER_AFTER } from "@/lib/api";
 import { HINT_COST, HINT_LABEL, HINT_ORDER, ITEM_COST, eliminated, pointsFor, streakBonus, type HintKind } from "@/lib/hints";
 import { generateContextSentence, generateLanguageMnemonic, type AiResult } from "@/lib/ai";
 import { getDaily, percent, shareDaily, untilNext, type CardStat, type DailyInfo } from "@/lib/daily";
-import table from "@/assets/table-felt.jpg";
+import table from "@/assets/table-felt.svg";
 import { Countdown, Flame, Marks } from "@/components/DailyBits";
 
 export const Route = createFileRoute("/room/$code")({
   head: ({ params }) => ({
     meta: [
-      { title: `Room ${params.code} — Tandem` },
+      { title: `Room ${params.code} â€” Tandem` },
       { name: "description", content: "A live Tandem table: answer together, hear your personal host, and see who wins." },
-      { property: "og:title", content: `Room ${params.code} — Tandem` },
-      { property: "og:description", content: "Join this live Chinese × Japanese word duel." },
+      { property: "og:title", content: `Room ${params.code} â€” Tandem` },
+      { property: "og:description", content: "Join this live Chinese Ã— Japanese word duel." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -103,8 +103,8 @@ function RoomPage() {
               <div className="flex items-baseline gap-3">
                 <Link to="/" className="font-display text-2xl font-bold gold-text whitespace-nowrap shrink-0">Tandem</Link>
                 <span className="text-xs text-muted-foreground whitespace-nowrap">
-                  {state.daily ? (<>Daily #{state.daily}{state.archive ? " · Replay" : ""}</>) : (<>Room <b className="tracking-wider text-foreground">{code}</b></>)}
-                  {state.practice ? " · Practice" : ""}
+                  {state.daily ? (<>Daily #{state.daily}{state.horrorMode ? " Â· Horror" : state.archive ? " Â· Replay" : ""}</>) : (<>Room <b className="tracking-wider text-foreground">{code}</b></>)}
+                  {state.practice ? " Â· Practice" : ""}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -115,7 +115,7 @@ function RoomPage() {
               </div>
             </header>
           )}
-          {state.phase === "connecting" && <Notice title="Connecting…" body="Setting up the table." spinner />}
+          {state.phase === "connecting" && <Notice title="Connectingâ€¦" body="Setting up the table." spinner />}
           {state.phase === "missing" && <Notice title="Room not found" body="Check the code with your friend, or create a new room." link />}
           {state.phase === "waiting" && <Waiting state={state} onStart={start} isCreator={state.creatorId === me.id} />}
           {state.phase === "final" && (state.daily ? <DailyFinal state={state} meId={me.id} /> : <Final state={state} meId={me.id} onRematch={rematch} />)}
@@ -194,13 +194,13 @@ function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (r
       const key = `${state.code}:${state.round}:final5`;
       if (spokenCueRef.current !== key) {
         spokenCueRef.current = key;
-        say(isSpicy ? SPICY_EN.final5s() : "Five seconds left—lock it in!");
+        say(isSpicy ? SPICY_EN.final5s() : "Five seconds leftâ€”lock it in!");
       }
     } else if (state.phase === "reveal" && state.word?.relation === "false") {
       const key = `${state.code}:${state.round}:reveal`;
       if (spokenCueRef.current !== key) {
         spokenCueRef.current = key;
-        say(isSpicy ? SPICY_EN.trapReveal() : "Classic false friend trap—check the meaning!", { isBluffOrTease: true });
+        say(isSpicy ? SPICY_EN.trapReveal() : "Classic false friend trapâ€”check the meaning!", { isBluffOrTease: true });
       }
     } else if (state.phase === "final" && state.round >= (state.total ?? 10)) {
       const key = `${state.code}:final:outro`;
@@ -310,22 +310,20 @@ function useNow(intervalMs = 500) {
 function Waiting({ state, onStart, isCreator }: { state: RoomState; onStart: () => void; isCreator: boolean }) {
   const [sent, setSent] = useState(false); // one click deals; the button stays off until the cards arrive
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mx-auto mt-10 max-w-lg px-4 text-center sm:mt-16">
-      <h2 className="text-4xl font-bold sm:text-5xl">Ready to play</h2>
-      <p className="mt-3 text-sm text-muted-foreground">Share code <b className="tracking-widest text-primary">{state.code}</b> with friends.</p>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="wait-room" data-testid="waiting-room">
+      <h2 className="wait-title">{state.horrorMode ? "Lights are low" : "Ready to play"}</h2>
+      <p className="wait-code"><span>Room code</span><b data-testid="wait-code">{state.code}</b></p>
       <CopyLink code={state.code} />
-      <div className="glass mx-auto mt-8 grid grid-cols-2 gap-3 rounded-2xl p-4 sm:p-5">
+      <ul className="wait-seats kit-panel" aria-label="Players">
         {state.players.map((p, i) => (
-          <motion.div key={p.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.08 }}
-            className={`min-w-0 truncate rounded-xl bg-secondary/50 px-3 py-2.5 text-left text-sm sm:px-4 ${p.online === false ? "opacity-50" : ""}`}>{p.name}<Left p={p} /></motion.div>
+          <motion.li key={p.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.08 }}
+            className={`wait-seat ${p.online === false ? "is-away" : ""}`}>{p.name}<Left p={p} /></motion.li>
         ))}
-      </div>
+      </ul>
       {isCreator ? (
-        <button onClick={() => { setSent(true); onStart(); }} disabled={sent} className="mt-8 rounded-xl bg-primary px-10 py-3.5 text-base font-bold text-primary-foreground transition hover:brightness-110 disabled:opacity-60">
-          {sent ? <Spinner label="Dealing…" /> : "Start game"}
-        </button>
+        <KitButton variant="seal" name="Start game" testId="start-game" waiting={sent} onClick={() => { setSent(true); onStart(); }}>Start game</KitButton>
       ) : (
-        <p className="mt-8 text-sm text-muted-foreground">Waiting for the host to start…</p>
+        <p className="tbl-small wait-note">Waiting for the host to start.</p>
       )}
     </motion.div>
   );
@@ -347,10 +345,10 @@ function NextBar({ state, meId, onNext }: { state: RoomState; meId: string; onNe
       {isCreator ? (
         <motion.button initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.35 }} onClick={() => { setSentFor(state.round); onNext(); }} disabled={sent}
           className="rounded-xl bg-primary px-10 py-3.5 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-60">
-          {sent ? "Dealing…" : last ? "See the results" : "Next card →"}
+          {sent ? "Dealingâ€¦" : last ? "See the results" : "Next card â†’"}
         </motion.button>
       ) : (
-        <p className="glass animate-pulse rounded-xl px-5 py-3 text-center text-muted-foreground">Waiting for {creator} to deal the next card…</p>
+        <p className="glass animate-pulse rounded-xl px-5 py-3 text-center text-muted-foreground">Waiting for {creator} to deal the next cardâ€¦</p>
       )}
     </div>
   );
@@ -373,7 +371,7 @@ function Rematch({ state, meId, onRematch }: { state: RoomState; meId: string; o
       {state.creatorId === meId ? (
         <button type="button" disabled={sent} onClick={() => { setSent(true); onRematch(); }}
           className="rounded-xl bg-primary px-8 py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110 disabled:opacity-60">
-          {sent ? "Setting the table…" : "Rematch: same table, new cards"}
+          {sent ? "Setting the tableâ€¦" : "Rematch: same table, new cards"}
         </button>
       ) : (
         <p className="glass rounded-xl px-5 py-3 text-sm text-muted-foreground">Want a rematch? {creator} can start one for everyone here.</p>
@@ -397,13 +395,13 @@ function MatchLedgerAccordion({ ledger }: { ledger: Array<{ round: number; playe
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
         className="flex w-full items-center justify-between font-semibold">
         <span>Turn-by-Turn Financial Ledger ({ledger.length} entries)</span>
-        <span className="text-xs text-primary">{open ? "▲ Hide" : "▼ Expand"}</span>
+        <span className="text-xs text-primary">{open ? "â–² Hide" : "â–¼ Expand"}</span>
       </button>
       {open && (
         <ul className="mt-3 max-h-60 divide-y divide-border/40 overflow-y-auto text-xs">
           {ledger.map((row, idx) => (
             <li key={idx} className="flex items-center justify-between gap-2 py-2">
-              <span><b className="text-muted-foreground">C{row.round}</b> · {row.playerName ?? row.playerId}: {row.label}</span>
+              <span><b className="text-muted-foreground">C{row.round}</b> Â· {row.playerName ?? row.playerId}: {row.label}</span>
               <b className={row.delta >= 0 ? "text-success" : "text-destructive"}>{row.delta >= 0 ? `+${row.delta}` : row.delta}</b>
             </li>
           ))}
@@ -465,11 +463,11 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
   const score = result?.score ?? meP?.score ?? 0;
   const total = result?.total ?? state.total ?? 5;
   const marks = result?.marks ?? meP?.marks ?? "";
-  const correct = result?.correct ?? (marks ? Array.from(marks).filter((m) => m === "🟩").length : (state.seen?.length ?? total) - (state.missed?.length ?? 0));
+  const correct = result?.correct ?? (marks ? Array.from(marks).filter((m) => m === "ðŸŸ©").length : (state.seen?.length ?? total) - (state.missed?.length ?? 0));
   // Use the full deck and the saved marks, so a reload mid-game doesn't shrink the meter or hide missed words.
   const deck = state.deck?.length ? state.deck : state.seen ?? [];
   const markList = Array.from(marks);
-  const missed = state.deck?.length && markList.length ? deck.filter((_, i) => markList[i] === "🟥") : state.missed ?? [];
+  const missed = state.deck?.length && markList.length ? deck.filter((_, i) => markList[i] === "ðŸŸ¥") : state.missed ?? [];
   const share = async () => {
     setSharing(true);
     try { await shareDaily(); setShared(true); toast.success("Shared in the comments! "); }
@@ -479,7 +477,7 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
   const verdict = correct === total ? "Flawless!" : correct >= total - 1 ? "So close!" : correct >= Math.ceil(total / 2) ? "Nicely done" : "Tricky ones today";
   return (
     <motion.div initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.7 }} className="mx-auto mt-6 max-w-xl px-4 pb-12 text-center">
-      <p className="text-xs uppercase tracking-[0.4em] text-muted-foreground">Tandem Daily #{state.daily}{info ? ` · ${info.date}` : ""}{archive ? " · replay" : ""}</p>
+      <p className="text-xs uppercase tracking-[0.4em] text-muted-foreground">Tandem Daily #{state.daily}{info ? ` Â· ${info.date}` : ""}{archive ? " Â· replay" : ""}</p>
       <h2 className="gold-text mt-2 font-display text-6xl font-bold">{verdict}</h2>
       <div className="glass mx-auto mt-6 rounded-3xl p-6">
         <div className="flex items-end justify-center gap-6">
@@ -488,19 +486,19 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
         </div>
         {marks && <div className="mt-4 flex justify-center"><Marks marks={marks} size="lg" /></div>}
         {archive ? (
-          <p className="mt-4 text-sm text-muted-foreground">A replay from the archive: it doesn't change your streak or the leaderboards.{info?.me?.result ? <> On the day you scored <b>{info.me.result.correct}/{info.me.result.total}</b> · <b>{info.me.result.score}</b> pts.</> : null}</p>
+          <p className="mt-4 text-sm text-muted-foreground">{state.horrorMode ? "A Horror Daily: it has its own table and no leaderboard. Finishing it keeps your streak." : "A replay from the archive: it doesn't change your streak or the leaderboards."}{info?.me?.result ? <> On the day you scored <b>{info.me.result.correct}/{info.me.result.total}</b> Â· <b>{info.me.result.score}</b> pts.</> : null}</p>
         ) : info?.me && (
           <p className="mt-4 text-lg">
-            {info.me.streak >= 1 ? <><Flame n={info.me.streak} label="streak" />{info.me.best > info.me.streak ? <span className="text-sm text-muted-foreground"> · best {info.me.best}</span> : null}</> : null}
+            {info.me.streak >= 1 ? <><Flame n={info.me.streak} label="streak" />{info.me.best > info.me.streak ? <span className="text-sm text-muted-foreground"> Â· best {info.me.best}</span> : null}</> : null}
             {info.me.rank ? <span className="ml-3 text-sm text-muted-foreground">#{info.me.rank} of {info.top.length >= 10 ? "today's players" : info.plays}</span> : null}
           </p>
         )}
         {archive ? (
-          <Link to="/daily" className="mt-5 block w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110">▶ Today's challenge</Link>
+          <Link to="/daily" className="mt-5 block w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-lg hover:brightness-110">â–¶ Today's challenge</Link>
         ) : account ? (
           <button type="button" onClick={share} disabled={sharing || shared || !!info?.me?.shared || !result}
             className="btn-shine mt-5 w-full rounded-xl bg-primary py-4 text-lg font-bold text-primary-foreground shadow-[0_10px_30px_-12px_var(--primary)] transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60">
-            {shared || info?.me?.shared ? "✓ Shared in the comments" : sharing ? "Sharing…" : !result ? "Saving your result…" : "Share my result in the comments"}
+            {shared || info?.me?.shared ? "âœ“ Shared in the comments" : sharing ? "Sharingâ€¦" : !result ? "Saving your resultâ€¦" : "Share my result in the comments"}
           </button>
         ) : (
           <button type="button" onClick={() => signIn("/daily")} className="mt-5 w-full rounded-xl border border-primary py-3 font-semibold text-primary">
@@ -512,7 +510,7 @@ function DailyFinal({ state, meId }: { state: RoomState; meId: string }) {
 
       {info && info.top.length > 0 && (
         <div className="glass mx-auto mt-6 rounded-2xl p-5 text-left">
-          <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">{archive ? `Top players on #${state.daily}` : "Today's top players"} · {info.plays} played</h3>
+          <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">{archive ? `Top players on #${state.daily}` : "Today's top players"} Â· {info.plays} played</h3>
           <ol className="space-y-1.5">
             {info.top.map((r) => (
               <li key={r.id} className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${r.id === account?.id ? "bg-primary/20 ring-1 ring-primary" : "bg-secondary/50"}`}>
@@ -555,7 +553,7 @@ function DailyCardStat({ day, round, relation }: { day: number; round: number; r
   const right = percent(stat.right, stat.n), trap = percent(stat.trap, stat.n);
   return (
     <motion.p initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="glass relative z-20 mx-auto mb-4 w-fit max-w-xl rounded-full px-5 py-2 text-center text-sm">
-      <b>{right}%</b> of today's players got this right{relation !== "true" && trap ? <> · <b>{trap}%</b> fell for the trap</> : null}
+      <b>{right}%</b> of today's players got this right{relation !== "true" && trap ? <> Â· <b>{trap}%</b> fell for the trap</> : null}
     </motion.p>
   );
 }
@@ -564,7 +562,7 @@ function DailyCardStat({ day, round, relation }: { day: number; round: number; r
 function DailyCards({ deck, marks, stats }: { deck: Word[]; marks: string[]; stats: CardStat[] }) {
   return (
     <div className="glass mx-auto mt-6 rounded-2xl p-5 text-left">
-      <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">The cards · how everyone did</h3>
+      <h3 className="mb-3 text-xs uppercase tracking-[0.3em] text-muted-foreground">The cards Â· how everyone did</h3>
       <ol className="space-y-3">
         {deck.map((w, i) => {
           const st = stats[i], right = st ? percent(st.right, st.n) : null, trap = st ? percent(st.trap, st.n) : null;
@@ -573,9 +571,9 @@ function DailyCards({ deck, marks, stats }: { deck: Word[]; marks: string[]; sta
               <span className="mt-2 shrink-0">{marks[i] ? <Marks marks={marks[i]!} size="md" animate={false} /> : <span className="block h-5 w-5 rounded-md bg-secondary" />}</span>
               <span className="shrink-0 whitespace-nowrap font-['Noto_Serif_JP'] text-2xl font-semibold">{w.form}</span>
               <span className="min-w-0 text-sm">
-                <b>JP</b> {w.ja} · <b>ZH</b> {w.zh} <span className="text-muted-foreground">· {RELATION_LABEL[w.relation as keyof typeof RELATION_LABEL] ?? w.relation}</span>
+                <b>JP</b> {w.ja} Â· <b>ZH</b> {w.zh} <span className="text-muted-foreground">Â· {RELATION_LABEL[w.relation as keyof typeof RELATION_LABEL] ?? w.relation}</span>
                 {w.by && <span className="block text-xs text-primary">Community word of the day by u/{w.by}</span>}
-                {right !== null && <span className="block text-xs text-muted-foreground">{right}% got it right{w.relation !== "true" && trap ? ` · ${trap}% fell for the trap` : ""}</span>}
+                {right !== null && <span className="block text-xs text-muted-foreground">{right}% got it right{w.relation !== "true" && trap ? ` Â· ${trap}% fell for the trap` : ""}</span>}
               </span>
             </li>
           );
@@ -598,7 +596,7 @@ function StreakBoard({ rows, meId }: { rows: { rank: number; id: string; usernam
               {r.avatar_url ? <img src={r.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full bg-secondary object-cover" /> : <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/30 text-xs font-bold">{r.username.slice(0, 1).toUpperCase()}</span>}
               <span className="truncate">u/{r.username}</span>
             </span>
-            <span className="shrink-0 text-right"><b>{r.best} {r.best === 1 ? "day" : "days"}</b>{r.current > 0 && r.current < r.best ? <span className="text-xs text-muted-foreground"> · now {r.current}</span> : null}</span>
+            <span className="shrink-0 text-right"><b>{r.best} {r.best === 1 ? "day" : "days"}</b>{r.current > 0 && r.current < r.best ? <span className="text-xs text-muted-foreground"> Â· now {r.current}</span> : null}</span>
           </li>
         ))}
       </ol>
@@ -628,7 +626,7 @@ function SimilarityMeter({ seen }: { seen: { kind?: string; relation: string }[]
 function Notice({ title, body, link, spinner }: { title: string; body: string; link?: boolean; spinner?: boolean }) {
   return (
     <div className="glass mx-auto mt-20 max-w-md rounded-3xl p-8 text-center">
-      {spinner && <div className="mb-4 flex justify-center"><Spinner label="Connecting…" /></div>}
+      {spinner && <div className="mb-4 flex justify-center"><Spinner label="Connectingâ€¦" /></div>}
       <h2 className="text-3xl font-bold">{title}</h2>
       <p className="mt-3 text-muted-foreground">{body}</p>
       {link && <Link to="/" className="mt-6 inline-block rounded-xl bg-primary px-6 py-3 font-bold text-primary-foreground">Back to the lobby</Link>}
@@ -680,10 +678,10 @@ function RulesButton() {
 
 function CopyLink({ code }: { code: string }) {
   const copy = async () => {
-    try { await showShareSheet({ data: code, title: "Join my Tandem game", text: `Join my Tandem game — room code: ${code}` }); }
+    try { await showShareSheet({ data: code, title: "Join my Tandem game", text: `Join my Tandem game â€” room code: ${code}` }); }
     catch { toast(`Room code: ${code}`); }
   };
-  return <button type="button" onClick={copy} className="mt-4 rounded-lg border border-input px-4 py-2 text-sm text-foreground transition-colors hover:bg-secondary">Copy invite link</button>;
+  return <KitButton variant="plank" icon="chat" name="Copy invite link" testId="copy-invite" onClick={() => void copy()}>Invite</KitButton>;
 }
 
 /** The words that tricked this player in this game; signed-in players can practice them. */
@@ -725,7 +723,7 @@ function PracticeSummary({ state, mine }: { state: RoomState; mine: boolean }) {
         {" "}The other cards were neighbors: the same kind of word, often sharing a character.
       </p>
       {mastered.length > 0 ? (
-        <p className="mt-2 text-sm text-success">✓ Mastered and off your list: <span className="font-['Noto_Serif_JP'] text-base">{mastered.join("、")}</span></p>
+        <p className="mt-2 text-sm text-success">âœ“ Mastered and off your list: <span className="font-['Noto_Serif_JP'] text-base">{mastered.join("ã€")}</span></p>
       ) : (
         <p className="mt-2 text-sm text-muted-foreground">Get a trap word right {MASTER_AFTER} practice games in a row to take it off your list.</p>
       )}
@@ -751,7 +749,7 @@ function TrapWords({ missed, isPractice = false }: { missed: Word[]; isPractice?
         {missed.map((w) => (
           <li key={w.id} className="flex items-baseline gap-3">
             <span className="shrink-0 whitespace-nowrap font-['Noto_Serif_JP'] text-2xl font-semibold">{w.form}</span>
-            <span className="min-w-0 text-sm"><b>JP</b> {w.ja} · <b>ZH</b> {w.zh}</span>
+            <span className="min-w-0 text-sm"><b>JP</b> {w.ja} Â· <b>ZH</b> {w.zh}</span>
           </li>
         ))}
       </ul>
@@ -759,7 +757,7 @@ function TrapWords({ missed, isPractice = false }: { missed: Word[]; isPractice?
         {me ? (
           <>
             <span className="text-muted-foreground">Saved to your trap list.</span>
-            <button onClick={practice} disabled={busy} className="rounded-lg bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50">{busy ? "Dealing…" : isPractice ? "Practice again" : "Practice my traps"}</button>
+            <button onClick={practice} disabled={busy} className="rounded-lg bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50">{busy ? "Dealingâ€¦" : isPractice ? "Practice again" : "Practice my traps"}</button>
             <Link to="/me" className="underline">See all</Link>
           </>
         ) : (

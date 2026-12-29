@@ -381,7 +381,7 @@
   clip-path: polygon(7% 0, 100% 4%, 97% 24%, 100% 46%, 96% 70%, 99% 100%, 0 96%, 3% 74%, 0 50%, 4% 26%); }
 [data-skin="horror"] .kb-tag::before { display: none; }
 [data-skin="horror"] .kb-tag .kb-letter { color: #f1ece2; opacity: .85; left: 22px; top: 50%; margin-top: -8px; font-size: 14px; }
-[data-skin="horror"] .kb-tag.is-on { background: linear-gradient(180deg, #e02029, #a0101a); box-shadow: none; padding-right: 8px; margin-right: -10px; }
+[data-skin="horror"] .kb-tag.is-on { background: linear-gradient(180deg, #e02029, #a0101a); box-shadow: none; padding-right: 8px; }
 [data-skin="horror"] .kb-tag:active:not(.is-grey) { transform: translateX(4px); filter: var(--scratch) brightness(.7); background: linear-gradient(180deg, #c2171f, #8c0e14); }
 [data-skin="horror"] .kb-wrap-block { filter: none; }
 [data-skin="horror"] .kb-plank { border-radius: 0; color: #e8dccb; background: repeating-linear-gradient(88deg, rgba(0,0,0,.35) 0 1px, transparent 1px 8px), linear-gradient(180deg, #4a3322, #2a1a0f); box-shadow: none;
@@ -572,13 +572,13 @@
 .home-stage { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 112px; gap: 6px; }
 .home-menu { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
 .home-row { position: relative; min-height: 56px; display: flex; align-items: center; }
-.home-ribbon { transition: width .2s ease; }
-@media (prefers-reduced-motion: reduce) { .home-ribbon { transition: none; } }
+.home-ribbon { width: 180px; }
+.home-horror { min-height: 44px; display: flex; align-items: center; padding-left: 6px; }
 .home-ribbon .kb-tag { min-height: 52px; font-size: 15px; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; }
 .home-play { position: absolute; left: 190px; top: 50%; transform: translateY(-50%); z-index: 3; }
 .home-door { min-height: 0; display: flex; align-items: flex-end; justify-content: center; }
 .home-art { width: 100%; height: 100%; max-height: 100%; }
-.home-panel { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.home-panel { padding: 10px; display: flex; flex-direction: column; gap: 8px; height: 212px; overflow: hidden; }
 .home-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
 .home-dirs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .home-dirs .kb-wrap-block { width: 100%; }
@@ -655,7 +655,7 @@
    Stage 4: Horror Mode. The light, tint and scares are drawn BEHIND the table,
    so the word and the answers are never darkened or covered.
    ====================================================================== */
-.tbl-shell > * { position: relative; z-index: 1; }
+.tbl-shell > .tbl-col-main, .tbl-shell > .tbl-side { position: relative; z-index: 1; }
 .tbl-shell > .hz-dark, .tbl-shell > .hz-tint, .tbl-shell > .hz-scare { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
 .tbl-card { z-index: 3; }
 .tbl-abil { position: relative; }
@@ -692,3 +692,16 @@
 [data-skin="horror"] .tbl-status { min-height: 64px; padding: 0 128px; align-content: center; }
 
 [data-skin="horror"] .home-title { text-shadow: 2px 1px 0 #3a0306; }
+
+/* ---- Waiting room, in the kit look of the table ---- */
+.wait-room { position: relative; z-index: 2; width: min(100%, 420px); margin: 0 auto; padding: 28px 16px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; color: #f4ead0; }
+.wait-title { margin: 0; font: 700 32px/1.1 Georgia, serif; color: #e2c36d; text-shadow: 0 2px 0 #3d2410; }
+.wait-code { margin: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; opacity: .9; }
+.wait-code b { font: 700 30px/1.1 Georgia, serif; letter-spacing: .3em; padding-left: .3em; color: #f4ead0; }
+.wait-seats { list-style: none; margin: 0; padding: 10px; width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wait-seat { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 10px 12px; text-align: left; font-size: 14px; background: rgba(0,0,0,.14); box-shadow: inset 0 0 0 1px rgba(90,60,20,.45); border-radius: 2px; }
+.wait-seat.is-away { opacity: .5; }
+.wait-note { margin: 0; }
+[data-skin="horror"] .wait-title { font-family: "Segoe Script", "Brush Script MT", "Bradley Hand", cursive; color: #e01414; text-shadow: 2px 1px 0 #3a0306; transform: rotate(-3deg); filter: url(#kit-scratch); }
+[data-skin="horror"] .wait-code b { color: #e8dccb; }
+[data-skin="horror"] .wait-seat { background: #0b0707; box-shadow: inset 0 0 0 1px #55320f; border-radius: 0; }

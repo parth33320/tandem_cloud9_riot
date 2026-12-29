@@ -115,7 +115,9 @@ async function getStreak(uid: string, today: number): Promise<Streak> {
 }
 
 /** Saves a logged-in player's daily result once: leaderboard, streak and flair. Returns false if already saved. */
-export async function recordDaily(acc: Account, n: number, r: { score: number; correct: number; marks: string; dir: string }): Promise<boolean> {
+export async function recordDaily(acc: Account, n: number, r: { score: number; correct: number; marks: string; dir: string }, horror = false): Promise<boolean> {
+  // A Horror Daily only keeps the streak alive. Its score, marks and play count stay off the normal boards.
+  if (horror) return bumpStreak(acc, n);
   const result: DailyResult = {
     username: acc.username, avatar_url: acc.avatar_url, score: Math.max(0, r.score), correct: r.correct, total: DAILY_CARDS,
     marks: r.marks, dir: r.dir, at: new Date().toISOString(),
@@ -125,6 +127,11 @@ export async function recordDaily(acc: Account, n: number, r: { score: number; c
   if (!fresh) return false;
   await redis.zAdd(lbKey(n), { member: acc.id, score: result.score });
   await redis.incrBy(`daily:${n}:plays`, 1);
+  await bumpStreak(acc, n);
+  return true;
+}
+/** Counts today toward the daily streak (once per day, whichever Daily was played first). */
+async function bumpStreak(acc: Account, n: number): Promise<boolean> {
   const old = parse<Streak>(await redis.hGet('streaks', acc.id)) ?? { last: 0, count: 0, best: 0 };
   const count = old.last === n ? old.count : old.last === n - 1 ? old.count + 1 : 1;
   const streak: Streak = { last: n, count, best: Math.max(old.best, count) };

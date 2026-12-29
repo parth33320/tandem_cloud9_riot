@@ -15,7 +15,7 @@ async function createHorrorRoom(a: Page, b: Page): Promise<string> {
   await a.getByRole('switch', { name: /horror/i }).click();
   await expect(a.locator('main[data-skin="horror"]')).toBeVisible();
   await a.getByRole('button', { name: /create room/i }).click();
-  await expect(a.getByText(/Share code/)).toBeVisible({ timeout: 20_000 });
+  await expect(a.getByTestId('waiting-room')).toBeVisible({ timeout: 20_000 });
   const code = /Room ([A-Z0-9]+)/.exec(await a.locator('body').innerText())![1]!;
   await b.goto('/');
   await b.getByTestId('menu-friends').click();

@@ -37,9 +37,9 @@ export function playerId(): string {
 }
 
 /** Opens today's table for this player and returns its room code (the same code all day). */
-export async function openDaily(name: string, dir: Direction, day?: number): Promise<string> {
+export async function openDaily(name: string, dir: Direction, day?: number, horrorMode = false): Promise<string> {
   const id = playerId();
-  const { code } = await api<{ code: string }>("/rooms/daily", { method: "POST", body: { playerId: id, name, dir, day } });
+  const { code } = await api<{ code: string }>("/rooms/daily", { method: "POST", body: { playerId: id, name, dir, day, horrorMode } });
   // The room page reuses this seat, so the table knows it's you.
   try { localStorage.setItem(`tandem-seat-${code}`, JSON.stringify({ id, name })); } catch {}
   return code;
