@@ -296,3 +296,46 @@ test('The catch ring moves in 2D over the whole card; over the answer rows it ne
     expect(bb.y + bb.height / 2).toBeLessThanOrEqual(line.y + line.height / 2 + 2);
   }
 });
+
+test('every button explains itself on hover and keyboard focus; top bar tips open below; the timer says REVEAL or READING', async ({ page }) => {
+  await open(page, 'normal');
+  await page.getByTestId('ability-eliminate').hover();
+  await expect(page.locator('.kb-tip')).toContainText('Eliminate: Remove two wrong answers');
+  const settings = page.getByTestId('settings-btn');
+  await settings.hover();
+  const tip = page.locator('.kb-tip');
+  await expect(tip).toContainText('Settings');
+  const t = (await tip.boundingBox())!, b = (await settings.boundingBox())!;
+  expect(t.y, 'below the button, never off the top of the screen').toBeGreaterThan(b.y + b.height - 1);
+  expect(Number(await tip.evaluate((e) => getComputedStyle(e).zIndex))).toBeGreaterThanOrEqual(200);
+  await page.mouse.move(5, 600);
+  await expect(page.locator('.kb-tip')).toHaveCount(0);
+  // keyboard focus
+  await page.getByTestId('ability-category').focus();
+  await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+  await expect(page.locator('.kb-tip')).toContainText('Category');
+  // answer rows show their own text and no hover tip (blur first: keyboard focus keeps its tip)
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.getByTestId('answer-row-0').hover();
+  await expect(page.locator('.kb-tip')).toHaveCount(0);
+  await open(page, 'reveal', '&rs=8');
+  await expect(page.getByTestId('timer-reveal')).toContainText('REVEAL');
+  await expect(page.getByTestId('timer-reveal')).toHaveAttribute('title', /clock paused/);
+});
+
+test('ink lands on the answers: inside the rows, blobs over all four options on a phone, taps still go through, gone after 4 s', async ({ page }) => {
+  await open(page, 'ink');
+  const ink = page.getByTestId('ink-splat');
+  await expect(ink).toBeVisible();
+  expect(await ink.evaluate((e) => !!e.closest('[data-testid="answer-rows"]')), 'the splat sits in the answer rows').toBe(true);
+  await expect(ink).toHaveCSS('pointer-events', 'none');
+  const blobs = await ink.locator('span:not(.tbl-ink-by)').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, w: r.width, h: r.height })));
+  expect(blobs.length).toBeGreaterThanOrEqual(10);
+  for (let i = 0; i < 4; i++) {
+    const row = (await page.getByTestId(`answer-row-${i}`).boundingBox())!;
+    const hit = blobs.filter((b) => b.y < row.y + row.height * 0.75 && b.y + b.h > row.y + row.height * 0.25 && b.x < row.x + row.width * 0.8 && b.x + b.w > row.x + row.width * 0.2);
+    expect(hit.length, `row ${'ABCD'[i]} is splattered`).toBeGreaterThanOrEqual(1);
+  }
+  await page.getByTestId('answer-row-3').click();
+  expect((await calls(page)).some((c) => c[0] === 'choose' && c[1] === 3), 'taps pass through the ink').toBe(true);
+});

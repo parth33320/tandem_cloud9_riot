@@ -9,7 +9,7 @@ import {
   type Ink, type Player, type Reaction, type RoomState, type Fx,
 } from "@/lib/room";
 import { HINT_COST, ITEM_COST, pointsFor, streakBonus, type HintKind } from "@/lib/hints";
-import { PERK_INFO, VOTE_PERKS, FATE_PERKS, perkInfo } from "./perks";
+import { PERK_INFO, PERK_WHAT, VOTE_PERKS, FATE_PERKS, perkInfo } from "./perks";
 import { playHeartbeat } from "@/utils/soundEffects.js";
 import { HorrorLayer } from "@/components/horror/HorrorLayer";
 import { EdgeBreaches, LanternHud, RailFace } from "@/components/horror/Breaches";
@@ -396,9 +396,10 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
         })}
       </div>
       <div className="tbl-line" aria-hidden="true" />
-      {ink && !reveal && <InkSplat ink={ink} />}
       <div ref={rowsRef} className={`tbl-rows ${reveal ? "" : "is-q"}`} data-testid="answer-rows">
         {reveal ? <ResultRows state={state} meP={meP} /> : spectator ? <SpectatorPicks state={state} /> : <Answers {...props} drag={drag} />}
+        {/* Ink lands on the answers themselves (taps pass straight through, gone after 4 s) */}
+        {ink && !reveal && <InkSplat ink={ink} />}
         {/* Dark-Room Recall: the answers sit in shadow except where the lantern ring lights them. Taps still pass through. */}
         {props.h.darkRoom && !spectator && <div aria-hidden="true" data-testid="hz-darkroom" className="hz-darkroom" />}
       </div>
@@ -420,7 +421,14 @@ function useRaf(on: boolean) {
 
 /** Ink stays 4 seconds, you can see it, and taps pass straight through. It never locks a button. */
 function InkSplat({ ink }: { ink: NonNullable<Ink> }) {
-  const blobs = [[16, 28, 34], [42, 52, 40], [72, 26, 34], [86, 64, 30], [28, 78, 28], [58, 14, 24]] as const;
+  // [x %, y %, size % of the width]: three per answer band (12.5, 37.5, 62.5, 87.5 percent down), plus a few strays
+  const blobs = [
+    [18, 12, 22], [50, 14, 26], [80, 11, 20],
+    [26, 38, 24], [60, 36, 28], [88, 40, 18],
+    [14, 63, 20], [46, 62, 26], [76, 64, 24],
+    [30, 88, 22], [62, 87, 26], [90, 86, 16],
+    [38, 25, 12], [70, 50, 12], [22, 75, 12],
+  ] as const;
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="tbl-ink" aria-live="polite" data-testid="ink-splat">
       {blobs.map(([x, y, sz], i) => (
@@ -526,7 +534,7 @@ function RecallTiles({ assembly, disabled, onSubmit }: { assembly: { targetLengt
         {Array.from({ length: assembly.targetLength }).map((_, i) => (
           <span key={i} className={`tbl-slot ${picked[i] !== undefined ? "is-full" : ""}`}>{picked[i] !== undefined ? assembly.tiles[picked[i]!] : ""}</span>
         ))}
-        <KitButton icon="close" name="Undo" size={44} disabled={disabled || !picked.length} onClick={() => setPicked((p) => p.slice(0, -1))} />
+        <KitButton icon="close" name="Undo" description="Take back the last tile" size={44} disabled={disabled || !picked.length} onClick={() => setPicked((p) => p.slice(0, -1))} />
       </div>
       <div className="tbl-tiles" style={{ gridTemplateColumns: `repeat(${cols}, minmax(44px, 1fr))` }}>
         {assembly.tiles.map((tile, idx) => (
@@ -625,15 +633,15 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
           <span className="tbl-perk" data-testid="perk-chip"><Icon name={perkInfo(activePerk).icon} size={16} />{perkInfo(activePerk).name}
             {plan?.target ? <span className="tbl-small" data-testid="perk-target"> to {plan.target.name}</span> : null}
             {plan && (
-              <KitButton testId="use-perk" icon={perkInfo(activePerk).icon} name={`Use ${perkInfo(activePerk).name}`} size={44}
+              <KitButton testId="use-perk" icon={perkInfo(activePerk).icon} name={`Use ${perkInfo(activePerk).name}`} description={PERK_WHAT[activePerk] ?? "Use the perk you won"} size={44}
                 disabled={!plan.target} reason={plan.reason ?? "Nobody to use it on"} onClick={props.onUsePerk} />
             )}
           </span>
         )}
-        {isRecall && !answered && <KitButton variant="plank" name="Double down" className="tbl-mini" on={!!meP.hasVow2Active} onClick={() => props.onToggleVow2(!meP.hasVow2Active)}>{meP.hasVow2Active ? "Vow on" : "Double down"}</KitButton>}
-        {!solo && !ocLocked && <KitButton variant="plank" name="All in" className="tbl-mini" on={!!meP.hasVow3AllIn} onClick={() => props.onToggleVow3(!meP.hasVow3AllIn)}>{meP.hasVow3AllIn ? "All in on" : "All in"}</KitButton>}
+        {isRecall && !answered && <KitButton variant="plank" name="Double down" description="Vow to use no lifelines: +80 instead of +40 if right" className="tbl-mini" on={!!meP.hasVow2Active} onClick={() => props.onToggleVow2(!meP.hasVow2Active)}>{meP.hasVow2Active ? "Vow on" : "Double down"}</KitButton>}
+        {!solo && !ocLocked && <KitButton variant="plank" name="All in" description="Bet on Overclock: survive it for +0.5x next card" className="tbl-mini" on={!!meP.hasVow3AllIn} onClick={() => props.onToggleVow3(!meP.hasVow3AllIn)}>{meP.hasVow3AllIn ? "All in on" : "All in"}</KitButton>}
         {killer && <TeamUp killer={killer} joined={joined} onJoin={props.onJoinKiller} />}
-        {letItHit && <KitButton variant="plank" name="Let it hit" className="tbl-mini" onClick={() => props.onRespondLetItHit(true)}>Let it hit +{letItHit.netGain}</KitButton>}
+        {letItHit && <KitButton variant="plank" name="Let it hit" description="Take the steal and keep the points shown" className="tbl-mini" onClick={() => props.onRespondLetItHit(true)}>Let it hit +{letItHit.netGain}</KitButton>}
       </div>
     </div>
   );
@@ -667,7 +675,7 @@ function RevealPanel(props: TableProps & { meP: Player; ranked: Player[]; open: 
       <StandList state={state} meId={meId} ranked={ranked} limit={4} fx={props.fx} />
       {props.extra}
       <div className="tbl-actions">
-        <KitButton testId="full-list-btn" icon="list" name="Full standings" size={44} onClick={() => open("full")} />
+        <KitButton testId="full-list-btn" icon="list" name="Full standings" description="Everyone's score and rank" size={44} onClick={() => open("full")} />
         {!solo && beat2 && <KitButton testId="votes-btn" description={"Vote on which perks show up in the next spin"} icon="spin" name="Reveal votes" size={44} badge={voteLeft} onClick={() => open("votes")} />}
         {state.killer?.active && <TeamUp killer={state.killer} joined={state.killer.helpers.includes(meId)} onJoin={props.onJoinKiller} />}
         {!solo && beat2 && <KitButton testId="lock-btn" description={"Choose who your perks and bombs go to"} icon="cursor" name={lockName ? `Lock on: ${lockName}` : "Lock on"} size={44} on={!!lock} onClick={() => open("lock")} />}
@@ -703,7 +711,7 @@ function TargetSheet({ open, onClose, title, state, meP, ranked, mode, onPick }:
     <Sheet open={open} onClose={onClose} title={title} testId={`${mode}-sheet`}>
       <div className="tbl-targets">
         {mode === "bomb" && (
-          <KitButton variant="plank" icon="bomb" name="Default target" testId="target-default" disabled={!state.mine?.defaultTarget} reason="Nobody can be hit" onClick={() => onPick("")}>
+          <KitButton variant="plank" icon="bomb" name="Default target" description="The best ranked player who can be hit" testId="target-default" disabled={!state.mine?.defaultTarget} reason="Nobody can be hit" onClick={() => onPick("")}>
             {state.mine?.defaultTarget ? `Default: ${state.mine.defaultTarget.name}` : "Default: nobody"}
           </KitButton>
         )}
@@ -717,7 +725,7 @@ function TargetSheet({ open, onClose, title, state, meP, ranked, mode, onPick }:
           </KitButton>
         ))}
         {mode === "lock" && state.stickyLockOn?.[meP.id] && (
-          <KitButton variant="plank" name="Clear lock on" onClick={() => { onPick(""); }}>Clear</KitButton>
+          <KitButton variant="plank" name="Clear lock on" description="Go back to the default target" onClick={() => { onPick(""); }}>Clear</KitButton>
         )}
       </div>
     </Sheet>
@@ -743,8 +751,8 @@ function VotesSheet({ open, onClose, state, meId, onVote }: { open: boolean; onC
             <div key={perk} className="tbl-vote-row" data-testid={`vote-${perk}`}>
               <Icon name={info.icon} size={22} />
               <span className="tbl-vote-name">{info.name}<small data-testid={`vote-text-${perk}`}>{n} of {cap}, {leftAll} left</small></span>
-              <KitButton icon="close" name={`Remove a vote from ${info.name}`} size={44} disabled={n <= 0} reason="No votes here" onClick={() => onVote(perk, -1)} />
-              <KitButton icon="check" name={`Add a vote to ${info.name}`} size={44} disabled={leftAll <= 0 || n >= cap} reason={leftAll <= 0 ? "No votes left" : "Most for this perk"} onClick={() => onVote(perk, 1)} />
+              <KitButton icon="close" name={`Remove a vote from ${info.name}`} description={PERK_WHAT[perk]} size={44} disabled={n <= 0} reason="No votes here" onClick={() => onVote(perk, -1)} />
+              <KitButton icon="check" name={`Add a vote to ${info.name}`} description={PERK_WHAT[perk]} size={44} disabled={leftAll <= 0 || n >= cap} reason={leftAll <= 0 ? "No votes left" : "Most for this perk"} onClick={() => onVote(perk, 1)} />
               {tally > 0 && <span className="tbl-tally" title="Votes from the table"><Icon name="teamup" size={14} />{tally}</span>}
             </div>
           );
@@ -759,7 +767,7 @@ function FateSheet({ open, onClose, onPick }: { open: boolean; onClose: () => vo
     <Sheet open={open} onClose={onClose} title="Seal everyone's fate" testId="fate-sheet">
       <div className="tbl-targets">
         {FATE_PERKS.map((perk) => (
-          <KitButton key={perk} variant="plank" icon={perkInfo(perk).icon} name={perkInfo(perk).name} onClick={() => onPick(perk)}>{perkInfo(perk).name}</KitButton>
+          <KitButton key={perk} variant="plank" icon={perkInfo(perk).icon} name={perkInfo(perk).name} description={PERK_WHAT[perk]} onClick={() => onPick(perk)}>{perkInfo(perk).name}</KitButton>
         ))}
       </div>
     </Sheet>
@@ -780,7 +788,7 @@ function ChatBody({ chat, onSend, disabled }: { chat: RoomState["chat"]; onSend:
       </div>
       <form onSubmit={(e) => { e.preventDefault(); if (msg.trim()) { onSend(msg.trim()); setMsg(""); } }} className="tbl-chat-form">
         <input value={msg} maxLength={300} onChange={(e) => setMsg(e.target.value)} placeholder="Message" aria-label="Message" data-testid="chat-input" />
-        <KitButton icon="next" name="Send" size={44} onClick={() => { if (msg.trim()) { onSend(msg.trim()); setMsg(""); } }} />
+        <KitButton icon="next" name="Send" description="Send your message to the table" size={44} onClick={() => { if (msg.trim()) { onSend(msg.trim()); setMsg(""); } }} />
       </form>
     </div>
   );
@@ -792,7 +800,7 @@ export function LobbyTools({ state, onSend }: { state: RoomState; reactions?: Re
   return (
     <>
       <div className="tbl-lobby">
-        <KitButton testId="lobby-chat" icon="chat" name="Chat" size={44} badge={state.chat.length > 0 ? state.chat.length : undefined} onClick={() => setSheet("chat")} />
+        <KitButton testId="lobby-chat" icon="chat" name="Chat" description="Table chat" size={44} badge={state.chat.length > 0 ? state.chat.length : undefined} onClick={() => setSheet("chat")} />
       </div>
       <Sheet open={sheet === "chat"} onClose={() => setSheet(null)} title="Chat" testId="chat-sheet"><ChatBody chat={state.chat} onSend={onSend} /></Sheet>
     </>
@@ -828,7 +836,7 @@ function FxMarks({ fx, id, players }: { fx: Fx[]; id: string; players: Player[] 
 /** The one Team Up button. It exists only while the Killer Bot is at the table. One tap joins; three helpers defeat it. */
 function TeamUp({ killer, joined, onJoin }: { killer: NonNullable<RoomState["killer"]>; joined: boolean; onJoin: () => void }) {
   return (
-    <KitButton testId="team-up" icon="teamup" name="Team up against the Killer Bot" size={44} badge={`${killer.hits}/${killer.need}`}
+    <KitButton testId="team-up" icon="teamup" name="Team up against the Killer Bot" description="Three helpers beat it and share what it took" size={44} badge={`${killer.hits}/${killer.need}`}
       on={joined} disabled={joined} reason="You are on the team" onClick={onJoin} />
   );
 }

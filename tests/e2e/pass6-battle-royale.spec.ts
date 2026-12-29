@@ -1,16 +1,17 @@
 import { test } from '@playwright/test';
-
 /**
- * Pass 6 end-to-end checks that cannot run yet.
+ * Pass 6 end-to-end checks that are not run, and why (audited).
  *
- * The old versions of these tests mocked an API shape the app no longer uses and clicked controls that no longer
- * exist, so they could not pass (one also had an invalid regular expression at line 394, /+155/, which stopped
- * the whole file from loading; it is /\+155/ now). The two that the Stage 1 screen covers moved to
- * table-states.spec.ts (Auto-Vow HOLD, Recall tiles). The rest are listed here so they are not forgotten:
- * - Horror Mode (hatches, lantern, blackout, Reveal pause) was rebuilt in Stage 4; its tests are horror.spec.ts and horror.real.spec.ts.
- * - The Final screen ledger and the host tone need a full ten-card game on the real server.
+ * - Voice host modulation: was a placeholder. It is covered now by tests/host.test.ts (horror prosody ranges,
+ *   DJ callouts, the card line) and tests/e2e/host.real.spec.ts (what the host says on the real server, read
+ *   from window.__tandemSpoken, and the "Read card aloud" switch). The placeholder was removed.
+ * - Final screen ledger: the ledger's DATA is covered by tests/killer.test.ts (Killer Bot entries) and
+ *   tests/pass6-full-match-sim.test.mjs (a full simulated match). Only the expandable accordion on the Final
+ *   screen (MatchLedgerAccordion in src/client/routes/room.$code.tsx) is not checked in a browser: reaching
+ *   the Final screen needs a full ten-card game on the real server (about five minutes per run), which is too
+ *   slow for the suite. It stays skipped until there is a fast way to reach the Final screen (for example a
+ *   test harness page for the Final screen).
  */
-test.describe('Pass 6 (waiting for their stage)', () => {
-  test.fixme('Final screen: turn-by-turn financial ledger expands, host tone persists (needs a full real game)', async () => {});
-  test.fixme('Voice host modulation (needs the spoken host to be checked on a real device)', async () => {});
+test.describe('Pass 6 (not run: see the note above)', () => {
+  test.fixme('Final screen: the turn-by-turn ledger accordion expands (needs a full ten-card real game)', async () => {});
 });

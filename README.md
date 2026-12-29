@@ -21,6 +21,8 @@ The dev server has no hot reload. After pulling changes, restart `npm run dev` a
 
 Test runs are silent: the Playwright browser is muted, and the app skips the spoken host voice when a test drives the browser.
 
+Working on the code? Read [AGENTS.md](AGENTS.md) first: it has the testing policy (fast checks, targeted Playwright specs, when to run the full suite) and the rules that must not break.
+
 No keys or database addresses live in this repo. Optional services (for example the Gemini key used when adding community words) are set through environment settings, never in files.
 
 ---
