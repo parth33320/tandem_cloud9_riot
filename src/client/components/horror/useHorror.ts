@@ -29,6 +29,12 @@ export type Horror = {
   threatEdge: HorrorEdge | null;
   /** Which hole (0..width-1) on that edge hides the monster (eyes show only when lit by the lantern ring). */
   threatSlot: number | null;
+  /** The lantern has lit it: ms left to strike before it scurries (null = not spotted yet). */
+  graceLeftMs: number | null;
+  /** When it last scurried to another hole (server time; used to spot changes). */
+  scurriedAt: number;
+  /** The room is dark (low oil, blackout or a Dark-Room card): breaches fade to their red rims and props. */
+  dark: boolean;
   /** 0..1: how far through its linger time it is. */
   rise: number;
   /** A late nervous glance toward it (behind and average players only), or null. */
@@ -132,6 +138,9 @@ export function useHorror(state: RoomState, noFlash: boolean): Horror {
     threat,
     threatEdge: threat ? (hz?.threatEdge ?? null) : null,
     threatSlot: threat ? (hz?.threatSlot ?? 0) : null,
+    graceLeftMs: threat ? (hz?.graceLeftMs ?? null) : null,
+    scurriedAt: hz?.scurriedAt ?? 0,
+    dark: on && (oil < 40 || blackout || (isRecall && state.phase === "question")),
     rise,
     glance: threat ? hz?.glance ?? null : null,
     scareAt, scaring, lungeAt: hz?.lungeAt ?? 0, lungeEdge: hz?.lungeEdge ?? null, lunging,

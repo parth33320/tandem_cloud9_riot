@@ -54,6 +54,53 @@ export function dealWord(w: Word, pool: Word[], n: number): RoundContent {
   return { word: { ...w, kind: "falseFriend" }, ...ja, zh };
 }
 
+/**
+ * Reverse Recall (recallKind "cjkChoice"): an English sentence with the meaning blanked out is the prompt, and the
+ * four choices are CJK words in the language being guessed (Japanese forms in the top-level set, Chinese forms in
+ * `zh`). No English on the buttons: the player has to recognise the characters. The target is a word already seen
+ * earlier in this game, and only one with real clue sentences (never a placeholder).
+ */
+export type ReverseRecall = RoundContent & { recallKind: "cjkChoice"; prompt: string; zh: OptionSet & { prompt: string } };
+const CJK = /^[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff々〆ヶー]+$/;
+/** A clue sentence that really blanks the word out (and is not a placeholder like "the target word"). */
+export function realClue(s: string | undefined | null): s is string {
+  return !!s && s.includes("_____") && !/the target (word|meaning)/i.test(s) && s.replace("_____", "").trim().length > 8;
+}
+/** Words that can be a Reverse Recall: seen earlier, with real clues in both languages and pure CJK forms. */
+export function reverseEligible(seen: Word[]): Word[] {
+  return seen.filter((w) => realClue(w.clues?.[0]) && realClue(w.clues?.[1]) && CJK.test(w.form) && CJK.test(w.zhForm || w.form));
+}
+function cjkOptions(answer: string, form: (w: Word) => string, prefer: Word[], rest: Word[], n: number, salt: string): OptionSet {
+  const picks: string[] = [];
+  const take = (list: Word[]) => {
+    for (const w of list) {
+      if (picks.length >= 3) return;
+      const f = form(w);
+      if (f && f !== answer && CJK.test(f) && !picks.includes(f)) picks.push(f);
+    }
+  };
+  take(prefer);
+  // the rest of the deck, in a seeded order, so every card has four distinct choices in the same script
+  const k = hash(`${n}-${salt}-r`);
+  take(rest.map((w, i) => ({ w, o: (Math.imul(i + 1, 2654435761) ^ k) >>> 0 })).sort((a, b) => a.o - b.o).map((x) => x.w));
+  const correct = hash(`${n}-${salt}-c`) % 4;
+  const options = [...picks];
+  options.splice(correct, 0, answer);
+  return { options, correct, drop: pickDrop(correct, hash(`${n}-${salt}-e`)) };
+}
+/** The Reverse Recall card for `target` (seen earlier). Distractors prefer other words seen this game, then the deck. */
+export function dealReverseRecall(target: Word, seenOthers: Word[], pool: Word[], n: number): ReverseRecall {
+  const others = seenOthers.filter((w) => w.id !== target.id);
+  const rest = pool.filter((w) => w.id !== target.id && !others.some((o) => o.id === w.id));
+  const ja = cjkOptions(target.form, (w) => w.form, others, rest, n, "rja");
+  const zhForm = (w: Word) => w.zhForm || w.form;
+  const zh = cjkOptions(zhForm(target), zhForm, others, rest, n, "rzh");
+  return {
+    word: { ...target, kind: "falseFriend" }, ...ja, recallKind: "cjkChoice",
+    prompt: target.clues![0], zh: { ...zh, prompt: target.clues![1] },
+  };
+}
+
 /** "Of the 10 words you saw, 3 meant the same in Chinese and Japanese, 1 was a half friend and 6 were false friends." */
 export function similaritySentence(m: { total: number; same: number; partial: number; different: number }) {
   const kind = (n: number, one: string, many: string) => (n === 1 ? `1 was ${one}` : `${n} were ${many}`);

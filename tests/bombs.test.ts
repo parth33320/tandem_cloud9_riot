@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catchTime, ringAt, inRing, RING_LINE_Y, RING_MAX_Y,
+import { BOMB_PAD, bombProgress, catchTime, ringAt, inRing, RING_LINE_Y, RING_MAX_Y,
   foldX, bombX, bounceCount, spawnBomb, stepRing, ringRadius, isCaught, defaultTarget, whyNotTargetable, judge,
   RING_MAX_SPEED, MAX_BOUNCES, MAGNET_PULL, type Bomb,
 } from '../src/shared/bombs.ts';
@@ -161,4 +161,21 @@ test('2D ring: on the line it still catches the bomb where it lands (the old rul
   assert.ok(isCaught(b, lx, 0.1, false));
   assert.ok(inRing(0.5, 1, { x: 0.5, y: 1.15 }, 0.1, 0.5), 'the ring reaches radius / k up and down');
   assert.ok(!inRing(0.5, 1, { x: 0.5, y: 1.3 }, 0.1, 0.5));
+});
+
+test('mid-air: a catch is found as soon as the bomb has entered the ring (judged up to now, not only at landing)', () => {
+  const b = spawnBomb({ id: 'b', throwerId: 'a', targetId: 'm', source: 'shop', now: 0, fallSec: 2, rng: () => 0.5 });
+  const x = bombX(b, 800);
+  const ring = { x, y: bombProgress(b, 800), t: 0, k: 0.5 };
+  assert.equal(catchTime(b, ring, 0.1, false, 300), 0, 'not yet at 300 ms');
+  const at = catchTime(b, ring, 0.1, false, 1000);
+  assert.ok(at > 0 && at <= 1000, `caught mid-air at ${at}`);
+});
+
+test('the bomb icon counts, not just its centre: a ring just short of the centre still catches it', () => {
+  const b = spawnBomb({ id: 'b', throwerId: 'a', targetId: 'm', source: 'shop', now: 0, fallSec: 2, rng: () => 0.3 });
+  const lx = bombX(b, b.landAt);
+  const r = 0.1;
+  assert.ok(isCaught(b, { x: lx + r + BOMB_PAD * 0.8, y: RING_LINE_Y, t: 0, k: 0.5 }, r, false), 'inside the padding');
+  assert.ok(!isCaught(b, { x: lx + r + BOMB_PAD * 2, y: RING_LINE_Y, t: 0, k: 0.5 }, r, false), 'past the padding');
 });

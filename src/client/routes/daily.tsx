@@ -54,7 +54,7 @@ function DailyStart() {
       <img
         src={table}
         alt=""
-        className="camera-push absolute inset-0 h-full w-full object-cover opacity-30"
+        className="tbl-felt camera-push absolute inset-0 h-full w-full object-contain opacity-30"
       />
       <div className="absolute inset-0 bg-gradient-to-b from-background/45 via-background/80 to-background" />
       <SiteNav />

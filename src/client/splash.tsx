@@ -29,7 +29,7 @@ function Splash() {
   };
   return (
     <main className="relative flex h-screen flex-col items-center justify-center overflow-hidden bg-background px-6 text-center">
-      <img src={table} alt="" className="camera-push absolute inset-0 h-full w-full object-cover opacity-45" />
+      <img src={table} alt="" className="tbl-felt camera-push absolute inset-0 h-full w-full object-contain opacity-45" />
       <div className="cine-spot pointer-events-none absolute inset-0" />
       <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-background/60 to-background" />
       <div className="cine-grain pointer-events-none absolute -inset-[10%]" />

@@ -138,9 +138,8 @@ for (const size of SIZES) {
         expect(await B.page.getByTestId('chat-sheet').getByTestId('chat-log').innerText(), 'typed emoji is dropped').not.toMatch(EMOJI);
         await B.page.keyboard.press('Escape');
         await A.page.keyboard.press('Escape');
-        await A.page.getByTestId('react-btn').click();
-        await expect(A.page.getByTestId('react-sheet')).toBeVisible();
-        await A.page.keyboard.press('Escape');
+        // Reactions were removed to declutter the top bar.
+        await expect(A.page.getByTestId('react-btn')).toHaveCount(0);
 
         // Bomb target list: everyone in rank order, the ones that cannot be picked are greyed with a reason.
         await A.page.getByTestId('ability-bomb').click({ force: true });

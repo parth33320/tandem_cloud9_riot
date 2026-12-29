@@ -49,6 +49,16 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
   const total = state.total ?? 10;
   const finalCard = state.round >= total;
 
+  // Reverse Recall: only the English sentence; the word itself is what the player must pick.
+  if (!reveal && state.recallKind === "cjkChoice") {
+    return (
+      <div className="tbl-word is-reverse" data-testid="reverse-recall">
+        <span className="tbl-lang">Which word fits?</span>
+        <p className="tbl-prompt is-main" lang="en">{state.fillBlankPrompt}</p>
+        {finalCard && <span className="tbl-final"><Icon name="crown" size={16} /> x2</span>}
+      </div>
+    );
+  }
   if (!reveal) {
     const text = showZh ? w.zhForm : w.form;
     return (

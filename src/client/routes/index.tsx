@@ -43,23 +43,29 @@ function Index() {
   const [busy, setBusy] = useState<"" | "create" | "join" | "daily">("");
   const [daily, setDaily] = useState<DailyInfo | null>(null);
   const [error, setError] = useState("");
-  const [horrorMode, setHorrorMode] = useState(false);
+  // The Horror switch is kept with the settings, so coming back to the menu keeps it on.
+  const horrorMode = s.horrorMode;
+  const setHorrorMode = (v: boolean) => set({ horrorMode: v });
   const [stats, setStats] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => { void getDaily().then(setDaily).catch(() => {}); }, [me?.id]);
   useEffect(() => { if (me && !name) setName(me.username.slice(0, 24)); }, [me?.id]);
+  // The saved name fills the box (settings load after the first paint).
+  useEffect(() => { if (!name && s.name && s.name !== "Guest") setName(s.name); }, [s.name]);
   useEffect(() => { if (!s.forceCloud) warmUpOnDeviceModel(); }, [s.forceCloud]);
 
-  const ready = name.trim().length >= 2;
   const currentDir = DIRECTIONS.find((d) => d.id === s.dir);
+  /** The name to play under: what was typed, else a logged-in username, else Guest. */
+  const who = () => (name.trim().length >= 2 ? name.trim() : me ? me.username.slice(0, 24) : "Guest");
   const enter = (roomCode: string) => {
-    set({ name: name.trim() });
-    speak(LINES[s.lang].welcome(name.trim()), s.lang, s.voice, s.muted);
+    const n = who();
+    // Never overwrite a real saved name with "Guest".
+    if (n !== "Guest") set({ name: n });
+    speak(LINES[s.lang].welcome(n), s.lang, s.voice, s.muted);
     void nav({ to: "/room/$code", params: { code: roomCode.toUpperCase() } });
   };
   const create = async () => {
-    if (!ready) { setError("Enter a short name (2+ letters) to start a room."); return; }
     if (!s.forceCloud) warmUpOnDeviceModel();
     setBusy("create"); setError("");
     try {
@@ -71,16 +77,15 @@ function Index() {
   const playDaily = async () => {
     if (!s.forceCloud) warmUpOnDeviceModel();
     setBusy("daily"); setError("");
-    const who = name.trim().length >= 2 ? name.trim() : "Guest";
+    const n = who();
     try {
-      set({ name: who });
-      const c = await openDaily(who, s.dir, undefined, horrorMode);
+      if (n !== "Guest") set({ name: n });
+      const c = await openDaily(n, s.dir, undefined, horrorMode);
       void nav({ to: "/room/$code", params: { code: c } });
     } catch { setError(CONNECTION_ERROR); setBusy(""); }
   };
   const join = async () => {
     const c = code.trim().toUpperCase();
-    if (!ready) { setError("Enter a short name (2+ letters) to join a room."); return; }
     if (c.length < 3) { setError("Type the room code first."); return; }
     if (!s.forceCloud) warmUpOnDeviceModel();
     setBusy("join"); setError("");
@@ -98,10 +103,10 @@ function Index() {
   };
   const waiting = busy !== "";
   const offline = !hasServer;
-  const menu: { id: Pick; label: string }[] = [
-    { id: "daily", label: "Daily" },
-    { id: "friends", label: "Friends" },
-    { id: "archive", label: "Past days" },
+  const menu: { id: Pick; label: string; what: string }[] = [
+    { id: "daily", label: "Daily", what: "Today's 5 cards, the same for everyone" },
+    { id: "friends", label: "Friends", what: "Start a room or join one with a code" },
+    { id: "archive", label: "Past days", what: "Replay an earlier Daily (no streak)" },
   ];
 
   return (
@@ -114,25 +119,25 @@ function Index() {
       <header className="home-top">
         <h1 className="home-title" data-testid="home-title">Tandem</h1>
         <nav className="home-tools" aria-label="Main">
-          <KitButton icon="category" name="Words" size={44} onClick={() => void nav({ to: "/words" })} />
-          <KitButton icon="crown" name="Ranks" size={44} onClick={() => void nav({ to: "/leaderboard" })} />
-          <KitButton icon="list" name="Rules" size={44} onClick={() => void nav({ to: "/how-to-play" })} />
-          {me && <KitButton icon="teamup" name="My words" size={44} onClick={() => void nav({ to: "/me" })} />}
-          <KitButton icon="settings" name="Settings" size={44} onClick={() => setSettingsOpen(true)} />
+          <KitButton icon="category" name="Words" description="Browse the word pool and add words" size={44} onClick={() => void nav({ to: "/words" })} />
+          <KitButton icon="crown" name="Ranks" description="Leaderboards and streaks" size={44} onClick={() => void nav({ to: "/leaderboard" })} />
+          <KitButton icon="list" name="Rules" description="How to play, in 30 seconds" size={44} onClick={() => void nav({ to: "/how-to-play" })} />
+          {me && <KitButton icon="teamup" name="My words" description="The words that tricked you" size={44} onClick={() => void nav({ to: "/me" })} />}
+          <KitButton icon="settings" name="Settings" description="Sound, voice, horror and your face" size={44} onClick={() => setSettingsOpen(true)} />
           <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} hideTrigger />
         </nav>
       </header>
 
-      <section className="home-stage">
+      <section className={`home-stage ${horrorMode ? "has-door" : "is-centered"}`}>
         <ul className="home-menu" aria-label="Menu">
           {menu.map((m) => {
             const on = pick === m.id;
             return (
               <li key={m.id} className={`home-row ${on ? "is-on" : ""}`}>
                 <div className="home-ribbon">
-                  <KitButton variant="tag" name={m.label} testId={`menu-${m.id}`} on={on} onClick={() => { setPick(m.id); setError(""); }}>{m.label}</KitButton>
+                  <KitButton variant="tag" name={m.label} description={m.what} testId={`menu-${m.id}`} on={on} onClick={() => { setPick(m.id); setError(""); }}>{m.label}</KitButton>
                 </div>
-                {on && (
+                {on && m.id !== "friends" && (
                   <div className="home-play">
                     <KitButton variant="seal" name="Play" testId="home-play" waiting={waiting} onClick={play}>PLAY</KitButton>
                   </div>
@@ -142,12 +147,12 @@ function Index() {
           })}
           <li className="home-horror">
             <span className="home-switch">
-              <KitSwitch on={horrorMode} onChange={setHorrorMode} name="Horror mode" />
+              <KitSwitch on={horrorMode} onChange={setHorrorMode} name="Horror mode" description="Dark rooms, a lantern and something in the walls" />
               <span>Horror</span>
             </span>
           </li>
         </ul>
-        <div className="home-door"><MenuArt horror={horrorMode} /></div>
+        {horrorMode && <div className="home-door"><MenuArt /></div>}
       </section>
 
       <section className="home-panel kit-panel" aria-live="polite" data-testid="home-panel">
@@ -176,21 +181,23 @@ function Index() {
         )}
         {pick === "friends" && (
           <>
+            {/* 1. a name (optional), 2. the main action: start a room, 3. or join one with a code */}
             <input
               value={name}
               onChange={(e) => { setName(e.target.value); if (error) setError(""); if (!s.forceCloud && e.target.value.trim().length >= 2) warmUpOnDeviceModel(); }}
-              maxLength={24} placeholder="Your name" autoComplete="nickname" aria-label="Your name" disabled={waiting} className="home-input"
+              maxLength={24} placeholder="Your name (optional)" autoComplete="nickname" aria-label="Your name" disabled={waiting} className="home-input"
             />
-            <form className="home-join" onSubmit={(e) => { e.preventDefault(); void join(); }}>
+            <div className="home-create">
+              <KitButton variant="plank" icon="spin" name="Create room" testId="create-room" waiting={busy === "create"} disabled={offline} reason="No server" onClick={() => void create()}>Create room</KitButton>
+            </div>
+            <p className="home-or" aria-hidden="true"><span>or join with a code</span></p>
+            <form className="home-join" onSubmit={(e) => { e.preventDefault(); if (code.trim().length >= 3) void join(); }}>
               <input
                 value={code} onChange={(e) => { setCode(e.target.value.replace(/\s/g, "")); if (error) setError(""); }}
                 placeholder="Room code" maxLength={8} disabled={waiting} aria-label="Room code" className="home-input home-code"
               />
-              <KitButton variant="plank" name="Join" waiting={busy === "join"} disabled={offline} reason="No server" onClick={() => void join()}>Join</KitButton>
+              <KitButton variant="plank" name="Join" testId="join-room" waiting={busy === "join"} disabled={offline || code.trim().length < 3} reason={offline ? "No server" : "Type the room code first"} onClick={() => void join()}>Join</KitButton>
             </form>
-            <div className="home-join">
-              <KitButton variant="plank" icon="spin" name="Create room" waiting={busy === "create"} disabled={offline} reason="No server" onClick={() => void create()}>Create room</KitButton>
-            </div>
           </>
         )}
         {pick === "archive" && (

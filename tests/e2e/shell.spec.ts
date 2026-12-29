@@ -14,7 +14,7 @@ const mainBox = (page: Page) => page.locator('.tbl-col-main').boundingBox();
 test('opening a sheet leaves the table column where it was', async ({ page }) => {
   await table(page, 'reveal', '&rs=8');
   const before = (await mainBox(page))!;
-  for (const [btn, sheet] of [['chat-btn', 'chat-sheet'], ['react-btn', 'react-sheet'], ['votes-btn', 'votes-sheet']] as const) {
+  for (const [btn, sheet] of [['chat-btn', 'chat-sheet'], ['votes-btn', 'votes-sheet']] as const) {
     await page.getByTestId(btn).click();
     await expect(page.getByTestId(sheet)).toBeVisible();
     const during = (await mainBox(page))!;
@@ -41,7 +41,7 @@ test('the home menu does not move between Daily, Friends and Past days', async (
   await page.setViewportSize(PHONE);
   await page.goto('/');
   await expect(page.getByTestId('home')).toBeVisible();
-  const parts = ['.home-stage', '.home-door', '[data-testid="menu-daily"]', '[data-testid="menu-friends"]', '[data-testid="menu-archive"]', '[data-testid="home-panel"]'];
+  const parts = ['.home-stage', '[data-testid="menu-daily"]', '[data-testid="menu-friends"]', '[data-testid="menu-archive"]', '[data-testid="home-panel"]'];
   const snap = async () => Promise.all(parts.map(async (p) => { const b = (await page.locator(p).first().boundingBox())!; return [b.x, b.y, b.width, b.height].map(Math.round); }));
   const rects: number[][][] = [];
   for (const id of ['menu-daily', 'menu-friends', 'menu-archive', 'menu-daily']) {
@@ -90,4 +90,70 @@ test('Daily in horror mode opens a horror table that is not counted', async ({ p
   expect(seat).toMatch(/^tandem-seat-H/);
   const res = await page.request.get('/api/rooms/' + seat.replace('tandem-seat-', ''));
   expect(res.ok()).toBeTruthy();
+});
+test('normal mode: no doorway figure, the menu sits centred over a framed pool table; horror mode: the red doorway with the creature', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('/');
+  await expect(page.getByTestId('home')).toHaveAttribute('data-skin', 'parlor');
+  await expect(page.locator('.home-door')).toHaveCount(0);
+  const stage = (await page.locator('.home-stage').boundingBox())!;
+  const menu = (await page.locator('.home-row').first().boundingBox())!;
+  expect(Math.abs(menu.x + menu.width / 2 - (stage.x + stage.width / 2)), 'the ribbons are centred').toBeLessThan(6);
+  // the whole table is shown (contain), not cropped
+  await expect(page.locator('.home-bg')).toHaveCSS('object-fit', 'contain');
+  await page.getByRole('switch', { name: /horror/i }).click();
+  await expect(page.locator('.home-door [data-art="doorway-creature"]')).toHaveCount(1);
+  await expect(page.locator('.home-door [data-art="doorway-threshold"]')).toHaveCount(1);
+  // the spill never takes the ribbons' taps
+  const rib = (await page.getByTestId('menu-archive').boundingBox())!;
+  await page.mouse.click(rib.x + 12, rib.y + rib.height / 2);
+  await expect(page.getByTestId('home-panel')).toContainText('Play any earlier Daily again');
+});
+
+test('Friends: name (optional), then Create room as the main action, then a code and Join (off until a code is typed); no PLAY seal', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('/');
+  await page.getByTestId('menu-friends').click();
+  await expect(page.getByTestId('home-play')).toHaveCount(0);
+  const name = (await page.getByLabel('Your name').boundingBox())!;
+  const create = (await page.getByTestId('create-room').boundingBox())!;
+  const code = (await page.getByLabel('Room code').boundingBox())!;
+  expect(name.y).toBeLessThan(create.y);
+  expect(create.y).toBeLessThan(code.y);
+  await expect(page.getByLabel('Your name')).toHaveAttribute('placeholder', 'Your name (optional)');
+  await expect(page.getByTestId('join-room')).toHaveAttribute('aria-disabled', 'true');
+  await page.getByLabel('Room code').fill('ABC');
+  await expect(page.getByTestId('join-room')).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('guests can start a Friends room without a name, and a saved name comes back on the menu', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize(PHONE);
+  await page.goto('/');
+  await page.getByTestId('menu-friends').click();
+  await page.getByTestId('create-room').click();
+  await expect(page.getByTestId('waiting-room')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.wait-seat').first()).toContainText('Guest');
+  // a real name is kept on this device and fills the box next time
+  await page.goto('/');
+  await page.getByTestId('menu-friends').click();
+  await page.getByLabel('Your name').fill('Mika');
+  await page.getByTestId('create-room').click();
+  await expect(page.getByTestId('waiting-room')).toBeVisible({ timeout: 30_000 });
+  await page.goto('/');
+  await page.getByTestId('menu-friends').click();
+  await expect(page.getByLabel('Your name')).toHaveValue('Mika');
+});
+
+test('the Horror switch is kept: it survives a reload, and a missing room stays in the horror skin', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('/');
+  await page.getByRole('switch', { name: /horror/i }).click();
+  await page.reload();
+  await expect(page.getByTestId('home')).toHaveAttribute('data-skin', 'horror');
+  await expect(page.getByRole('switch', { name: /horror/i })).toHaveAttribute('aria-checked', 'true');
+  await page.goto('/?room=ZZZZZZ'); // an invite link to a room that does not exist
+  await expect(page.getByText(/Room not found/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('main').first()).toHaveAttribute('data-skin', 'horror');
+  expect(await page.evaluate(() => document.documentElement.dataset.skin)).toBe('horror');
 });

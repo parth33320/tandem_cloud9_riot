@@ -26,7 +26,7 @@ async function createHorrorRoom(a: Page, b: Page): Promise<string> {
   await expect(b.getByText(/Waiting for the host/)).toBeVisible({ timeout: 20_000 });
   return code;
 }
-type Hz = { edges: Record<string, number>; threat: boolean; caughtAt: number; emptyAt: number; glance: string | null } & Record<string, unknown>;
+type Hz = { edges: Record<string, number>; threat: boolean; threatEdge: string | null; threatSlot: number | null; caughtAt: number; emptyAt: number; glance: string | null } & Record<string, unknown>;
 // Read the server's own view through Playwright's request client (a page's fetch can queue behind its open realtime connections).
 const seatIds = new Map<Page, string>();
 const serverView = async (p: Page, code: string) => {
@@ -63,13 +63,15 @@ test('horror room: four breaches, blind tap checks (the server never says where)
       const v = await serverView(A.page, code);
       if (v.phase !== 'question' || !v.hz) { await A.page.waitForTimeout(400); continue; }
       const openNow = Object.entries(v.hz.edges).filter(([, w]) => w > 0).map(([e]) => e);
+      let edge = openNow[Math.floor(Math.random() * openNow.length)]!, slot = 0;
       if (v.hz.threat) {
         sawThreat = true;
-        const { edges: _e, ...rest } = v.hz;
-        expect(JSON.stringify(rest), 'no monster edge in the view').not.toMatch(/"edge"|monster/);
+        // the prop on that edge rattles, so the player knows where to look; the lantern finds the hole
+        expect(v.hz.threatEdge, 'the rattling edge').not.toBeNull();
+        await expect(A.page.getByTestId(`breach-${v.hz.threatEdge}`)).toHaveAttribute('data-rattling', 'true');
+        edge = v.hz.threatEdge!; slot = v.hz.threatSlot ?? 0;
       } else if (emptied) { await A.page.waitForTimeout(400); continue; }
-      const edge = openNow[Math.floor(Math.random() * openNow.length)]!;
-      const box = await A.page.getByTestId(`breach-${edge}`).boundingBox().catch(() => null);
+      const box = await A.page.getByTestId(`hole-${edge}-${slot}`).boundingBox().catch(() => null);
       if (!box) { await A.page.waitForTimeout(400); continue; }
       await A.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       const changed = await expect.poll(async () => { const n = (await serverView(A.page, code)).hz; return !!n && (n.caughtAt !== v.hz!.caughtAt || n.emptyAt !== v.hz!.emptyAt); }, { timeout: 5000 }).toBe(true).then(() => true, () => false);

@@ -114,7 +114,7 @@ export function PageShell({
       <img
         src={table}
         alt=""
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20"
+        className="tbl-felt pointer-events-none fixed inset-0 h-full w-full object-contain opacity-20"
       />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/55 via-background/85 to-background" />
       <SiteNav />

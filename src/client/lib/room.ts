@@ -13,7 +13,7 @@ export const REVEAL_SECONDS = 4;
 export const TOTAL_ROUNDS = 10;
 
 export type Role = "player" | "spectator";
-export type Player = { id: string; name: string; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean; marks?: string; /** Phase 1 slot perks and per-card effects. */
+export type Player = { id: string; name: string; /** Bots are always at the table (their seats are stored as offline). */ isBot?: boolean; dir?: Direction; lang?: "ja" | "zh" | null; role: Role; score: number; choice: number | null; hints?: HintKind[]; hintsTotal?: number; streak?: number; bestStreak?: number; gain?: number; lostStreak?: number; shield?: boolean; bombRound?: number; itemsUsed?: number; scoreHidden?: boolean; online?: boolean; signedIn?: boolean; marks?: string; /** Phase 1 slot perks and per-card effects. */
   activePerk?: string | null | undefined; shieldCooldownUntilCard?: number | undefined; inkBombCooldownUntilCard?: number | undefined;
   mindPeekFlash?: { targetId: string; peekedChoice: number; expiresAt: number } | null | undefined; disabledChoices?: number[] | undefined;
   /** Pass 4: live Bell-Curve multiplier (CUMULATIVE_MULT perk). */
@@ -89,7 +89,7 @@ export type RoomState = {
   /** Option indexes the Eliminate clue removes this round. */
   drop?: number[] | undefined;
   /** Chinese-meaning option set (Japanese speakers guessing Chinese). */
-  zh?: OptionSet | undefined;
+  zh?: (OptionSet & { prompt?: string | undefined }) | undefined;
   /** Which language this player is guessing on the current card ("know neither" players get a random one per card). */
   view?: "ja" | "zh" | undefined;
   /** Words dealt this game, for the similarity meter. */
@@ -147,6 +147,8 @@ export type RoomState = {
   recallAssembly?: { enabled: boolean; targetLength: number; tiles: string[] } | null | undefined;
   /** Prompt 2: Fill-in-the-blank prompt for Recall cards. */
   fillBlankPrompt?: string | null;
+  /** This card's Recall kind: "assembly" (tiles) or "cjkChoice" (Reverse Recall: English sentence, CJK choices). */
+  recallKind?: "assembly" | "choice" | "cjkChoice" | null | undefined;
   /** Prompt 5: [Let It Hit] intercept prompt. */
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;
   /** Stage 3: the Killer Bot. Public to everyone at the table. */
@@ -183,6 +185,8 @@ export type HzView = {
   threatEdge?: HorrorEdge | null;
   threatSlot?: number | null;
   threatAgeMs: number; lingerMs: number;
+  /** The lantern lit it: ms left to strike before it scurries (null = not spotted yet). */
+  graceLeftMs?: number | null; scurriedAt?: number;
   /** A late nervous glance toward the monster (behind and average players only). */
   glance: HorrorEdge | null;
   lunges: number; lungeAt: number; lungeEdge: HorrorEdge | null; caughtAt: number; emptyAt: number;
@@ -304,7 +308,7 @@ export function useRoom(code: string, me: Player) {
         const right = dir === "ja2zh" || (dir === "en" && mine.lang === "zh") ? correctZh : st.correct;
         if (mine.choice !== right) missed = [...(missed ?? []), content.word];
       }
-      return { ...prev, ...rest, seen, missed, word: content?.word, options: content?.options ?? [], drop: content?.drop, zh: content ? { ...content.zh, correct: correctZh ?? -1 } : undefined, fillBlankPrompt: content?.fillBlankPrompt ?? null };
+      return { ...prev, ...rest, seen, missed, word: content?.word, options: content?.options ?? [], drop: content?.drop, zh: content ? { ...content.zh, correct: correctZh ?? -1 } : undefined, fillBlankPrompt: content?.fillBlankPrompt ?? null, recallAssembly: content?.recallAssembly ?? null, recallKind: (content as { recallKind?: RoomState["recallKind"] } | undefined)?.recallKind ?? st.recallKind ?? null };
     });
   };
   const addChat = (m: Chat) => {
@@ -427,9 +431,11 @@ export function useRoom(code: string, me: Player) {
 
   // Show this player the choices for the language they are guessing.
   const set = state.zh ? setFor({ options: state.options, correct: state.correct, drop: state.drop ?? [], zh: state.zh }, view === "zh" ? "ja2zh" : "zh2ja") : null;
+  // Reverse Recall: the sentence for the language this player is guessing.
+  const prompt = state.recallKind === "cjkChoice" && view === "zh" && state.zh?.prompt ? state.zh.prompt : state.fillBlankPrompt;
   return {
     view,
-    state: set ? { ...state, view, options: set.options, correct: set.correct, drop: set.drop } : { ...state, view },
+    state: set ? { ...state, view, options: set.options, correct: set.correct, drop: set.drop, fillBlankPrompt: prompt ?? null } : { ...state, view },
     start: () => void send("start"),
     next: () => void send("next"),
     hostDone: (round: number) => void send("host-done", { round }),
@@ -486,6 +492,8 @@ export function useRoom(code: string, me: Player) {
     // Prompt 3: Horror Mode Amnesia Peek.
     /** Tap one edge to check it for the monster (the server decides what was there). */
     horrorCheck: (edge: HorrorEdge, slot?: number) => void send("horror-check", slot !== undefined ? { edge, slot } : { edge }),
+    /** The lantern ring is shining on this hole (free; the server starts the grace window when it lights the monster). */
+    horrorLight: (edge: HorrorEdge, slot: number) => void send("horror-light", { edge, slot }),
     /** Old name kept for callers that still hold a hatch: a press is now a check. */
     horrorPeek: (side: "left" | "right" | null) => { if (side) void send("horror-check", { edge: side }); },
     // Prompt 5 + v2: Overclock rapid spin (rolls a perk & tracks heat / hazard bomb).

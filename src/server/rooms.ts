@@ -8,7 +8,7 @@ import { Hono } from 'hono';
 import { context, realtime, redis } from './devvit-shim';
 // Plain JS module shared with the original server.
 import * as logic from './room-logic.js';
-import { WORDS, dealRound, dealWord } from '../client/lib/content';
+import { WORDS, dealRound, dealWord, dealReverseRecall, reverseEligible } from '../client/lib/content';
 import type { Word } from '../client/lib/words';
 import { getJSON, mutateJSON, Conflict } from './store';
 import { getHintsBatch, type WordHint } from './db/hints-dao.js';
@@ -177,6 +177,8 @@ type Stored = {
   archive?: boolean;
   /** Phase 1: 3 non-adjacent card indices (0-based) within Cards 4-9; [] in Daily/solo rooms. */
   recallIndices?: number[];
+  /** This card's Recall kind: "assembly" (build the word from tiles) or "cjkChoice" (Reverse Recall). */
+  recallKind?: 'assembly' | 'choice' | 'cjkChoice' | null;
   /** Phase 1: false = casual host-advance fallback; true = 15s auto-advance of the Reveal. */
   timedReveal?: boolean;
   /** Phase 1: when the Reveal phase began (drives the 5s Beat 1 / 5-15s Beat 2 split). */
@@ -284,12 +286,20 @@ function buildServedCard(r: Room) {
   const base = { word: c.word, options: c.options, drop: c.drop, zh: { options: c.zh.options, drop: c.zh.drop } };
   const cardIndex = (r.round ?? 1) - 1;
   const recallIndices = r.recallIndices ?? [];
+  if (recallIndices.includes(cardIndex) && r.recallKind === 'cjkChoice') {
+    const rc = c as unknown as { prompt: string; zh: { prompt: string } };
+    // During the question the word is the answer: send only what the card shows (the sentence and the choices).
+    const word = r.phase === 'question' ? { id: 0, form: '', zhForm: '', reading: '', pinyin: '', ja: '', zh: '', relation: c.word.relation, category: '', facts: [] } : c.word;
+    return { ...base, word, prompt: rc.prompt, fillBlankPrompt: rc.prompt, zh: { ...base.zh, prompt: rc.zh.prompt }, isRecall: true, recallKind: 'cjkChoice' as const, recallAssembly: null };
+  }
   if (recallIndices.includes(cardIndex)) {
-    const cardLike: Record<string, any> = { ...base, prompt: undefined, meaning: undefined };
+    // The prompt names the real meaning (Japanese first, else Chinese), never a placeholder.
+    const cardLike: Record<string, any> = { ...base, prompt: undefined, meaning: c.word.ja || c.word.zh || undefined };
     const applied = applyRecallPromptIfNeeded(cardLike, cardIndex, recallIndices);
     const seenWords = (r.seenIds ?? [])
+      .filter((id) => id !== c.word.id)
       .map((id) => WORDS.find((w) => w.id === id)?.form ?? Object.values(r.queue ?? {}).find((w) => w.id === id)?.form)
-      .filter((f): f is string => typeof f === 'string' && f.length > 0);
+      .filter((f): f is string => typeof f === 'string' && f.length > 0 && f !== c.word.form);
     const recallAssembly = logic.buildRecallAssembly(c.word.form, seenWords);
     return { ...base, prompt: applied.prompt, fillBlankPrompt: applied.prompt, isRecall: applied.isRecall, recallAssembly };
   }
@@ -347,6 +357,7 @@ function publicState(r: Room, viewerId: string | null = null) {
     archive: r.daily ? !onBoard(r) : undefined,
     // Same card for everyone; the right answers stay hidden until the reveal.
     content: r.content ? buildServedCard(r) : undefined,
+    recallKind: r.phase === 'question' || r.phase === 'reveal' ? (r.recallKind ?? null) : null,
     correct: r.phase === 'question' ? -1 : r.correct,
     correctZh: r.phase === 'question' || !r.content ? -1 : r.content.zh.correct,
     // The Killer Bot is public: everyone sees where it stands, who it hunts and how many have teamed up.
@@ -367,14 +378,54 @@ function publicState(r: Room, viewerId: string | null = null) {
 
 // ---- Game flow (mirrors the original server) -----------------------------------------------
 
+/** Words dealt earlier in this game (cards 0..round-2), oldest first. */
+function seenWords(r: Room): Word[] {
+  return (r.seenIds ?? []).map((id) => WORDS.find((w) => w.id === id) ?? Object.values(r.queue ?? {}).find((w) => w.id === id)).filter((w): w is Word => !!w);
+}
+/**
+ * Half of the Recall cards (seeded) are Reverse Recall, when an earlier word has real clue sentences.
+ * Exported so the rule can be tested without a server. `force` skips the coin flip.
+ */
+export function reverseRecallFor(r: Room, round: number, pool: Word[], n: number, force = false) {
+  if (r.daily || r.practiceFor || !R.isRecallCard(round - 1, r.recallIndices ?? [])) return null;
+  if (!force && n % 2 !== 0) return null;
+  const seen = seenWords(r);
+  const eligible = reverseEligible(seen);
+  if (!eligible.length) return null;
+  const target = eligible[n % eligible.length]!;
+  return dealReverseRecall(target, seen, pool, n);
+}
+/** Is this an assembly Recall card (build the word from tiles)? Older rooms without a kind: words of 2+ characters. */
+export function isAssemblyCard(r: Room): boolean {
+  if (!R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? [])) return false;
+  if (r.recallKind) return r.recallKind === 'assembly';
+  return [...(r.content?.word?.form ?? '')].length >= 2;
+}
+/** Is this seat right on this card? Assembly Recall compares the built word; every other card compares the choice. */
+export function isAnswerRight(r: Room, p: Seat): boolean {
+  if (isAssemblyCard(r)) return (p.assembledWord ?? '') === (r.content?.word?.form ?? '');
+  return p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
+}
+/** The unstealable Clean-Knowledge Bonus: any Recall card (assembly or Reverse) answered right, +40 or +80 with Vow 2. */
+export function cleanBonusFor(r: Room, p: Seat, right: boolean): number {
+  const recall = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
+  if (!right || !recall || r.daily || r.practiceFor) return 0;
+  return p.hasVow2Active ? (logic as any).RECALL_CLEAN_BONUS_VOW2 : (logic as any).RECALL_CLEAN_BONUS_BASE;
+}
+
 function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   // Daily challenges deal the same answer order to everyone.
   const n = r.daily ? dailySeed(r.daily, round) : Math.floor(Math.random() * 1e9);
   botAi.reconcileBotRoster(r);
   const pick = r.queue[String(round)];
+  // Recall cards: some become Reverse Recall, on a word seen earlier this game (it is not dealt again as new).
+  const recall = R.isRecallCard(round - 1, r.recallIndices ?? []);
+  const reverse = recall ? reverseRecallFor(r, round, pool, n) : null;
   // Random shuffle that never repeats a card in a game; community or trap words land on their chosen rounds.
-  const content = pick && !r.seenIds.includes(pick.id) ? dealWord(pick, pool, n) : dealRound(n, r.seenIds, pool);
-  r.seenIds.push(content.word.id);
+  const content = reverse ?? (pick && !r.seenIds.includes(pick.id) ? dealWord(pick, pool, n) : dealRound(n, r.seenIds, pool));
+  // A one-character word cannot be built from tiles: that Recall card is answered by picking (English choices).
+  r.recallKind = reverse ? 'cjkChoice' : recall ? ([...content.word.form].length >= 2 ? 'assembly' : 'choice') : null;
+  if (!reverse) r.seenIds.push(content.word.id);
   // The clock waits for the hosts to finish reading (at most READ_CAP_MS, long enough to read four long answers aloud).
   // Votes cast in the Reveal steer this card's spin pool, then reset.
   const tally: Record<string, number> = {};
@@ -459,11 +510,7 @@ function endRound(r: Room, fx: Effect[]) {
   const cleanBonusById: Record<string, number> = {};
   const correctById: Record<string, boolean> = {};
   for (const p of r.players.values()) {
-    const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
-    const right = isRecallCard ? null : R.rightFor(r, p);
-    const isCorrect = isRecallCard
-      ? (p.assembledWord ?? '') === (r.content?.word?.form ?? '')
-      : p.choice !== null && p.choice !== undefined && p.choice === right;
+    const isCorrect = isAnswerRight(r, p);
     correctById[p.id] = isCorrect;
     let streak = p.streak ?? 0;
     if (isCorrect) streak = streak + 1;
@@ -477,9 +524,7 @@ function endRound(r: Room, fx: Effect[]) {
         })
       : 0;
     // v2 unstealable Clean-Knowledge Bonus on Recall cards (+40 base, +80 with Vow 2).
-    const cleanBonus = isCorrect && isRecallNow && !r.daily && !r.practiceFor
-      ? (p.hasVow2Active ? (logic as any).RECALL_CLEAN_BONUS_VOW2 : (logic as any).RECALL_CLEAN_BONUS_BASE)
-      : 0;
+    const cleanBonus = isRecallNow ? cleanBonusFor(r, p, isCorrect) : 0;
     cleanBonusById[p.id] = cleanBonus;
     roundEarningsById[p.id] = stealablePts;
   }
@@ -515,19 +560,12 @@ function endRound(r: Room, fx: Effect[]) {
     if (p.role !== 'player') continue;
     p.played = (p.played ?? 0) + 1;
     const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
-    const isCorrect = isRecallCard
-      ? (p.assembledWord ?? '') === (r.content?.word?.form ?? '')
-      : p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
-    const isRight = p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
+    const isCorrect = isAnswerRight(r, p);
+    const isRight = isCorrect;
     if (live && !r.horrorMode && word && r.content) {
       const zh = p.dir === 'ja2zh' || (p.dir === 'en' && p.lang === 'zh');
       const options = zh ? r.content.zh.options : r.content.options;
       const trapText = word.relation === 'true' ? null : zh ? word.ja : word.zh;
-      const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
-      const isCorrect = isRecallCard
-        ? (p.assembledWord ?? '') === (r.content?.word?.form ?? '')
-        : p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
-      const isRight = p.choice !== null && p.choice !== undefined && p.choice === R.rightFor(r, p);
       const trap = !isCorrect && p.choice !== null && !!trapText && options[p.choice] === trapText;
       const n = r.daily!, round = r.round;
       fx.push(() => countCard(n, round, isCorrect, trap));
@@ -713,6 +751,12 @@ export function horrorTick(r: Room, now = Date.now()) {
       }
     } else if (p.isBot) p.botHzCheckAt = undefined;
   }
+}
+/** The lantern ring shines on one hole (free). The server only notes when it first lights the monster. */
+export function horrorLight(r: Room, p: Seat, edge: H.Edge, slot: number, now = Date.now()): H.LightResult {
+  if (!r.horrorMode || !p.hasHorrorVow || p.role !== 'player' || !p.hz) return 'off';
+  const live = r.phase === 'question' && !r.reading && (p.choice === null || p.choice === undefined);
+  return H.light(p.hz, edge, slot, now, live);
 }
 /** One tap on an edge (and optionally a specific hole `slot`). */
 export function horrorCheck(r: Room, p: Seat, edge: H.Edge, now = Date.now(), slot?: number): H.CheckResult {
@@ -1338,10 +1382,21 @@ export function launchBomb(r: Room, now: number, o: { throwerId: string; targetI
 /** Bombs that reached the thin line: catch, shield, or hit. A catch sends the bomb back to the thrower once. */
 export function resolveBombs(r: Room, fx: Effect[], now: number) {
   const all = r.bombs ?? [];
-  const due = all.filter((b) => now >= b.landAt);
-  if (!due.length) return;
-  r.bombs = all.filter((b) => now < b.landAt);
   const curve = getRoomBellCurve(r);
+  // Mid-air: a bomb aimed at a person that has already entered their ring is caught now, not when it lands.
+  const midAir = new Set<string>();
+  for (const b of all) {
+    if (now >= b.landAt || !b.targetId) continue;
+    const t = r.players.get(b.targetId);
+    if (!t || t.isBot || t.choice !== null) continue;
+    const ring = r.rings?.[t.id];
+    if (!ring) continue;
+    const radius = B.ringRadius(curve?.byId?.[t.id]?.paddleWidthPct ?? 30, t.wideCatchRound === r.round);
+    if (B.catchTime(b, ring, radius, t.magnetRound === r.round, now) > 0) midAir.add(b.id);
+  }
+  const due = all.filter((b) => now >= b.landAt || midAir.has(b.id));
+  if (!due.length) return;
+  r.bombs = all.filter((b) => now < b.landAt && !midAir.has(b.id));
   for (const bomb of due) {
     const hazard = bomb.targetId === null;
     const thrower = r.players.get(bomb.throwerId);
@@ -1349,8 +1404,9 @@ export function resolveBombs(r: Room, fx: Effect[], now: number) {
     for (const t of victims) {
       const tier = curve?.byId?.[t.id];
       const radius = B.ringRadius(tier?.paddleWidthPct ?? 30, t.wideCatchRound === r.round);
-      const botCatches = t.isBot ? Math.random() < 0.3 + ((tier?.paddleWidthPct ?? 24) - 14) / 100 : undefined;
-      const out = B.judge({ bomb, target: t, ring: r.rings?.[t.id], radius, magnet: t.magnetRound === r.round, botCatches });
+      // A hexed or splatted bot catches worse, as a person would.
+      const botCatches = t.isBot ? Math.random() < 0.3 + ((tier?.paddleWidthPct ?? 24) - 14) / 100 - (botAi as any).botCatchPenalty(t, now) : undefined;
+      const out = midAir.has(bomb.id) ? 'caught' : B.judge({ bomb, target: t, ring: r.rings?.[t.id], radius, magnet: t.magnetRound === r.round, botCatches });
       if (out === 'caught') {
         fxPush(r, fx, 'bomb-catch', bomb.throwerId, t.id);
         hzEvent(r, t, 'PADDLE_PARRY', now);
@@ -1528,7 +1584,7 @@ rooms.post('/:code/answer', async (c) => {
     if (!p || r.phase !== 'question' || p.role !== 'player' || p.choice !== null) return false;
     if (p.personalDeadline && Date.now() >= p.personalDeadline) return false;
     const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
-    if (isRecallCard) {
+    if (isRecallCard && isAssemblyCard(r)) {
       if (typeof b['assembledWord'] !== 'string') return false;
       // Recall card: player assembles the word from component tiles; compare server-side.
       p.assembledWord = String(b['assembledWord']);
@@ -1803,6 +1859,7 @@ rooms.post('/:code/ring', async (c) => {
   const wantY = b['y'] === undefined ? undefined : Number(b['y']);
   const aspect = b['k'] === undefined ? undefined : Number(b['k']);
   let result: { x: number; y: number; rejected: boolean } | null = null;
+  let catchNow = false;
   try {
     await mutateJSON<Stored>(roomKey(code), (stored) => {
       if (!stored) return undefined;
@@ -1813,12 +1870,16 @@ rooms.post('/:code/ring', async (c) => {
       const step = B.stepRing(stored.rings[id], want, Date.now(), wantY, aspect);
       stored.rings[id] = step.ring;
       result = { x: step.ring.x, y: step.ring.y ?? B.RING_LINE_Y, rejected: step.rejected };
+      // A bomb aimed at me has entered the ring: resolve it now (a full room update below).
+      const t = Date.now();
+      catchNow = (stored.bombs ?? []).some((bb) => bb.targetId === id && t < bb.landAt && B.catchTime(bb, step.ring, B.ringRadius(30, false), false, t) > 0);
       return stored;
     }, ROOM_TTL);
   } catch (e) {
     if (e instanceof Conflict) return c.json({ ok: false, busy: true }, 200);
     throw e;
   }
+  if (catchNow) await withRoom(code, id, () => true).catch(() => {});
   return c.json({ ok: true, ...(result ?? {}) });
 });
 // Prompt 3 + v2: Horror Mode Amnesia Peek & 1-Tap Edge Check (POST /:code/horror-peek).
@@ -1837,6 +1898,20 @@ const horrorCheckRoute = async (c: any) => {
   return c.json({ ok: true, result, state });
 };
 rooms.post('/:code/horror-check', horrorCheckRoute);
+// The lantern ring passed over a hole (POST /:code/horror-light { edge, slot }). Costs nothing.
+rooms.post('/:code/horror-light', async (c) => {
+  const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
+  const edge = String(b['edge'] ?? ''), slot = Number(b['slot']);
+  if (!(H.EDGES as string[]).includes(edge) || !Number.isInteger(slot) || slot < 0 || slot > 2) return c.json({ ok: false });
+  let result: H.LightResult = 'off';
+  const { state } = await withRoom(code, id, (r) => {
+    const p = r.players.get(id);
+    if (!p) return false;
+    result = horrorLight(r, p, edge as H.Edge, slot);
+    return result === 'revealed';
+  });
+  return c.json({ ok: true, result, state });
+});
 rooms.post('/:code/horror-peek', horrorCheckRoute);
 
 // Prompt 5 + v2: Overclock rapid spin (0.3s cooldown, rolls a perk & adds heat / hazard bomb) (POST /:code/overclock).
@@ -1908,7 +1983,8 @@ rooms.post('/:code/fate', async (c) => {
 });
 
 /** Perks players can vote on in the Reveal. Must match PERK_INFO on the client. */
-const VOTE_PERKS = ['MICRO_STEAL', 'TIME_STEAL', 'SHORT_BET', 'GAMBLERS_LINK', 'DISARM', 'MIND_PEEK', 'SWAP', 'HEAVY_CURSOR', 'INVERTED_CONTROLS'];
+// Every playable perk in the slot spin can be voted for (votes add extra chances of it in the next card's spin).
+const VOTE_PERKS = ['MICRO_STEAL', 'TIME_STEAL', 'SHORT_BET', 'GAMBLERS_LINK', 'DISARM', 'MIND_PEEK', 'SWAP', 'HEAVY_CURSOR', 'INVERTED_CONTROLS', 'CUMULATIVE_MULT', 'MARGIN_LEVERAGE', 'BODY_DOUBLE', 'LUCKY_BREAK', 'MOOD_FLIP', 'PARALLEL_FUTURE', 'BOOKMARK', 'TIME_SKIP', 'SPIN_ALL', 'RANDOM_SPIN_FATE', 'INK_BOMB', 'WIDE_CATCH', 'BOMB_MAGNET'];
 // Prompt 5: Reveal vote (POST /:code/reveal-vote).
 /** One Reveal vote (+1 or -1) within the seat's bell-curve budget. Humans and bots use the same rule. */
 export function castVote(r: Room, id: string, perk: string, delta: number): boolean {
@@ -2040,10 +2116,10 @@ export function buildFallbackCardHintFields(card: {
   isFalseFriend?: boolean;
 }): HydratedCardHintFields {
   const key = card.wordKey || card.word || card.prompt || '';
-  const meaning = card.meaning?.trim() || 'the target meaning';
+  const meaning = card.meaning?.trim();
   return {
-    shortHint: `Focus on the Japanese context for "${meaning}".`,
-    fillBlankPrompt: `Select the CJK term that means "${meaning}": ___`,
+    shortHint: meaning ? `Focus on the Japanese context for "${meaning}".` : 'Focus on the Japanese context.',
+    fillBlankPrompt: meaning ? `Select the CJK term that means "${meaning}": ___` : 'Build the word from the tiles: ___',
     answerToken: key,
     trapNote: null,
     isFalseFriend: Boolean(card.isFalseFriend),
@@ -2096,7 +2172,7 @@ export function applyRecallPromptIfNeeded<T extends Record<string, any>>(
   }
   const fallbackPrompt =
     card.fillBlankPrompt ||
-    `Select the CJK term that means "${card.meaning || 'the target word'}": ___`;
+    (card.meaning ? `Select the CJK term that means "${card.meaning}": ___` : 'Build the word from the tiles: ___');
   return {
     ...card,
     isRecall: true,

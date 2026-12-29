@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import jumpscareImg from "../../../assets/images/monster_fullbody_jumpscare_1798534399195.jpg";
 
 /**
  * Original horror art for Tandem, drawn here in SVG (nothing copied or traced; reference stills were mood only).
@@ -222,23 +223,67 @@ export function BreachArt({ edge, width, caught = false, lunge = false, classNam
   );
 }
 
-/** The creature peering up from under the floorboards through a chain (for the jumpscare and the lunge). viewBox 0 0 240 200. */
-export function MonsterPeering({ className = "", style }: { className?: string; style?: CSSProperties }) {
+/**
+ * The prop that runs along one edge: a rusty chain down the left and right sides, an iron hook and grate across the
+ * top, an iron floor bar with bolted hinges along the thin line. It rattles when the monster is at that edge.
+ */
+export function EdgeProp({ edge, className = "" }: { edge: BreachEdge; className?: string }) {
+  if (edge === "left" || edge === "right") {
+    return (
+      <svg viewBox="0 0 16 200" preserveAspectRatio="xMidYMid meet" className={className} aria-hidden="true" data-art={`prop-${edge}`}>
+        {Array.from({ length: 13 }, (_, i) => <Link key={i} x={i % 2 ? 4 : 1.5} y={i * 15.4} w={i % 2 ? 8 : 13} h={i % 2 ? 15 : 10} />)}
+        <path d="M5 2V30" stroke="#e6eef2" strokeWidth=".7" opacity=".6" />
+      </svg>
+    );
+  }
+  if (edge === "top") {
+    return (
+      <svg viewBox="0 0 240 30" preserveAspectRatio="xMidYMid meet" className={className} aria-hidden="true" data-art="prop-top">
+        <path d="M4 6H236" stroke="#2a2f33" strokeWidth="5" strokeLinecap="round" />
+        <path d="M4 5H236" stroke="#7e878c" strokeWidth="1.6" />
+        <g stroke="#4c5357" strokeWidth="2">{Array.from({ length: 19 }, (_, i) => <path key={i} d={`M${12 + i * 12} 6V16`} />)}</g>
+        <path d="M120 6V18C120 30 106 30 106 22" fill="none" stroke="#2a2f33" strokeWidth="4.2" strokeLinecap="round" />
+        <path d="M120 6V18C120 30 106 30 106 22" fill="none" stroke="#8e979c" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
   return (
-    <svg viewBox="0 0 240 200" className={className} style={style} aria-hidden="true" data-art="monster-peering">
-      <rect x="0" y="0" width="240" height="200" fill="#050304" />
-      <MonsterFace x={30} y={10} width={180} height={198} />
-      <MonsterHand x={2} y={118} width={62} height={42} />
-      <g transform="translate(240 0) scale(-1 1)"><MonsterHand x={10} y={122} width={58} height={40} /></g>
-      <rect x="0" y="0" width="240" height="22" fill="#3a2414" />
-      <path d="M0 22H240" stroke="#160b05" strokeWidth="2" />
-      <path d="M30 4H90M120 10H200" stroke="#8a4a1f" strokeWidth="1.5" opacity=".6" />
-      <rect x="0" y="156" width="240" height="44" fill="#4a3018" />
-      <path d="M0 156H240M60 156V200M130 156V200M190 156V200" stroke="#1c0f06" strokeWidth="2" />
-      {Array.from({ length: 12 }, (_, i) => <Link key={i} x={i * 20 - 4} y={i % 2 ? 148 : 151} w={i % 2 ? 14 : 22} h={i % 2 ? 16 : 11} />)}
-      {Array.from({ length: 6 }, (_, i) => <Link key={`v${i}`} x={8} y={i * 26} w={i % 2 ? 10 : 15} h={i % 2 ? 18 : 12} />)}
+    <svg viewBox="0 0 240 24" preserveAspectRatio="xMidYMid meet" className={className} aria-hidden="true" data-art="prop-bottom">
+      <rect x="4" y="9" width="232" height="7" rx="1.5" fill="#3b4044" stroke="#15181a" strokeWidth="1" />
+      <path d="M6 10.5H234" stroke="#c9d2d6" strokeWidth=".8" opacity=".75" />
+      {[10, 230].map((x) => (
+        <g key={x}><rect x={x - 7} y="4" width="14" height="16" rx="1.5" fill="#2e3235" stroke="#111" strokeWidth=".8" /><circle cx={x - 3} cy="8" r="1.4" fill="#8b9499" /><circle cx={x + 3} cy="16" r="1.4" fill="#8b9499" /></g>
+      ))}
     </svg>
   );
+}
+
+/** One hole's splintered wooden frame around a black opening. A sealed hole has boards nailed across it. */
+export function HoleFrame({ edge, sealed = false, className = "" }: { edge: BreachEdge; sealed?: boolean; className?: string }) {
+  const v = edge === "left" || edge === "right";
+  return v ? (
+    <svg viewBox="0 0 40 52" className={className} aria-hidden="true">
+      <path d="M4 3L36 1L38 26L35 50L5 51L2 27Z" fill="#3a2414" stroke="#140a04" strokeWidth="1.4" />
+      <path d="M9 8L31 6L33 26L30 45L10 46L8 26Z" fill="#020102" />
+      <path d="M9 8L13 14M31 6L27 13M30 45L26 39M10 46L14 40" stroke="#5a3519" strokeWidth="1.2" />
+      {sealed && <g stroke="#6b4a2b" strokeWidth="5"><path d="M5 16L35 22" /><path d="M5 34L35 30" /></g>}
+    </svg>
+  ) : (
+    <svg viewBox="0 0 64 40" className={className} aria-hidden="true">
+      <path d="M3 4L32 2L61 4L62 36L32 38L2 36Z" fill="#3a2414" stroke="#140a04" strokeWidth="1.4" />
+      <path d="M9 9L32 8L55 9L56 31L32 32L8 31Z" fill="#020102" />
+      <path d="M9 9L14 13M55 9L50 13M56 31L51 27M8 31L13 27" stroke="#5a3519" strokeWidth="1.2" />
+      {sealed && <g stroke="#6b4a2b" strokeWidth="5"><path d="M14 6L20 34" /><path d="M44 6L50 34" /></g>}
+    </svg>
+  );
+}
+
+/**
+ * The jumpscare picture: the full-body creature lunging at you (an original image on pure black, 9:16).
+ * It fills the screen (object-fit: cover) and the black melts into the dark backdrop (mix-blend-mode: screen).
+ */
+export function MonsterPeering({ className = "", style }: { className?: string; style?: CSSProperties }) {
+  return <img src={jumpscareImg} alt="" aria-hidden="true" className={className} style={style} data-art="monster-jumpscare" draggable={false} />;
 }
 
 /** The lantern: a drawn object with a flame that shrinks with the oil. viewBox 0 0 40 52. */

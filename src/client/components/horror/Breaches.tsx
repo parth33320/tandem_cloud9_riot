@@ -1,41 +1,108 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import { BreachArt, LanternArt, ThreatFace, type Avatar, type BreachEdge } from "./art";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
+import { EdgeProp, HoleFrame, LanternArt, ThreatFace, type Avatar, type BreachEdge } from "./art";
 import type { Horror } from "./useHorror";
-import { playHorrorHatchCue, playHorrorSpotted } from "@/utils/soundEffects.js";
+import { playHorrorHatchCue, playHorrorPeek, playHorrorSpotted } from "@/utils/soundEffects.js";
+import eyesImg from "../../../assets/images/monster_edge_eyes_1798534399871.jpg";
 
 const EDGES: BreachEdge[] = ["left", "right", "top", "bottom"];
 const NAMES: Record<BreachEdge, string> = { left: "Left chain", right: "Right chain", top: "Overhead grate", bottom: "Floor bar" };
+type Hole = { edge: BreachEdge; slot: number };
+const key = (h: Hole | null) => (h ? `${h.edge}:${h.slot}` : "");
+/** The eyes picture faces into the room from each edge: its ledge is on the edge side. */
+const EYES_TURN: Record<BreachEdge, string> = { bottom: "none", top: "rotate(180deg)", left: "rotate(90deg)", right: "rotate(-90deg)" };
+
+type Box = { left: number; top: number; width: number; height: number };
+/** Where each edge sits on screen: the sides of the table along the word area, the top of the card, the thin line. */
+function useEdgeBoxes(on: boolean) {
+  const [boxes, setBoxes] = useState<Record<BreachEdge, Box> | null>(null);
+  useLayoutEffect(() => {
+    if (!on) return;
+    const measure = () => {
+      const col = document.querySelector(".tbl-col-main")?.getBoundingClientRect();
+      const card = document.querySelector(".tbl-card")?.getBoundingClientRect();
+      const top = document.querySelector('[data-testid="card-top"]')?.getBoundingClientRect();
+      const line = document.querySelector(".tbl-line")?.getBoundingClientRect();
+      if (!col || !card || !top || !line) return;
+      const side = 44, band = 46;
+      const next: Record<BreachEdge, Box> = {
+        left: { left: Math.max(0, col.left), top: top.top, width: side, height: top.height },
+        right: { left: Math.min(window.innerWidth, col.right) - side, top: top.top, width: side, height: top.height },
+        top: { left: card.left + side, top: card.top - 4, width: card.width - side * 2, height: band },
+        // the floor bar: its bottom is the bottom of the thin line, so it never reaches the answer rows
+        bottom: { left: card.left + side, top: line.bottom - band, width: card.width - side * 2, height: band },
+      };
+      setBoxes((p) => (JSON.stringify(p) === JSON.stringify(next) ? p : next));
+    };
+    measure();
+    const id = setInterval(measure, 400);
+    window.addEventListener("resize", measure);
+    return () => { clearInterval(id); window.removeEventListener("resize", measure); };
+  }, [on]);
+  return boxes;
+}
 
 /**
- * The four edge breaches around the card. One tap checks an edge (no holding). The server answers: the monster was
- * there (caught, +15 oil), or it was empty (-5 oil). A sealed edge is greyed and says so. Nothing shows inside a
- * breach before you check it: no eyes in advance.
+ * The four edge breaches, in a fixed layer over the table (above the card, below the lantern ring and the scare).
+ * Each open edge has 1 to 3 holes. The prop on the monster's edge rattles (with a stereo cue) so you know where to look.
+ * Shining on a hole (mouse hover or a finger dragging over it) is free: an empty hole shows its dim inside; the
+ * occupied one shows its eyes and fingers. Tap a hole to strike: still there = caught (+15 oil), empty or scurried
+ * away = a miss (-5 oil). Spot it and wait too long, and it scurries to another hole.
  */
-export function EdgeBreaches({ h, onCheck }: { h: Horror; onCheck: (e: BreachEdge) => void }) {
-  const last = useRef<{ edge: BreachEdge; at: number } | null>(null);
-  const [shown, setShown] = useState<{ edge: BreachEdge; kind: "caught" | "empty" } | null>(null);
-  const [waiting, setWaiting] = useState<BreachEdge | null>(null);
-  const seen = useRef({ caught: h.caughtAt, empty: h.emptyAt, lunge: h.lungeAt });
+export function EdgeBreaches({ h, onCheck, onLight }: { h: Horror; onCheck: (e: BreachEdge, slot: number) => void; onLight?: ((e: BreachEdge, slot: number) => void) | undefined }) {
+  const boxes = useEdgeBoxes(h.on);
+  const [lit, setLit] = useState<Hole | null>(null);
+  const [shown, setShown] = useState<{ hole: Hole; kind: "caught" | "empty" } | null>(null);
+  const [waiting, setWaiting] = useState("");
+  const last = useRef<{ hole: Hole; at: number } | null>(null);
+  const seen = useRef({ caught: h.caughtAt, empty: h.emptyAt, lunge: h.lungeAt, scurry: h.scurriedAt });
+  const lightSent = useRef("");
 
-  // The server's answer to my last tap.
+  // Where the pointer is (mouse hover, or a finger dragging over the holes): that hole is lit by the lantern.
+  useEffect(() => {
+    if (!h.on) return;
+    const move = (e: PointerEvent) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-hole]");
+      const v = el?.dataset.hole;
+      if (!v) { setLit((p) => (p ? null : p)); return; }
+      const [edge, slot] = v.split(":");
+      setLit((p) => (p && p.edge === edge && p.slot === Number(slot) ? p : { edge: edge as BreachEdge, slot: Number(slot) }));
+    };
+    const leave = () => setLit(null);
+    window.addEventListener("pointermove", move, { passive: true });
+    window.addEventListener("pointerdown", move, { passive: true });
+    document.addEventListener("pointerleave", leave);
+    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerdown", move); document.removeEventListener("pointerleave", leave); };
+  }, [h.on]);
+
+  const occupied = (x: Hole | null) => !!x && h.threat && x.edge === h.threatEdge && x.slot === (h.threatSlot ?? 0);
+  // Lighting the monster tells the server once (it starts the short grace window). It costs nothing.
+  useEffect(() => {
+    if (!h.live || !occupied(lit)) return;
+    const k = `${key(lit)}:${h.scurriedAt}`;
+    if (lightSent.current === k) return;
+    lightSent.current = k;
+    // the first time the lantern finds its red eyes
+    playHorrorPeek(lit!.edge);
+    onLight?.(lit!.edge, lit!.slot);
+  }, [lit, h.threatEdge, h.threatSlot, h.scurriedAt, h.live]);
+
+  // The server's answer to my last strike, a lunge, and a scurry.
   useEffect(() => {
     const s = seen.current;
-    const tapped = last.current && Date.now() - last.current.at < 4000 ? last.current.edge : null;
+    const tapped = last.current && Date.now() - last.current.at < 4000 ? last.current.hole : null;
     if (h.caughtAt && h.caughtAt !== s.caught) {
       s.caught = h.caughtAt;
-      if (tapped) { setShown({ edge: tapped, kind: "caught" }); playHorrorSpotted(); }
-      setWaiting(null);
+      if (tapped) { setShown({ hole: tapped, kind: "caught" }); playHorrorSpotted(); }
+      setWaiting("");
     }
     if (h.emptyAt && h.emptyAt !== s.empty) {
       s.empty = h.emptyAt;
-      if (tapped) { setShown({ edge: tapped, kind: "empty" }); playHorrorHatchCue(tapped, "empty"); }
-      setWaiting(null);
+      if (tapped) { setShown({ hole: tapped, kind: "empty" }); playHorrorHatchCue(tapped.edge, "empty"); }
+      setWaiting("");
     }
-    if (h.lungeAt && h.lungeAt !== s.lunge) {
-      s.lunge = h.lungeAt;
-      if (h.lungeEdge) playHorrorHatchCue(h.lungeEdge, "prop");
-    }
-  }, [h.caughtAt, h.emptyAt, h.lungeAt, h.lungeEdge]);
+    if (h.lungeAt && h.lungeAt !== s.lunge) { s.lunge = h.lungeAt; if (h.lungeEdge) playHorrorHatchCue(h.lungeEdge, "prop"); }
+    if (h.scurriedAt && h.scurriedAt !== s.scurry) { s.scurry = h.scurriedAt; }
+  }, [h.caughtAt, h.emptyAt, h.lungeAt, h.lungeEdge, h.scurriedAt]);
   useEffect(() => {
     if (!shown) return;
     const t = setTimeout(() => setShown(null), shown.kind === "caught" ? 900 : 500);
@@ -43,45 +110,60 @@ export function EdgeBreaches({ h, onCheck }: { h: Horror; onCheck: (e: BreachEdg
   }, [shown]);
   useEffect(() => {
     if (!waiting) return;
-    const t = setTimeout(() => setWaiting(null), 1500);
+    const t = setTimeout(() => setWaiting(""), 1500);
     return () => clearTimeout(t);
   }, [waiting]);
 
+  if (!boxes) return null;
   return (
-    <>
+    <div className={`hz-edges ${h.dark ? "is-dark" : ""} ${h.calm ? "is-calm" : ""}`} data-testid="hz-edges">
       {EDGES.map((edge) => {
         const width = h.edges[edge] ?? 0;
+        const b = boxes[edge];
         const sealed = width === 0;
-        const off = !h.live;
-        const caught = shown?.edge === edge && shown.kind === "caught";
-        const empty = shown?.edge === edge && shown.kind === "empty";
+        const rattling = h.threat && h.threatEdge === edge;
         const lunge = h.lunging && h.lungeEdge === edge;
+        const vertical = edge === "left" || edge === "right";
+        const count = Math.max(1, width);
+        const style: CSSProperties = { left: b.left, top: b.top, width: b.width, height: b.height };
         return (
-          <button
-            key={edge}
-            type="button"
-            data-testid={`breach-${edge}`}
-            data-width={width}
-            data-caught={caught || undefined}
-            data-empty={empty || undefined}
-            data-lunge={lunge || undefined}
-            aria-label={`${NAMES[edge]}. ${sealed ? "Sealed." : `Open ${width} of 3. Tap to check it.`}`}
-            aria-disabled={sealed || off || undefined}
-            title={NAMES[edge]}
-            className={`hz-breach hz-breach-${edge} ${sealed ? "is-sealed" : ""} ${off ? "is-off" : ""} ${waiting === edge ? "is-waiting" : ""} ${lunge ? "is-lunge" : ""} ${h.calm ? "is-calm" : ""}`}
-            onClick={() => {
-              if (sealed || off) return;
-              last.current = { edge, at: Date.now() };
-              setWaiting(edge);
-              playHorrorHatchCue(edge, "prop");
-              onCheck(edge);
-            }}
-          >
-            <BreachArt edge={edge} width={width} caught={caught} lunge={lunge} className="hz-breach-art" />
-          </button>
+          <div key={edge} className={`hz-edge hz-edge-${edge} ${rattling ? "is-rattling" : ""} ${lunge ? "is-lunge" : ""}`} style={style}
+            data-testid={`breach-${edge}`} data-width={width} data-rattling={rattling || undefined} data-lunge={lunge || undefined}>
+            <EdgeProp edge={edge} className="hz-edge-prop" />
+            {Array.from({ length: count }, (_, slot) => {
+              const hole = { edge, slot };
+              const isLit = !sealed && key(lit) === key(hole);
+              const there = isLit && occupied(hole);
+              const caught = shown?.kind === "caught" && key(shown.hole) === key(hole);
+              const empty = shown?.kind === "empty" && key(shown.hole) === key(hole);
+              const pos = ((slot + 1) / (count + 1)) * 100;
+              const hs: CSSProperties = vertical ? { top: `${pos}%`, left: "50%" } : { left: `${pos}%`, top: "50%" };
+              const urgent = there && h.graceLeftMs !== null && h.graceLeftMs < 700;
+              return (
+                <button key={slot} type="button" data-hole={sealed ? undefined : `${edge}:${slot}`} data-testid={`hole-${edge}-${slot}`}
+                  data-lit={isLit || undefined} data-eyes={there || caught || undefined} data-caught={caught || undefined} data-empty={empty || undefined}
+                  aria-label={`${NAMES[edge]}, hole ${slot + 1}. ${sealed ? "Sealed." : "Tap to strike."}`}
+                  aria-disabled={sealed || !h.live || undefined} title={NAMES[edge]}
+                  className={`hz-hole ${vertical ? "is-v" : "is-h"} ${sealed ? "is-sealed" : ""} ${!h.live ? "is-off" : ""} ${waiting === key(hole) ? "is-waiting" : ""} ${urgent ? "is-urgent" : ""}`}
+                  style={hs}
+                  onClick={() => {
+                    if (sealed || !h.live) return;
+                    last.current = { hole, at: Date.now() };
+                    setWaiting(key(hole));
+                    onCheck(edge, slot);
+                  }}>
+                  <span className="hz-hole-rim" aria-hidden="true" />
+                  <HoleFrame edge={edge} sealed={sealed} className="hz-hole-frame" />
+                  {isLit && !there && !caught && <span className="hz-hole-inside" aria-hidden="true" />}
+                  {(there || caught) && <img src={eyesImg} alt="" aria-hidden="true" className="hz-hole-eyes" style={{ transform: EYES_TURN[edge] }} />}
+                  {isLit && <span className="hz-hole-glow" aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
         );
       })}
-    </>
+    </div>
   );
 }
 
@@ -97,8 +179,8 @@ export function LanternHud({ h }: { h: Horror }) {
 }
 
 /**
- * My own face in the middle of the ability rail. Its eyes follow my lantern ring; for behind and average players
- * a brief nervous glance toward the monster comes late in its linger (the server decides when that is allowed).
+ * My own face, dead centre on the top edge of the ability rail. Its eyes follow my lantern ring; for behind and
+ * average players a brief nervous glance toward the monster comes late in its linger.
  */
 export function RailFace({ h, avatar, posRef, posYRef }: { h: Horror; avatar: Avatar; posRef: MutableRefObject<number>; posYRef: MutableRefObject<number> }) {
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
@@ -111,7 +193,6 @@ export function RailFace({ h, avatar, posRef, posYRef }: { h: Horror; avatar: Av
     }, 150);
     return () => clearInterval(id);
   }, [posRef, posYRef]);
-  // a nervous glance: half a second toward the edge, then back to the ring, every 1.6 s
   useEffect(() => {
     if (!h.glance) { setGlancing(false); return; }
     setGlancing(true);

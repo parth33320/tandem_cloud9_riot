@@ -17,7 +17,7 @@ import type { RoomState, Player } from "../lib/room";
  *
  * Query: s = scene, h = 1 for the horror skin, rs = seconds since the Reveal began.
  * Horror: oil = lantern percent, edges = four breach widths "left,right,top,bottom" (default 1,1,0,0),
- * threat = 1 when something is in a breach. window.__hz({ ... }) changes this player's horror view live.
+ * threat = the edge the monster is at (or 1 = left), slot = which hole on that edge. window.__hz({ ... }) changes this player's horror view live.
  */
 const q = new URLSearchParams(location.search);
 const scene = q.get("s") ?? "normal";
@@ -80,7 +80,10 @@ const state = {
       : scene === "perk-peek-plan" ? { perk: "MIND_PEEK", target: { id: "p2", name: "Bob" } } : null,
     hz: horror ? {
       edges: (() => { const [l, r, t, b] = (q.get("edges") ?? "1,1,0,0").split(",").map(Number); return { left: l ?? 1, right: r ?? 1, top: t ?? 0, bottom: b ?? 0 }; })(),
-      threat: !!q.get("threat"), threatAgeMs: 0, lingerMs: 8000, glance: null, lunges: 0, lungeAt: 0, lungeEdge: null,
+      threat: !!q.get("threat"),
+      threatEdge: q.get("threat") ? (["left", "right", "top", "bottom"].includes(q.get("threat")!) ? q.get("threat") : "left") : null,
+      threatSlot: q.get("threat") ? Number(q.get("slot") ?? 0) : null, graceLeftMs: null, scurriedAt: 0,
+      threatAgeMs: 0, lingerMs: 8000, glance: null, lunges: 0, lungeAt: 0, lungeEdge: null,
       caughtAt: 0, emptyAt: 0, scareInMs: null, scareKey: 0, scareKind: null,
     } : null,
   },
@@ -108,7 +111,7 @@ function Harness() {
         onMoveRing={rec("ring")} onHover={rec("hover")} fx={(window as unknown as { __fx?: never[] }).__fx ?? fxFor(scene)} onSubmitRecall={rec("recall")} onJoinKiller={rec("killer")} onOverclockSpin={rec("overclock")}
         onToggleVow3={rec("vow3")} onVote={rec("vote")} onNext={rec("next")} onRevealAction={rec("lock")} onUsePerk={rec("perk")}
         onToggleVow2={rec("vow2")} onAssignFate={rec("fate")} onRespondLetItHit={rec("letithit")} onSendChat={rec("chat")} onReact={rec("react")}
-        onPeek={rec("peek")} onCheck={rec("check")}
+        onPeek={rec("peek")} onCheck={rec("check")} onLight={rec("light")}
       />
     </main>
   );

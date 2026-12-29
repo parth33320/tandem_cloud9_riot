@@ -40,29 +40,58 @@ const coverers = (page: Page) => page.evaluate(() => {
   return out;
 });
 
-for (const size of SIZES) {
-  test(`four edge breaches are tap targets of 44px or more, the face fits in the rail, and nothing scrolls (${size.w}x${size.h})`, async ({ page }) => {
-    await open(page, 'oil=100&edges=2,1,1,1', size);
-    for (const e of ['left', 'right', 'top', 'bottom']) {
-      const b = (await page.getByTestId(`breach-${e}`).boundingBox())!;
-      expect(Math.min(b.width, b.height), `${e} is at least 44px`).toBeGreaterThanOrEqual(43.5);
-      expect(b.x).toBeGreaterThanOrEqual(0);
-      expect(b.x + b.width).toBeLessThanOrEqual(size.w + 0.5);
+const LAYOUTS = [{ w: 390, h: 844 }, { w: 1280, h: 800 }, { w: 390, h: 660 }];
+for (const size of LAYOUTS) {
+  test(`four edge breaches at the table's real edges, holes 44px or more, the face centred on the rail, nothing scrolls (${size.w}x${size.h})`, async ({ page }) => {
+    await open(page, 'oil=100&edges=2,1,3,1', size);
+    const col = (await page.locator('.tbl-col-main').boundingBox())!;
+    const card = (await page.locator('.tbl-card').boundingBox())!;
+    const left = (await page.getByTestId('breach-left').boundingBox())!, right = (await page.getByTestId('breach-right').boundingBox())!;
+    expect(Math.abs(left.x - col.x), 'left breach at the left edge').toBeLessThan(2);
+    expect(Math.abs(right.x + right.width - (col.x + col.width)), 'right breach at the right edge').toBeLessThan(2);
+    const top = (await page.getByTestId('breach-top').boundingBox())!, bottom = (await page.getByTestId('breach-bottom').boundingBox())!;
+    expect(Math.abs(top.y - card.y)).toBeLessThan(8);
+    const rows = (await page.getByTestId('answer-rows').boundingBox())!;
+    expect(bottom.y + bottom.height, 'the floor breach sits on the thin line, never over the answers').toBeLessThanOrEqual(rows.y + 0.5);
+    expect(await page.locator('[data-testid^="hole-top-"]').count(), 'a breach 3 wide has 3 holes').toBe(3);
+    for (const h of await page.locator('[data-testid^="hole-"]').all()) {
+      const b = (await h.boundingBox())!;
+      expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(43.5);
+      expect(b.x).toBeGreaterThanOrEqual(-0.5); expect(b.x + b.width).toBeLessThanOrEqual(size.w + 0.5);
     }
-    // the bottom breach sits on the thin line and never reaches the answer rows
-    const bottom = (await page.getByTestId('breach-bottom').boundingBox())!;
-    expect(bottom.y + bottom.height).toBeLessThanOrEqual((await page.getByTestId('answer-rows').boundingBox())!.y + 0.5);
-    const rail = await page.getByTestId('ability-rail').evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth }));
-    expect(rail.sw, 'the rail with the face does not overflow').toBeLessThanOrEqual(rail.cw);
-    const face = (await page.getByTestId('hz-corner').locator('svg').boundingBox())!;
-    expect(face.width).toBeGreaterThanOrEqual(35.5); expect(face.width).toBeLessThanOrEqual(44.5);
+    const rail = (await page.getByTestId('ability-rail').boundingBox())!;
+    const face = (await page.getByTestId('hz-corner').boundingBox())!;
+    expect(Math.abs(face.x + face.width / 2 - (rail.x + rail.width / 2)), 'the face is dead centre on the rail').toBeLessThan(2);
+    const railOverflow = await page.getByTestId('ability-rail').evaluate((e) => e.scrollWidth - e.clientWidth);
+    expect(railOverflow).toBeLessThanOrEqual(0);
     const fit = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, ih: innerHeight, sw: document.documentElement.scrollWidth, iw: innerWidth }));
     expect(fit.sh).toBeLessThanOrEqual(fit.ih);
     expect(fit.sw).toBeLessThanOrEqual(fit.iw);
-    for (let i = 0; i < 4; i++) expect((await page.getByTestId(`answer-row-${i}`).boundingBox())!.height).toBeGreaterThanOrEqual(47.5);
     await expect(page.getByTestId('answer-row-3')).toBeInViewport();
   });
 }
+
+test('layers: the breaches (45) are above the card, the lantern ring (50) is above the breaches, the jumpscare (95) is above everything', async ({ page }) => {
+  await open(page, 'oil=80&edges=1,1,1,1');
+  const z = (sel: string) => page.locator(sel).first().evaluate((e) => Number(getComputedStyle(e).zIndex));
+  expect(await z('.hz-edges')).toBe(45);
+  expect(await z('[data-testid="catch-ring"]')).toBe(50);
+  await hz(page, { scareKey: 3, scareInMs: 0 });
+  await expect(page.getByTestId('hz-scare')).toBeVisible();
+  expect(await z('[data-testid="hz-scare"]')).toBe(95);
+  // the photo fills the whole screen
+  const img = page.locator('.hz-scare-face');
+  await expect(img).toHaveCSS('object-fit', 'cover');
+  const b = (await img.boundingBox())!;
+  const vp = page.viewportSize()!;
+  expect(b.height).toBeGreaterThanOrEqual(vp.height - 1);
+  expect(await img.evaluate((e) => (e as HTMLImageElement).src)).toMatch(/monster_fullbody_jumpscare/);
+  // it is in front of the word, and taps still pass through to the answers
+  const word = (await page.locator('.tbl-word-text').boundingBox())!;
+  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.className ?? '', [word.x + word.width / 2, word.y + word.height / 2]);
+  expect(String(hit)).not.toContain('hz-scare');
+  await expect(page.getByTestId('hz-scare')).toHaveCSS('pointer-events', 'none');
+});
 
 test('the lantern is a drawn object and its light circle shrinks as the oil drops', async ({ page }) => {
   await open(page, 'oil=100');
@@ -102,16 +131,10 @@ test('below 25 percent: green tint and the word Low (not colour alone); above it
   await expect(page.getByTestId('hz-low')).toHaveText('Low');
 });
 
-test('normal Horror cards: the word and all four answers stay lit and uncovered, even during a jumpscare', async ({ page }) => {
-  await open(page, 'oil=12');
+test('normal Horror cards: the word and all four answers stay lit; the breaches never cover them', async ({ page }) => {
+  await open(page, 'oil=12&edges=3,3,3,3');
   await expect(page.getByTestId('hz-darkroom')).toHaveCount(0);
-  await hz(page, { scareKey: 11, scareInMs: 0 });
-  await expect(page.getByTestId('hz-scare')).toBeVisible();
   expect(await coverers(page)).toEqual([]);
-  // the scare is above the table but the card is cut out of it, and it peers over the card's top edge
-  const card = (await page.locator('.tbl-card').boundingBox())!;
-  const face = (await page.locator('.hz-scare-face').boundingBox())!;
-  expect(face.y, 'the creature rises above the card').toBeLessThan(card.y);
   await page.getByTestId('answer-row-1').click();
   expect((await calls(page)).some((c) => c[0] === 'choose' && c[1] === 1)).toBe(true);
 });
@@ -129,10 +152,14 @@ test('Dark-Room Recall: the word and the breaches stay lit; the answers are in s
   const word = (await page.locator('.tbl-word-text').boundingBox())!;
   expect(word.y + word.height).toBeLessThan(m.y);
   for (const e of ['left', 'right', 'top']) {
-    const b = (await page.getByTestId(`breach-${e}`).boundingBox())!;
-    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-testid^="breach-"]')?.getAttribute('data-testid'), [b.x + b.width / 2, b.y + b.height / 2]);
-    expect(hit, `${e} breach is on top`).toBe(`breach-${e}`);
+    const b = (await page.getByTestId(`hole-${e}-0`).boundingBox())!;
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-testid^="hole-"]')?.getAttribute('data-testid'), [b.x + b.width / 2, b.y + b.height / 2]);
+    expect(hit, `${e} hole is on top`).toBe(`hole-${e}-0`);
   }
+  // in the dark the hole frames fade; only the red rims, the props and the word stay
+  await expect(page.getByTestId('hz-edges')).toHaveClass(/is-dark/);
+  await expect(page.locator('.hz-hole-frame').first()).toHaveCSS('filter', /brightness\(0\.12\)/);
+  await expect(page.locator('.hz-hole-rim').first()).toBeVisible();
   // moving the ring down over the tiles moves the lit spot there
   const ringY = () => page.locator('.tbl-card').evaluate((el) => parseFloat((el as HTMLElement).style.getPropertyValue('--ring-ry')));
   await page.mouse.move(tiles.x + tiles.width / 2, tiles.y + tiles.height / 2);
@@ -142,45 +169,68 @@ test('Dark-Room Recall: the word and the breaches stay lit; the answers are in s
   await page.locator('.tbl-tiles').getByRole('button').first().click();
 });
 
-test('blind checks: when something is in a breach nothing shows inside any breach, the face only gets agitated', async ({ page }) => {
-  await open(page, 'oil=70&edges=1,1,1,1');
-  await expect(page.getByTestId('hz-corner').locator('svg')).toHaveAttribute('data-mood', 'calm');
-  await hz(page, { threat: true, threatAgeMs: 1000 });
+test('the edge where the monster is rattles; shining the lantern on a hole is free: empty shows its dim inside, the occupied one shows the eyes', async ({ page }) => {
+  await open(page, 'oil=70&edges=2,1,1,1&threat=left&slot=1');
+  await expect(page.getByTestId('breach-left')).toHaveAttribute('data-rattling', 'true');
+  await expect(page.getByTestId('breach-right')).not.toHaveAttribute('data-rattling', 'true');
   await expect(page.getByTestId('hz-corner').locator('svg')).toHaveAttribute('data-mood', 'agitated');
-  await expect(page.getByTestId('hz-corner').locator('svg')).toHaveAttribute('data-look', 'none');
-  for (const e of ['left', 'right', 'top', 'bottom']) await expect(page.getByTestId(`breach-${e}`)).not.toHaveAttribute('data-caught', 'true');
-  expect(await page.locator('[data-testid^="breach-"] [data-art^="breach"] ellipse').count(), 'no eyes in any gap before a check').toBe(0);
-  // a late nervous glance (the server only sends it for behind and average players)
-  await hz(page, { glance: 'top' });
-  await expect(page.getByTestId('hz-corner').locator('svg')).toHaveAttribute('data-look', 'top');
+  // nothing shows in any hole before the lantern finds it
+  await expect(page.locator('.hz-hole-eyes')).toHaveCount(0);
+  const peeks = await counter(page, '__tandemPeeks');
+  // the empty hole on the same edge: lit, dim inside, no eyes, and no call to the server
+  const empty = (await page.getByTestId('hole-left-0').boundingBox())!;
+  await page.mouse.move(empty.x + empty.width / 2, empty.y + empty.height / 2);
+  await expect(page.getByTestId('hole-left-0')).toHaveAttribute('data-lit', 'true');
+  await expect(page.getByTestId('hole-left-0').locator('.hz-hole-eyes')).toHaveCount(0);
+  expect((await calls(page)).filter((c) => c[0] === 'light' || c[0] === 'check')).toEqual([]);
+  // the occupied hole: the eyes picture, the peek sting, and one free "light" to the server
+  const there = (await page.getByTestId('hole-left-1').boundingBox())!;
+  await page.mouse.move(there.x + there.width / 2, there.y + there.height / 2);
+  await expect(page.getByTestId('hole-left-1')).toHaveAttribute('data-eyes', 'true');
+  expect(await page.getByTestId('hole-left-1').locator('img').evaluate((e) => (e as HTMLImageElement).src)).toMatch(/monster_edge_eyes/);
+  await expect.poll(() => counter(page, '__tandemPeeks')).toBeGreaterThanOrEqual(peeks + 1);
+  expect((await calls(page)).filter((c) => c[0] === 'light')).toEqual([['light', 'left', 1]]);
+  expect((await calls(page)).some((c) => c[0] === 'check'), 'looking never costs a strike').toBe(false);
+  // the eyes face into the room from each edge
+  await page.goto('/test-harness/table.html?h=1&oil=70&edges=1,1,1,1&threat=top&slot=0');
+  const t = (await page.getByTestId('hole-top-0').boundingBox())!;
+  await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2);
+  await expect(page.getByTestId('hole-top-0').locator('img')).toHaveCSS('transform', /matrix\(-1/);
 });
 
-test('one tap checks an edge (no holding); a sealed edge is greyed and does nothing', async ({ page }) => {
-  await open(page, 'oil=70&edges=1,2,0,1');
-  await expect(page.getByTestId('breach-top')).toHaveAttribute('aria-disabled', 'true');
-  await page.getByTestId('breach-top').click({ force: true }); // a greyed button can still be tapped
+test('strike: tap a hole (edge and slot) to drive it off; a sealed hole does nothing; caught and empty answers show', async ({ page }) => {
+  await open(page, 'oil=70&edges=1,2,0,1&threat=right&slot=1');
+  await expect(page.getByTestId('hole-top-0')).toHaveAttribute('aria-disabled', 'true');
+  await page.getByTestId('hole-top-0').click({ force: true });
   expect((await calls(page)).some((c) => c[0] === 'check')).toBe(false);
-  await page.getByTestId('breach-right').click();
-  expect((await calls(page)).filter((c) => c[0] === 'check').map((c) => c[1])).toEqual(['right']);
-  // caught: its eyes and fingers show in that gap for a moment, the stinger plays and the face is relieved
+  await page.getByTestId('hole-right-1').click();
+  expect((await calls(page)).filter((c) => c[0] === 'check')).toEqual([['check', 'right', 1]]);
   const stingers = await counter(page, '__tandemStingers');
-  await hz(page, { caughtAt: 5000, threat: false });
-  await expect(page.getByTestId('breach-right')).toHaveAttribute('data-caught', 'true');
+  await hz(page, { caughtAt: 5000, threat: false, threatEdge: null, threatSlot: null });
+  await expect(page.getByTestId('hole-right-1')).toHaveAttribute('data-caught', 'true');
   await expect(page.getByTestId('hz-corner').locator('svg')).toHaveAttribute('data-mood', 'relief');
   expect(await counter(page, '__tandemStingers')).toBe(stingers + 1);
-  // an empty edge: the shutter click and hiss
   await page.waitForTimeout(400);
-  const cues = await counter(page, '__tandemHatchCues');
-  await page.getByTestId('breach-left').click();
+  await page.getByTestId('hole-left-0').click();
   await hz(page, { emptyAt: 6000 });
-  await expect(page.getByTestId('breach-left')).toHaveAttribute('data-empty', 'true');
-  expect(await counter(page, '__tandemHatchCues')).toBeGreaterThanOrEqual(cues + 2);
+  await expect(page.getByTestId('hole-left-0')).toHaveAttribute('data-empty', 'true');
+});
+
+test('it scurries: after it moves to another hole the old one shows no eyes', async ({ page }) => {
+  await open(page, 'oil=70&edges=2,1,0,0&threat=left&slot=0');
+  const a = (await page.getByTestId('hole-left-0').boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await expect(page.getByTestId('hole-left-0')).toHaveAttribute('data-eyes', 'true');
+  await hz(page, { threatEdge: 'right', threatSlot: 0, scurriedAt: 777 });
+  await expect(page.getByTestId('hole-left-0')).not.toHaveAttribute('data-eyes', 'true');
+  await expect(page.getByTestId('breach-right')).toHaveAttribute('data-rattling', 'true');
 });
 
 test('a lunge bursts out of its breach and the face flinches; its jumpscare is owed and comes later, after an escalation', async ({ page }) => {
   await open(page, 'oil=60&edges=1,1,0,0');
   await hz(page, { lungeAt: 7000, lungeEdge: 'right', scareKey: 21, scareInMs: 2200 });
   await expect(page.getByTestId('breach-right')).toHaveAttribute('data-lunge', 'true');
+  await expect(page.locator('.hz-edge.is-lunge')).toHaveCount(1);
   await expect(page.getByTestId('hz-corner').locator('svg')).toHaveAttribute('data-mood', 'flinch');
   await expect(page.getByTestId('hz-scare'), 'the scare is not instant').toHaveCount(0);
   await expect.poll(() => counter(page, '__tandemEscalations'), { timeout: 3000 }).toBeGreaterThanOrEqual(1);

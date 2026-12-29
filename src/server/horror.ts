@@ -21,7 +21,9 @@ export type ScareKind = 'lunge' | 'blackout' | 'breakdown';
 
 export type HzSeat = {
   edges: Record<Edge, number>;
-  monster: { edge: Edge; slot: number; at: number; linger: number } | null;
+  monster: { edge: Edge; slot: number; at: number; linger: number; revealedAt?: number | undefined; graceMs?: number | undefined } | null;
+  /** When the monster last scurried to another hole (it was spotted and the player waited too long). */
+  scurriedAt?: number | undefined;
   /** When the next monster may climb in. */
   nextAt: number;
   /** Card these counters belong to. */
@@ -50,6 +52,9 @@ export const SCARE_DELAY_MIN_MS = 1500;
 export const SCARE_DELAY_MAX_MS = 6000;
 /** Behind and average players see a nervous glance toward the monster in the last 35 percent of its linger. */
 export const GLANCE_FROM = 0.65;
+/** After the lantern first lights the monster, the player has this long (1.2 to 2.0 s) to strike before it scurries. */
+export const GRACE_MIN_MS = 1200;
+export const GRACE_MAX_MS = 2000;
 
 const BASE_LINGER = (round: number) => (round <= 3 ? 8500 : round <= 7 ? 7000 : 5500);
 const SPAWN = (round: number): [number, number] => (round <= 3 ? [3200, 4800] : round <= 7 ? [2400, 3800] : [1600, 2800]);
@@ -119,7 +124,39 @@ export function owe(hz: HzSeat, now: number, kind: ScareKind, rng = Math.random)
 
 export type TickCtx = { now: number; round: number; z?: number | null; live: boolean; answered: boolean };
 /** Move one player's monster along. Returns 'lunge' when it lunged on this tick, 'spawn' when it climbed in. */
-export function tick(hz: HzSeat, c: TickCtx, rng = Math.random): 'lunge' | 'spawn' | null {
+/** Every hole that is open now: each open edge has as many holes as it is wide (1 to 3). */
+export function holes(hz: HzSeat): { edge: Edge; slot: number }[] {
+  const out: { edge: Edge; slot: number }[] = [];
+  for (const e of EDGES) for (let s = 0; s < hz.edges[e]; s++) out.push({ edge: e, slot: s });
+  return out;
+}
+/** Move the monster to a different open hole (same linger clock). False when there is nowhere else to go. */
+export function scurry(hz: HzSeat, now: number, rng = Math.random): boolean {
+  const m = hz.monster;
+  if (!m) return false;
+  const others = holes(hz).filter((h) => h.edge !== m.edge || h.slot !== m.slot);
+  m.revealedAt = undefined; m.graceMs = undefined;
+  if (!others.length) return false;
+  const to = others[Math.floor(rng() * others.length)]!;
+  m.edge = to.edge; m.slot = to.slot;
+  hz.scurriedAt = now;
+  return true;
+}
+export type LightResult = 'revealed' | 'seen' | 'empty' | 'off';
+/**
+ * The lantern ring shines on one hole: free (no oil, never a miss). If the monster is in it, its eyes show and the
+ * first time starts a short grace window; strike within it, or it scurries.
+ */
+export function light(hz: HzSeat, edge: Edge, slot: number, now: number, live: boolean, rng = Math.random): LightResult {
+  if (!live || !hz.monster) return live ? 'empty' : 'off';
+  if (hz.monster.edge !== edge || hz.monster.slot !== slot) return 'empty';
+  if (hz.monster.revealedAt) return 'seen';
+  hz.monster.revealedAt = now;
+  hz.monster.graceMs = GRACE_MIN_MS + Math.floor(rng() * (GRACE_MAX_MS - GRACE_MIN_MS));
+  return 'revealed';
+}
+
+export function tick(hz: HzSeat, c: TickCtx, rng = Math.random): 'lunge' | 'spawn' | 'scurry' | null {
   // An owed scare that has fired is cleared a moment later (it may fire in the Question or the Reveal).
   if (hz.pendingScareAt && c.now > hz.pendingScareAt + 1500) { hz.pendingScareAt = 0; hz.pendingKind = null; }
   if (hz.round !== c.round) {
@@ -128,6 +165,10 @@ export function tick(hz: HzSeat, c: TickCtx, rng = Math.random): 'lunge' | 'spaw
   // Reveal, the hosts reading, or already answered: nothing new starts and nothing drains.
   if (!c.live || c.answered) { hz.monster = null; return null; }
   if (hz.monster) {
+    // Spotted and left too long: it scurries to another hole (a late strike now misses).
+    if (hz.monster.revealedAt && c.now >= hz.monster.revealedAt + (hz.monster.graceMs ?? GRACE_MIN_MS) && c.now - hz.monster.at < hz.monster.linger) {
+      if (scurry(hz, c.now, rng)) return 'scurry';
+    }
     if (c.now - hz.monster.at < hz.monster.linger) return null;
     hz.lungeEdge = hz.monster.edge;
     hz.monster = null;
@@ -180,6 +221,9 @@ export function hzView(hz: HzSeat | undefined, now: number, z?: number | null) {
     threatEdge: hz.monster ? hz.monster.edge : null,
     threatSlot: hz.monster ? (hz.monster.slot ?? 0) : null,
     threatAgeMs: hz.monster ? now - hz.monster.at : 0,
+    /** The lantern has lit it: ms left before it scurries (null when not spotted yet). */
+    graceLeftMs: hz.monster?.revealedAt ? Math.max(0, hz.monster.revealedAt + (hz.monster.graceMs ?? GRACE_MIN_MS) - now) : null,
+    scurriedAt: hz.scurriedAt ?? 0,
     lingerMs: hz.monster?.linger ?? 0,
     glance: glance(hz, now, z),
     lunges: hz.lunges,

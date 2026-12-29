@@ -80,14 +80,21 @@ function RoomPage() {
   const inTable = state.phase === "question" || state.phase === "reveal";
   useHostVoice(state, me.id, name, hostDone, fx);
   useSoundEffects(state, me.id);
+  // Horror skin everywhere: while connecting or when the room is missing, follow the menu's switch; in a room, follow the room.
+  const effectiveHorror = state.phase === "missing" || state.phase === "connecting" ? s.horrorMode : Boolean(state.horrorMode);
+  useEffect(() => {
+    document.documentElement.dataset.skin = effectiveHorror ? "horror" : "parlor";
+  }, [effectiveHorror]);
+  // A horror room turns the menu switch on, so going back to the menu keeps Horror mode.
+  useEffect(() => { if (state.horrorMode && !s.horrorMode) set({ horrorMode: true }); }, [state.horrorMode]);
 
   return (
     <MotionConfig reducedMotion="user">
-    <main data-skin={state.horrorMode ? "horror" : "parlor"} className="no-cursor relative h-dvh overflow-hidden">
+    <main data-skin={effectiveHorror ? "horror" : "parlor"} className="no-cursor relative h-dvh overflow-hidden">
       <KitDefs />
       <HandPointer />
       <CineLayer state={state} meId={me.id} />
-      <img src={table} alt="" className="camera-push absolute inset-0 h-full w-full object-cover opacity-80" />
+      <img src={table} alt="" className="tbl-felt camera-push absolute inset-0 h-full w-full object-contain opacity-80" />
       <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-transparent to-background/80" />
 
       {inTable ? (

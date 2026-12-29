@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { castVote, tickBotsHuman } from '../src/server/rooms.ts';
-import { botEdgeCheckDelayMs, botEmptyTapChance, planBotTurn, planBotVotes } from '../src/server/bot-ai.js';
+import { applyBotHexes, botCatchPenalty, botEdgeCheckDelayMs, botEmptyTapChance, planBotTurn, planBotVotes, tickBotsQuestion } from '../src/server/bot-ai.js';
 // Human-like bots: the planner only decides; the room runs each intent through the same rules as a human request.
 type Seat = Record<string, any>;
 const seat = (id: string, score: number, over: Seat = {}): Seat => ({
@@ -112,4 +112,33 @@ test('the same vote rule applies to bots and humans: only in the Reveal', () => 
   assert.equal(castVote(r, 'b', 'MICRO_STEAL', 1), false, 'no votes during the question');
   r.phase = 'reveal';
   assert.equal(castVote(r, 'b', 'NOT_A_PERK', 1), false);
+});
+
+test('hexes slow bots down like people: heavy cursor +2.0-3.5 s, inverted +1.5-2.5 s, ink +0.8-1.5 s, each once per card', () => {
+  const now = NOW;
+  const heavy: Seat = { cursorHex: { type: 'HEAVY_CURSOR', until: now + 9000 } };
+  const d1 = applyBotHexes(heavy, 3, now, () => 0);
+  assert.equal(d1, 2000);
+  assert.equal(applyBotHexes(heavy, 3, now + 100, () => 0), 2000, 'once per card');
+  assert.equal(applyBotHexes({ cursorHex: { type: 'HEAVY_CURSOR', until: now + 9000 } }, 3, now, () => 0.999) <= 3500, true);
+  const inv: Seat = { cursorHex: { type: 'INVERTED_CONTROLS', until: now + 9000 } };
+  assert.equal(applyBotHexes(inv, 3, now, () => 0), 1500);
+  assert.ok(inv.botSwapMiss >= 0.25 && inv.botSwapMiss <= 0.35);
+  const inked: Seat = { inkUntil: now + 4000 };
+  assert.equal(applyBotHexes(inked, 3, now, () => 0), 800);
+  assert.equal(applyBotHexes({}, 3, now), 0, 'no hex: no delay');
+  assert.equal(applyBotHexes(heavy, 4, now + 20000, () => 0), 0, 'a new card starts clean (the hex has run out)');
+});
+
+test('a hexed bot answers later, may tap a flipped row, and catches bombs worse', () => {
+  const b: Seat = bot('b', 100, 0, { botAvgDelayMs: 3000, botAccuracy: 1, cursorHex: { type: 'INVERTED_CONTROLS', until: NOW + 20_000 } });
+  const r: any = { phase: 'question', reading: false, baseDeadline: NOW + 20_000 - 3500, round: 2, players: new Map([['b', b]]) };
+  tickBotsQuestion(r, NOW, () => 1, () => 0); // elapsed 3.5 s: a calm bot would answer now
+  assert.equal(b.choice, null, 'still hesitating');
+  tickBotsQuestion(r, NOW + 2000, () => 1, () => 0); // swap-miss roll 0 < 0.25: taps the wrong row
+  assert.notEqual(b.choice, null);
+  assert.notEqual(b.choice, 1, 'tapped a flipped row');
+  assert.equal(botCatchPenalty({ cursorHex: { type: 'HEAVY_CURSOR', until: NOW + 1 } }, NOW), 0.2);
+  assert.equal(botCatchPenalty({ inkUntil: NOW + 1 }, NOW), 0.1);
+  assert.equal(botCatchPenalty({}, NOW), 0);
 });

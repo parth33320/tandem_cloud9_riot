@@ -63,10 +63,25 @@ export type KitButtonProps = {
   overlay?: ReactNode | undefined;
   /** Not interactive and not greyed (result rows). */
   staticRow?: boolean | undefined;
+  /** One line on what it does, shown in the tooltip (hover, keyboard focus, long press). Falls back to the name. */
+  description?: string | undefined;
 };
 
-export function KitButton({ variant = "token", icon, name, children, sub, disabled, reason, waiting, on, onClick, className = "", size, letter, testId, dataset, badge, overlay, staticRow }: KitButtonProps) {
+/** Text for a button's tooltip: the reason when it is greyed, else what it does. */
+export function tipText(name: string, description?: string, reason?: string, grey?: boolean) {
+  if (grey && reason) return `${name}: ${reason}`;
+  return description ? `${name}: ${description}` : name;
+}
+
+export function KitButton({ variant = "token", icon, name, children, sub, disabled, reason, waiting, on, onClick, className = "", size, letter, testId, dataset, badge, overlay, staticRow, description }: KitButtonProps) {
   const [tip, setTip] = useState(false);
+  // Hover (mouse) and keyboard focus show the tooltip for as long as they last; a tap or long press shows it briefly.
+  const [hover, setHover] = useState(false);
+  const [below, setBelow] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
+  // Answer rows already show their text: they only explain themselves when greyed.
+  const answerRow = variant === "tag" && !!letter;
+  const place = () => { const r = wrapRef.current?.getBoundingClientRect(); setBelow(!!r && r.top < 90); };
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shown = useRef(false);
   const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
@@ -79,7 +94,7 @@ export function KitButton({ variant = "token", icon, name, children, sub, disabl
   const down = () => {
     shown.current = false;
     clear();
-    timer.current = setTimeout(() => { shown.current = true; setTip(true); }, LONG_PRESS_MS);
+    timer.current = setTimeout(() => { shown.current = true; place(); setTip(true); }, LONG_PRESS_MS);
   };
   const up = () => clear();
   const grey = !!disabled;
@@ -87,7 +102,7 @@ export function KitButton({ variant = "token", icon, name, children, sub, disabl
   const data: Record<string, string | number> = {};
   for (const [k, v] of Object.entries(dataset ?? {})) data[`data-${k}`] = v;
   return (
-    <span className={`kb-wrap ${variant === "tag" || variant === "plank" ? "kb-wrap-block" : ""}`}>
+    <span ref={wrapRef} className={`kb-wrap ${variant === "tag" || variant === "plank" ? "kb-wrap-block" : ""}`}>
       <button
         type="button"
         data-testid={testId}
@@ -99,12 +114,15 @@ export function KitButton({ variant = "token", icon, name, children, sub, disabl
         title={undefined}
         onPointerDown={down}
         onPointerUp={up}
-        onPointerLeave={up}
+        onPointerEnter={(e) => { if (e.pointerType === "mouse" && !staticRow && !answerRow) { place(); setHover(true); } }}
+        onPointerLeave={() => { up(); setHover(false); }}
         onPointerCancel={up}
+        onFocus={(e) => { if (!staticRow && !answerRow && e.currentTarget.matches(":focus-visible")) { place(); setHover(true); } }}
+        onBlur={() => setHover(false)}
         onContextMenu={(e) => { if (variant === "token") e.preventDefault(); }}
         onClick={(e) => {
           if (shown.current) { shown.current = false; e.preventDefault(); return; }
-          if (grey || waiting) { if (reason) setTip(true); return; }
+          if (grey || waiting) { if (reason) { place(); setTip(true); } return; }
           onClick?.();
         }}
         style={size ? { width: size, height: size } : undefined}
@@ -132,20 +150,26 @@ export function KitButton({ variant = "token", icon, name, children, sub, disabl
         {badge !== undefined && <span className="kb-badge" aria-hidden="true">{badge}</span>}
         {grey && <span className="kb-slash" aria-hidden="true" />}
       </button>
-      {tip && (variant === "token" || reason) && (
-        <span className="kb-tip" role="status">{grey && reason ? `${name}: ${reason}` : name}</span>
+      {(tip || hover) && (!answerRow || (grey && reason)) && (
+        <span className={`kb-tip ${below ? "is-below" : ""}`} role="status">{tipText(name, description, reason, grey)}</span>
       )}
     </span>
   );
 }
 
 /** Our own on/off switch (no browser checkbox). */
-export function KitSwitch({ on, onChange, name }: { on: boolean; onChange: (v: boolean) => void; name: string }) {
+export function KitSwitch({ on, onChange, name, description }: { on: boolean; onChange: (v: boolean) => void; name: string; description?: string | undefined }) {
+  const [hover, setHover] = useState(false);
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={name} onClick={() => onChange(!on)} className="kit-switch">
+    <span className="kb-wrap">
+    {hover && description && <span className="kb-tip" role="status">{`${name}: ${description}`}</span>}
+    <button type="button" role="switch" aria-checked={on} aria-label={name} onClick={() => onChange(!on)} className="kit-switch"
+      onPointerEnter={(e) => { if (e.pointerType === "mouse") setHover(true); }} onPointerLeave={() => setHover(false)}
+      onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) setHover(true); }} onBlur={() => setHover(false)}>
       <span className="kit-knob" />
       <span className="kit-switch-word" aria-hidden="true">{on ? "On" : "Off"}</span>
     </button>
+    </span>
   );
 }
 

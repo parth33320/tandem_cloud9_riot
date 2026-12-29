@@ -104,6 +104,28 @@ export function reconcileBotRoster(room, rng = Math.random) {
 /**
  * Simulates bot answers during active question clock once each bot's response delay has elapsed.
  */
+/**
+ * What a hex or an ink splat does to a bot, the same as it would to a person (decided once per hex per card):
+ * HEAVY_CURSOR: +2.0 to 3.5 s before answering (and a worse bomb catch, see botCatchPenalty);
+ * INVERTED_CONTROLS: +1.5 to 2.5 s of hesitation and a 25 to 35 percent chance to tap a wrong (flipped) row;
+ * ink: +0.8 to 1.5 s and a 10 percent extra miss while the splat is up.
+ */
+export function applyBotHexes(p, round, now = Date.now(), rng = Math.random) {
+  if (p.botHexRound !== round) { p.botHexRound = round; p.botHexDelayMs = 0; p.botHexSeen = {}; p.botSwapMiss = 0; p.botInkMiss = 0; }
+  const seen = p.botHexSeen;
+  const hex = p.cursorHex && p.cursorHex.until > now ? p.cursorHex.type : null;
+  if (hex === 'HEAVY_CURSOR' && !seen.heavy) { seen.heavy = true; p.botHexDelayMs += 2000 + Math.floor(rng() * 1500); }
+  if (hex === 'INVERTED_CONTROLS' && !seen.inverted) { seen.inverted = true; p.botHexDelayMs += 1500 + Math.floor(rng() * 1000); p.botSwapMiss = 0.25 + rng() * 0.1; }
+  if ((p.inkUntil ?? 0) > now && !seen.ink) { seen.ink = true; p.botHexDelayMs += 800 + Math.floor(rng() * 700); p.botInkMiss = 0.1; }
+  return p.botHexDelayMs;
+}
+/** How much worse a hexed or splatted bot catches bombs (subtracted from its catch chance). */
+export function botCatchPenalty(p, now = Date.now()) {
+  const heavy = p.cursorHex && p.cursorHex.until > now && p.cursorHex.type === 'HEAVY_CURSOR' ? 0.2 : 0;
+  const ink = (p.inkUntil ?? 0) > now ? 0.1 : 0;
+  return heavy + ink;
+}
+
 export function tickBotsQuestion(room, now = Date.now(), rightForFn, rng = Math.random) {
   if (room.phase !== 'question' || room.reading || !room.baseDeadline) return;
   const roundStart = room.baseDeadline - 20000;
@@ -111,11 +133,14 @@ export function tickBotsQuestion(room, now = Date.now(), rightForFn, rng = Math.
 
   for (const p of room.players.values()) {
     if (!p.isBot || p.role !== 'player' || p.choice !== null) continue;
-    const targetDelay = p.botRoundDelayMs ?? p.botAvgDelayMs ?? 7500;
+    const extra = applyBotHexes(p, room.round, now, rng);
+    const targetDelay = (p.botRoundDelayMs ?? p.botAvgDelayMs ?? 7500) + extra;
     if (elapsed < targetDelay) continue;
 
     const right = rightForFn(room, p);
-    const hit = rng() < (p.botAccuracy ?? 0.6);
+    // A bot only knows what a person would: under inverted controls the rows flip, so it may tap the wrong one.
+    const flipped = (p.botSwapMiss ?? 0) > 0 && rng() < p.botSwapMiss;
+    const hit = !flipped && rng() < Math.max(0.05, (p.botAccuracy ?? 0.6) - (p.botInkMiss ?? 0));
     if (hit && typeof right === 'number' && right >= 0) {
       p.choice = right;
     } else {

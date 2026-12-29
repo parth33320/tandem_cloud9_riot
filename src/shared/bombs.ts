@@ -154,6 +154,8 @@ export function ringRadius(widthPct: number, wide: boolean): number {
   return Math.min(MAX_RING_RADIUS, base * (wide ? WIDE_CATCH_FACTOR : 1));
 }
 
+/** Extra reach (card widths) so the bomb icon, not just its centre point, counts as inside the ring. */
+export const BOMB_PAD = 0.04;
 /** Time step for checking a bomb's flight against the ring (ms). */
 const FLIGHT_STEP_MS = 20;
 
@@ -163,7 +165,7 @@ const FLIGHT_STEP_MS = 20;
  * the ring really was at each moment, so a catch in the air counts as well as one on the line.
  * Returns the time of the catch, or 0 for a miss.
  */
-export function catchTime(b: Pick<Bomb, 'x0' | 'vx' | 'spawnedAt' | 'landAt'>, ring: number | Ring | undefined, radius: number, magnet: boolean): number {
+export function catchTime(b: Pick<Bomb, 'x0' | 'vx' | 'spawnedAt' | 'landAt'>, ring: number | Ring | undefined, radius: number, magnet: boolean, until?: number): number {
   if (ring === undefined) return 0;
   const landX = bombX(b, b.landAt);
   if (typeof ring === 'number') {
@@ -172,15 +174,16 @@ export function catchTime(b: Pick<Bomb, 'x0' | 'vx' | 'spawnedAt' | 'landAt'>, r
     return Math.abs(bx - ring) <= radius ? b.landAt : 0;
   }
   const k = aspectOf(ring.k);
-  for (let t = b.spawnedAt; t <= b.landAt + FLIGHT_STEP_MS / 2; t += FLIGHT_STEP_MS) {
-    const tt = Math.min(t, b.landAt);
+  const end = Math.min(b.landAt, until ?? b.landAt);
+  for (let t = b.spawnedAt; t <= end + FLIGHT_STEP_MS / 2; t += FLIGHT_STEP_MS) {
+    const tt = Math.min(t, end);
     const p = ringAt(ring, tt);
     if (!p) continue;
     let bx = bombX(b, tt);
     const by = bombProgress(b, tt);
     // The magnet bends the bomb toward the ring in the last part of its fall.
     if (magnet && by > 0.6) bx += clamp(p.x - bx, -MAGNET_PULL, MAGNET_PULL) * ((by - 0.6) / 0.4);
-    if (inRing(bx, by, p, radius, k)) return tt;
+    if (inRing(bx, by, p, radius + BOMB_PAD, k)) return tt;
   }
   return 0;
 }

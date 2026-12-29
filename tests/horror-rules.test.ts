@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as H from '../src/server/horror.ts';
-import { horrorCheck, horrorTick, hzEvent, mineView } from '../src/server/rooms.ts';
+import { horrorCheck, horrorLight, horrorTick, hzEvent, mineView } from '../src/server/rooms.ts';
 import { PROFILES, simulate } from '../scripts/horror-sim.ts';
 // Horror Mode rework: per-player monsters, four edge breaches, blind checks, owed jumpscares.
 const NOW = 1_700_000_000_000;
@@ -65,7 +65,7 @@ test('a monster left alone lunges after its linger, owes a delayed scare, and lu
 
 test('checks are blind taps: the right edge catches it, an empty or closed edge does not, and taps have a short cooldown', () => {
   const hz = H.newHz(0, NOW, 1);
-  hz.monster = { edge: 'right', at: NOW, linger: 8000 };
+  hz.monster = { edge: 'right', slot: 0, at: NOW, linger: 8000 };
   assert.equal(H.check(hz, 'top', NOW + 100, true), 'closed');
   assert.equal(H.check(hz, 'left', NOW + 100, true), 'empty');
   assert.equal(H.check(hz, 'right', NOW + 200, true), 'cooldown');
@@ -74,22 +74,98 @@ test('checks are blind taps: the right edge catches it, an empty or closed edge 
   assert.equal(H.check(hz, 'left', NOW + 2000, false), 'off', 'nothing to check in the Reveal');
 });
 
-test('the screen never learns where the monster is, except a late glance for behind and average players', () => {
+test('the view says which edge rattles and which hole it is in (shown only when the lantern lights it), plus the late glance', () => {
   const hz = H.newHz(0, NOW, 1);
-  hz.monster = { edge: 'top', at: NOW, linger: 8000 };
-  const early = H.hzView(hz, NOW + 1000, 0)!;
-  assert.equal(early.threat, true);
-  assert.equal(early.glance, null);
-  const { edges: _edges, ...rest } = early;
-  assert.ok(!JSON.stringify(rest).includes('top'), 'no monster edge anywhere in the view');
+  hz.edges.top = 2;
+  hz.monster = { edge: 'top', slot: 1, at: NOW, linger: 8000 };
+  const v = H.hzView(hz, NOW + 1000, 0)!;
+  assert.equal(v.threat, true);
+  assert.equal(v.threatEdge, 'top');
+  assert.equal(v.threatSlot, 1);
+  assert.equal(v.graceLeftMs, null, 'not spotted yet');
+  assert.equal(v.glance, null);
   assert.equal(H.hzView(hz, NOW + 5300, 0)!.glance, 'top', 'final 35 percent: a nervous glance');
-  assert.equal(H.hzView(hz, NOW + 5300, -1)!.glance, 'top');
   assert.equal(H.hzView(hz, NOW + 7900, 1.5)!.glance, null, 'strong players stay non-directional');
+});
+
+test('each open edge has as many holes as it is wide; the monster climbs into one of them', () => {
+  const hz = H.newHz(0, NOW, 1);
+  hz.edges = { left: 3, right: 1, top: 0, bottom: 2 };
+  assert.equal(H.holes(hz).length, 6);
+  for (let i = 0; i < 40; i++) {
+    hz.monster = null; hz.nextAt = 0; hz.lunges = 0;
+    H.tick(hz, { now: NOW + i, round: 1, z: 0, live: true, answered: false });
+    const m = hz.monster!;
+    assert.ok(m.slot >= 0 && m.slot < hz.edges[m.edge], `slot ${m.slot} on ${m.edge}`);
+  }
+});
+
+test('shining the lantern on a hole is free: no oil, never a miss; lighting the monster starts a 1.2 to 2 s grace window', () => {
+  const hz = H.newHz(0, NOW, 1);
+  hz.edges = { left: 2, right: 1, top: 0, bottom: 0 };
+  hz.monster = { edge: 'left', slot: 1, at: NOW, linger: 8000 };
+  assert.equal(H.light(hz, 'left', 0, NOW + 10, true), 'empty');
+  assert.equal(H.light(hz, 'right', 0, NOW + 10, true), 'empty');
+  assert.equal(hz.emptyAt, 0, 'looking is not a miss');
+  assert.equal(H.light(hz, 'left', 1, NOW + 100, true, fixed(0)), 'revealed');
+  assert.equal(H.light(hz, 'left', 1, NOW + 300, true), 'seen', 'only the first look starts the window');
+  assert.equal(hz.monster!.graceMs, H.GRACE_MIN_MS);
+  const v = H.hzView(hz, NOW + 600, 0)!;
+  assert.equal(v.graceLeftMs, H.GRACE_MIN_MS - 500);
+  assert.equal(H.light(hz, 'left', 1, NOW, false), 'off', 'nothing in the Reveal');
+  const g = H.newHz(0, NOW, 1); g.monster = { edge: 'left', slot: 0, at: NOW, linger: 8000 };
+  H.light(g, 'left', 0, NOW, true, fixed(0.999));
+  assert.ok(g.monster!.graceMs! <= H.GRACE_MAX_MS && g.monster!.graceMs! >= H.GRACE_MIN_MS);
+});
+
+test('spotted and left too long, it scurries to another hole, so a late strike on the old hole misses', () => {
+  const hz = H.newHz(0, NOW, 1, fixed(0));
+  hz.edges = { left: 2, right: 1, top: 0, bottom: 0 };
+  hz.monster = { edge: 'left', slot: 0, at: NOW, linger: 8000 };
+  H.light(hz, 'left', 0, NOW + 100, true, fixed(0));
+  assert.equal(H.tick(hz, { now: NOW + 100 + H.GRACE_MIN_MS - 1, round: 1, z: 0, live: true, answered: false }), null, 'still inside the window');
+  assert.equal(H.tick(hz, { now: NOW + 100 + H.GRACE_MIN_MS, round: 1, z: 0, live: true, answered: false }, fixed(0)), 'scurry');
+  const m = hz.monster!;
+  assert.ok(m.edge !== 'left' || m.slot !== 0, 'it moved');
+  assert.equal(m.at, NOW, 'same linger clock');
+  assert.equal(hz.scurriedAt, NOW + 100 + H.GRACE_MIN_MS);
+  hz.lastCheckAt = 0;
+  assert.equal(H.check(hz, 'left', NOW + 2000, true, Math.random, 0), 'empty', 'the old hole is empty now');
+  // with a single hole there is nowhere to go: it stays, and the window resets
+  const one = H.newHz(-1.5, NOW, 1);
+  one.monster = { edge: 'left', slot: 0, at: NOW, linger: 8000 };
+  H.light(one, 'left', 0, NOW, true, fixed(0));
+  assert.equal(H.tick(one, { now: NOW + H.GRACE_MIN_MS, round: 1, z: -1.5, live: true, answered: false }), null);
+  assert.equal(one.monster!.revealedAt, undefined);
+});
+
+test('a strike names the hole: the right hole catches it (+15 oil, the widest breach narrows), the wrong hole on the same edge misses (-5)', () => {
+  const a = seat('a'); const r = room([a]);
+  horrorTick(r);
+  a.hz.edges = { left: 2, right: 3, top: 0, bottom: 0 };
+  a.hz.monster = { edge: 'left', slot: 1, at: Date.now(), linger: 8000 };
+  a.lanternPct = 80;
+  assert.equal(horrorCheck(r, a, 'left', Date.now(), 0), 'empty');
+  assert.equal(a.lanternPct, 75);
+  a.hz.lastCheckAt = 0;
+  assert.equal(horrorCheck(r, a, 'left', Date.now(), 1), 'caught');
+  assert.equal(a.lanternPct, 90);
+  assert.equal(a.hz.edges.right, 2, 'the widest breach closed by one');
+});
+
+test('the lantern costs nothing on a real room', () => {
+  const a = seat('a'); const r = room([a]);
+  horrorTick(r);
+  a.hz.monster = { edge: 'left', slot: 0, at: Date.now(), linger: 8000 };
+  a.lanternPct = 50;
+  assert.equal(horrorLight(r, a, 'left', 0), 'revealed');
+  assert.equal(horrorLight(r, a, 'right', 0), 'empty');
+  assert.equal(a.lanternPct, 50);
 });
 
 test('Reveal: nothing new starts and nothing drains, but an owed scare still fires and then clears', () => {
   const hz = H.newHz(0, NOW, 1);
-  hz.monster = { edge: 'left', at: NOW, linger: 8000 };
+  hz.monster = { edge: 'left', slot: 0, at: NOW, linger: 8000 };
   H.owe(hz, NOW, 'blackout', fixed(0));
   const due = hz.pendingScareAt;
   assert.equal(H.tick(hz, { now: NOW + 100, round: 1, z: 0, live: false, answered: false }), null);
@@ -111,13 +187,13 @@ test('on a room: each player has their own monster; a lunge costs 20 oil and the
   const r = room([a, b]);
   horrorTick(r);
   assert.ok(a.hz && b.hz && a.hz !== b.hz, 'separate monsters');
-  a.hz.monster = { edge: 'left', at: Date.now() - 20_000, linger: 8000 };
+  a.hz.monster = { edge: 'left', slot: 0, at: Date.now() - 20_000, linger: 8000 };
   horrorTick(r);
   assert.equal(a.lanternPct, 80);
   assert.equal(a.horrorBonusCanceled, true);
   assert.ok(a.hz.pendingScareAt > Date.now(), 'the scare is owed, not instant');
   assert.equal(b.lanternPct, 100, 'the other player is untouched');
-  b.hz.monster = { edge: 'left', at: Date.now(), linger: 8000 };
+  b.hz.monster = { edge: 'left', slot: 0, at: Date.now(), linger: 8000 };
   assert.equal(horrorCheck(r, b, 'right'), 'empty');
   assert.equal(b.lanternPct, 95);
   b.hz.lastCheckAt = 0;

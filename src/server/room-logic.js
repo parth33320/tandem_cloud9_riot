@@ -1217,8 +1217,11 @@ export function resolveTimeSkip(player, { isCard10 = false } = {}) {
 export function buildRecallAssembly(wordForm, seenWords = [], rng = Math.random) {
   const chars = [...String(wordForm ?? '')];
   if (chars.length < 2) return null;
+  // Seen words may come as plain strings or as { form } objects; the card's own word is never its own decoy.
   const decoyPool = seenWords
-    .flatMap((w) => [...String(w.form ?? '')])
+    .map((w) => (typeof w === 'string' ? w : w?.form))
+    .filter((f) => typeof f === 'string' && f.length > 0 && f !== wordForm)
+    .flatMap((f) => [...f])
     .filter((ch) => !chars.includes(ch));
   const uniqueDecoys = [...new Set(decoyPool)].slice(0, 3);
   const tiles = [...chars, ...uniqueDecoys];
