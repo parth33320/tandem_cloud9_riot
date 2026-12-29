@@ -14,7 +14,8 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      // Silent test runs: mute browser audio (the app also skips the OS speech voice under automation).
+      use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--mute-audio'] } },
     },
   ],
   webServer: {

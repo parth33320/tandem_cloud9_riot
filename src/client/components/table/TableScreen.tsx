@@ -15,7 +15,7 @@ import { HorrorLayer } from "@/components/horror/HorrorLayer";
 import { HatchBand, LanternHud } from "@/components/horror/HatchBand";
 import { ThreatFace } from "@/components/horror/art";
 import { useHorror, type Horror } from "@/components/horror/useHorror";
-import { bombX, bombProgress, RING_MAX_SPEED, MAGNET_PULL } from "../../../shared/bombs";
+import { bombX, bombProgress, ringRadius, RING_LINE_Y, RING_MAX_SPEED, MAGNET_PULL } from "../../../shared/bombs";
 
 type Hex = "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null;
 const LETTERS = ["A", "B", "C", "D"];
@@ -27,7 +27,7 @@ export type TableProps = {
   used: HintKind[]; gone: number[]; extra?: ReactNode;
   reactions: Reaction[]; fx: Fx[];
   onChoose: (i: number) => void; onHint: (k: HintKind) => void; onBomb: (id: string) => void; onShield: () => void;
-  onSpin: () => void; onMoveRing: (x: number) => void; onHover: (choice: number | null) => void;
+  onSpin: () => void; onMoveRing: (x: number, y?: number, k?: number) => void; onHover: (choice: number | null) => void;
   onSubmitRecall: (w: string) => void; onJoinKiller: () => void; onOverclockSpin: () => void; onToggleVow3: (a: boolean) => void;
   onVote: (perk: string, delta: 1 | -1) => void; onNext: () => void;
   onRevealAction: (patch: { lockOnTargetId?: string | null; teamUpId?: string | null }) => void;
@@ -246,36 +246,67 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
   const { state, meId, meP, ink, spectator, posRef } = props;
   const reveal = state.phase === "reveal";
   const cardRef = useRef<HTMLElement | null>(null);
+  const topRef = useRef<HTMLDivElement | null>(null);
   const ringRef = useRef<HTMLDivElement | null>(null);
-  const aimRef = useRef(posRef.current);
-  const sent = useRef({ t: 0, x: posRef.current });
+  // The ring moves in 2D: x across the card (0..1), y down it in heights of the area above the thin line
+  // (0 = top, 1 = the line, more = over the answer rows, where it is the lantern spotlight).
+  const posYRef = useRef(RING_LINE_Y);
+  const aimRef = useRef({ x: posRef.current, y: RING_LINE_Y });
+  const sent = useRef({ t: 0, x: posRef.current, y: RING_LINE_Y });
   const moveRef = useRef(props.onMoveRing);
   moveRef.current = props.onMoveRing;
   const tier = state.bellCurve?.byId?.[meId];
   // Players who are behind get a bigger ring; Wide Catch makes it 1.6 times wider (the server uses the same numbers).
-  const ringPct = Math.min(90, (tier?.paddleWidthPct ?? 30) * (state.mine?.wide ? 1.6 : 1));
+  const radius = ringRadius(tier?.paddleWidthPct ?? 30, !!state.mine?.wide);
+  const radiusRef = useRef(radius);
+  radiusRef.current = radius;
   const live = state.phase === "question" && !state.reading;
 
-  // The finger or mouse sets where the ring wants to be. The ring follows at most one card width per half second.
+  // The finger or mouse sets where the ring wants to be. The ring follows at most one card width per half second, in any direction.
   useEffect(() => {
     if (!live) return;
+    // Card geometry, read once per frame: the lane is the top area inset 4% each side.
+    const geo = () => {
+      const card = cardRef.current?.getBoundingClientRect(), top = topRef.current?.getBoundingClientRect();
+      if (!card || !top || top.width <= 0 || top.height <= 0) return null;
+      return { card, top, laneW: top.width * 0.92, k: top.height / (top.width * 0.92), maxY: (card.bottom - 8 - top.top) / top.height };
+    };
     const on = (e: PointerEvent) => {
-      const r = cardRef.current?.getBoundingClientRect();
-      if (!r || r.width <= 0) return;
-      aimRef.current = clamp(((e.clientX - r.left) / r.width - 0.04) / 0.92, 0, 1);
+      const g = geo();
+      if (!g) return;
+      aimRef.current = {
+        x: clamp(((e.clientX - g.top.left) / g.top.width - 0.04) / 0.92, 0, 1),
+        y: clamp((e.clientY - g.top.top) / g.top.height, 0, g.maxY),
+      };
     };
     window.addEventListener("pointermove", on, { passive: true });
     let raf = 0, last = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
+      // The first frame time can be a little before the effect ran: never step backwards.
+      const dt = clamp((now - last) / 1000, 0, 0.05);
       last = now;
-      const step = RING_MAX_SPEED * dt;
-      posRef.current += clamp(aimRef.current - posRef.current, -step, step);
-      if (ringRef.current) ringRef.current.style.left = lane(posRef.current);
-      const t = Date.now();
-      if (t - sent.current.t >= 100 && Math.abs(posRef.current - sent.current.x) >= 0.008) {
-        sent.current = { t, x: posRef.current };
-        moveRef.current(Math.round(posRef.current * 1000) / 1000);
+      const g = geo();
+      if (g) {
+        // Move toward the aim at most RING_MAX_SPEED card widths per second, measured on screen.
+        const dx = aimRef.current.x - posRef.current, dy = (aimRef.current.y - posYRef.current) * g.k;
+        const dist = Math.hypot(dx, dy), step = RING_MAX_SPEED * dt;
+        const f = dist > step && dist > 0 ? step / dist : 1;
+        posRef.current = clamp(posRef.current + dx * f, 0, 1);
+        posYRef.current = clamp(posYRef.current + (dy / g.k) * f, 0, g.maxY);
+        const px = g.top.left - g.card.left + g.top.width * 0.04 + posRef.current * g.laneW;
+        const py = g.top.top - g.card.top + posYRef.current * g.top.height;
+        const d = 2 * radiusRef.current * g.laneW;
+        const el = ringRef.current;
+        if (el) { el.style.left = `${px}px`; el.style.top = `${py}px`; el.style.width = `${d}px`; el.style.height = `${d}px`; }
+        // The Horror spotlight and the Dark-Room mask read these.
+        const cs = cardRef.current?.style;
+        if (cs) { cs.setProperty("--ring-x", `${px}px`); cs.setProperty("--ring-y", `${py}px`); cs.setProperty("--ring-r", `${d / 2}px`); }
+        const t = Date.now();
+        const moved = Math.hypot(posRef.current - sent.current.x, (posYRef.current - sent.current.y) * g.k);
+        if (t - sent.current.t >= 100 && moved >= 0.008) {
+          sent.current = { t, x: posRef.current, y: posYRef.current };
+          moveRef.current(Math.round(posRef.current * 1000) / 1000, Math.round(posYRef.current * 1000) / 1000, Math.round(g.k * 1000) / 1000);
+        }
       }
       raf = requestAnimationFrame(tick);
     };
@@ -309,7 +340,7 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
       onClickCapture={(e) => { if (drag.current.moved) { drag.current.moved = false; e.stopPropagation(); e.preventDefault(); } }}
     >
       {props.h.on && !reveal && <div className="hz-corner" data-testid="hz-corner"><ThreatFace look={props.h.threat} alarmed={!!props.h.threat} /></div>}
-      <div className="tbl-top" data-testid="card-top">
+      <div className="tbl-top" data-testid="card-top" ref={topRef}>
         {props.cardTop}
         {/* Bombs and the ring are in a front layer: above the word, stopping at the thin line, never over the answer rows. */}
         {!reveal && !spectator && bombs.map((b) => {
@@ -326,11 +357,11 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
           );
         })}
       </div>
-      <div className="tbl-line" aria-hidden="true">
-        {!reveal && !spectator && live && (
-          <div ref={ringRef} data-testid="catch-ring" className={`tbl-ring ${state.mine?.wide ? "is-wide" : ""}`} style={{ left: lane(posRef.current), width: `${clamp(ringPct, 16, 70)}%` }} />
-        )}
-      </div>
+      <div className="tbl-line" aria-hidden="true" />
+      {/* One ring for the whole card: above the line it catches bombs, below it is the lantern spotlight. Taps pass through it. */}
+      {!reveal && !spectator && live && (
+        <div ref={ringRef} data-testid="catch-ring" aria-hidden="true" className={`tbl-ring ${state.mine?.wide ? "is-wide" : ""}`} />
+      )}
       {ink && !reveal && <InkSplat ink={ink} />}
       <div className={`tbl-rows ${reveal ? "" : "is-q"}`} data-testid="answer-rows">
         {reveal ? <ResultRows state={state} meP={meP} /> : spectator ? <SpectatorPicks state={state} /> : <Answers {...props} drag={drag} />}

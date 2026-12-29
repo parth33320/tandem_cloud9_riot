@@ -265,3 +265,34 @@ test('the Hint reads its sentence from the word pool: the Japanese meaning for a
   await expect(page.getByRole('button', { name: 'Hint', exact: true })).toBeVisible();
   expect(await page.locator('body').innerText()).not.toMatch(/AI Hint/);
 });
+
+test('The catch ring moves in 2D over the whole card; over the answer rows it never blocks a tap, and bombs still stop at the line', async ({ page }) => {
+  await open(page, 'bombs');
+  await page.waitForTimeout(300);
+  const ring = page.getByTestId('catch-ring');
+  await expect(ring).toHaveCSS('pointer-events', 'none');
+  const top = (await page.getByTestId('card-top').boundingBox())!;
+  const row = (await page.getByTestId('answer-row-1').boundingBox())!;
+  // Up into the word area
+  const centerY = async () => { const b = (await ring.boundingBox())!; return b.y + b.height / 2; };
+  await page.mouse.move(top.x + top.width / 2, top.y + top.height * 0.3);
+  // Polled: a busy test machine draws fewer frames, so the ring takes longer to get there.
+  await expect.poll(async () => Math.abs((await centerY()) - (top.y + top.height * 0.3)), { message: 'the ring rose to the pointer', timeout: 4000 }).toBeLessThan(12);
+  let rb = (await ring.boundingBox())!;
+  expect(Math.abs(rb.width - rb.height), 'a round ring').toBeLessThan(2);
+  // Down over an answer row: the spotlight
+  await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
+  await expect.poll(async () => Math.abs((await centerY()) - (row.y + row.height / 2)), { timeout: 4000 }).toBeLessThan(12);
+  await page.waitForTimeout(150);
+  const sent = (await calls(page)).filter((c) => c[0] === 'ring').pop()!;
+  expect(Number(sent[2]), 'the server is told the ring is below the line').toBeGreaterThan(1);
+  expect(Number(sent[3]), 'and the shape of this screen').toBeGreaterThan(0.2);
+  // A tap through the ring still picks the answer under it.
+  await page.mouse.click(row.x + row.width / 2, row.y + row.height / 2);
+  expect((await calls(page)).some((c) => c[0] === 'choose' && c[1] === 1)).toBe(true);
+  const line = (await page.locator('.tbl-line').boundingBox())!;
+  for (const b of await page.getByTestId('falling-bomb').all()) {
+    const bb = (await b.boundingBox())!;
+    expect(bb.y + bb.height / 2).toBeLessThanOrEqual(line.y + line.height / 2 + 2);
+  }
+});

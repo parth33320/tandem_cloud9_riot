@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import { catchTime, ringAt, inRing, RING_LINE_Y, RING_MAX_Y,
   foldX, bombX, bounceCount, spawnBomb, stepRing, ringRadius, isCaught, defaultTarget, whyNotTargetable, judge,
   RING_MAX_SPEED, MAX_BOUNCES, MAGNET_PULL, type Bomb,
 } from '../src/shared/bombs.ts';
@@ -117,4 +117,48 @@ test('judge: catch beats shield beats hit; answered players are not hit', () => 
   assert.equal(judge({ bomb: b, target: { choice: null }, ring: { x: 0.05, t: 0 }, radius: 0.15, magnet: false }), 'hit');
   assert.equal(judge({ bomb: b, target: { choice: null }, ring: undefined, radius: 0.15, magnet: false }), 'hit');
   assert.equal(judge({ bomb: b, target: { choice: 0 }, ring, radius: 0.15, magnet: false }), 'fizzled');
+});
+
+test('2D ring: the speed limit counts both directions, measured on screen', () => {
+  const k = 0.5; // the area above the line is half a card width tall
+  const a = stepRing(undefined, 0.5, 1000, 1, k).ring;
+  assert.equal(a.y, 1);
+  // 0.3 across and 0.8 down (0.4 widths on screen): 0.5 widths in 0.3 s is allowed (limit 0.6 + tolerance)
+  const ok = stepRing(a, 0.8, 1300, 1.8, k);
+  assert.equal(ok.rejected, false);
+  assert.equal(ok.ring.y, 1.8, 'the ring may go below the line, over the answer rows');
+  const fast = stepRing(ok.ring, 0.8, 1320, 0, k); // 0.9 widths up in 0.02 s
+  assert.equal(fast.rejected, true);
+  assert.ok(fast.ring.y! > 1.4, 'clamped, not teleported');
+  assert.equal(stepRing(ok.ring, 0.8, 9000, 99, k).ring.y, RING_MAX_Y, 'never below the bottom of the card');
+  assert.equal(stepRing(ok.ring, 0.2, 9000).ring.y, 1.8, 'an x-only update keeps the height');
+});
+
+test('2D ring: a bomb is caught in the air when the ring sits in its path, using where the ring really was', () => {
+  const b = spawnBomb({ id: 'b', throwerId: 'a', targetId: 'm', source: 'shop', now: 0, fallSec: 2, rng: () => 0.5 });
+  const mid = 1000; // halfway down
+  const x = bombX(b, mid);
+  const k = 0.5, radius = 0.12;
+  // The ring waits at the bomb's halfway point from the start: caught near t = 1000.
+  const waiting = { x, y: 0.5, t: 0, k };
+  const at = catchTime(b, waiting, radius, false);
+  assert.ok(at > 0 && at <= mid + 40, `caught in the air at ${at}`);
+  // Far away from the path all along: a miss, even though the line is not covered.
+  assert.equal(catchTime(b, { x: foldX(x + 0.5), y: 0.5, t: 0, k }, radius, false), 0);
+  // Down over the answer rows the ring is the spotlight: it cannot reach a bomb landing on the line.
+  assert.equal(catchTime(b, { x: bombX(b, b.landAt), y: 2.2, t: 0, k }, radius, false), 0);
+  // The trail: the ring was in the path only before the bomb got there, then moved away: a miss.
+  const moved = { x: foldX(x + 0.5), y: 0.5, t: 400, k, trail: [{ x, y: 0.5, t: 0 }] };
+  assert.equal(ringAt(moved, 200)!.x, x);
+  assert.equal(ringAt(moved, 900)!.x, moved.x);
+  assert.equal(catchTime(b, moved, radius, false), 0);
+});
+
+test('2D ring: on the line it still catches the bomb where it lands (the old rule holds)', () => {
+  const b = spawnBomb({ id: 'b', throwerId: 'a', targetId: 'm', source: 'shop', now: 0, fallSec: 2, rng: () => 0.3 });
+  const lx = bombX(b, b.landAt);
+  assert.ok(isCaught(b, { x: lx, y: RING_LINE_Y, t: 0, k: 0.5 }, 0.1, false));
+  assert.ok(isCaught(b, lx, 0.1, false));
+  assert.ok(inRing(0.5, 1, { x: 0.5, y: 1.15 }, 0.1, 0.5), 'the ring reaches radius / k up and down');
+  assert.ok(!inRing(0.5, 1, { x: 0.5, y: 1.3 }, 0.1, 0.5));
 });

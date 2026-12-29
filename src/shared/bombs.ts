@@ -7,6 +7,10 @@
  *   So the path and the timing are the same on a phone and on a wide desktop.
  * - The server decides everything: where the bomb is at any time, how fast the ring may move, and whether a
  *   catch counts. Clients only draw what the server sends.
+ * - The catch ring moves in 2D across the whole card. y is measured in heights of the area above the thin line:
+ *   y = 0 is the top of the card, y = 1 is the thin line, y > 1 is over the answer rows (there it is the lantern
+ *   spotlight). Bombs live only in 0..1, so they never cover the answer rows. The ring catches a bomb anywhere in
+ *   the air, or on the line itself.
  */
 export type BombSource = 'shop' | 'slot' | 'hazard' | 'return' | 'bot';
 
@@ -90,20 +94,58 @@ export function spawnBomb(a: SpawnArgs): Bomb {
   return { id: a.id, throwerId: a.throwerId, targetId: a.targetId, source: a.source, returned: !!a.returned, spawnedAt: a.now, landAt: a.now + Math.round(fall * 1000), x0: 0.5, vx: 0 };
 }
 
-export type Ring = { x: number; t: number };
+/** y of the thin line, and the lowest the ring can go (the bottom of the answer rows). */
+export const RING_LINE_Y = 1;
+export const RING_MAX_Y = 3;
+/** Height of the area above the line, in card widths, when the client does not say (a phone is about 0.5). */
+export const DEFAULT_ASPECT = 0.5;
+/** How long the server remembers where the ring was, to judge catches along a bomb's whole flight. */
+export const RING_TRAIL_MS = 6000;
+const TRAIL_MAX = 80;
+
+export type RingPoint = { x: number; y: number; t: number };
+/**
+ * A player's catch ring. `k` = height of the area above the line / card width on that player's screen, so the
+ * ring is a true circle on screen. `trail` = earlier positions (oldest first), the ring stayed at each until the next.
+ */
+export type Ring = { x: number; y?: number | undefined; t: number; k?: number | undefined; trail?: RingPoint[] | undefined };
+
+const ringY = (r: { y?: number | undefined }) => (Number.isFinite(r.y) ? (r.y as number) : RING_LINE_Y);
+const aspectOf = (k: unknown) => clamp(Number.isFinite(k as number) ? (k as number) : DEFAULT_ASPECT, 0.25, 1.2);
 
 /**
- * Accept a new ring position from a player. The ring can move at most one card width in 0.5 s.
- * A faster move is rejected: the ring only goes as far as the speed limit allows, and `rejected` is true.
+ * Accept a new ring position from a player. The ring can move at most one card width in 0.5 s (in any direction,
+ * measured on screen). A faster move is rejected: the ring only goes as far as the speed limit allows, and
+ * `rejected` is true. Leaving out y keeps the ring's height (old clients move it along the line only).
  */
-export function stepRing(prev: Ring | undefined, wantX: number, now: number): { ring: Ring; rejected: boolean } {
-  const want = clamp(Number.isFinite(wantX) ? wantX : 0.5, 0, 1);
-  if (!prev) return { ring: { x: want, t: now }, rejected: false };
+export function stepRing(prev: Ring | undefined, wantX: number, now: number, wantY?: number, aspect?: number): { ring: Ring; rejected: boolean } {
+  const k = aspectOf(aspect ?? prev?.k);
+  const wx = clamp(Number.isFinite(wantX) ? wantX : prev?.x ?? 0.5, 0, 1);
+  const wy = clamp(Number.isFinite(wantY as number) ? (wantY as number) : prev ? ringY(prev) : RING_LINE_Y, 0, RING_MAX_Y);
+  if (!prev) return { ring: { x: wx, y: wy, t: now, k, trail: [] }, rejected: false };
+  const py = ringY(prev);
+  const trail = [...(prev.trail ?? []), { x: prev.x, y: py, t: prev.t }].filter((p) => p.t >= now - RING_TRAIL_MS).slice(-TRAIL_MAX);
   const dt = Math.max(0, now - prev.t) / 1000;
   const allowed = RING_MAX_SPEED * dt + RING_TOLERANCE;
-  const dx = want - prev.x;
-  if (Math.abs(dx) <= allowed) return { ring: { x: want, t: now }, rejected: false };
-  return { ring: { x: clamp(prev.x + Math.sign(dx) * allowed, 0, 1), t: now }, rejected: true };
+  const dx = wx - prev.x, dy = (wy - py) * k;
+  const dist = Math.hypot(dx, dy);
+  if (dist <= allowed) return { ring: { x: wx, y: wy, t: now, k, trail }, rejected: false };
+  const f = allowed / dist;
+  return { ring: { x: clamp(prev.x + dx * f, 0, 1), y: clamp(py + (wy - py) * f, 0, RING_MAX_Y), t: now, k, trail }, rejected: true };
+}
+
+/** Where the ring was at time t (it stays at each reported spot until the next one). Undefined before the first. */
+export function ringAt(r: Ring, t: number): RingPoint | undefined {
+  if (t >= r.t) return { x: r.x, y: ringY(r), t: r.t };
+  const trail = r.trail ?? [];
+  for (let i = trail.length - 1; i >= 0; i--) if (trail[i]!.t <= t) return trail[i];
+  return undefined;
+}
+
+/** Is the point (bx, by) inside the ring? The ring is a circle on screen: its y reach is radius / k. */
+export function inRing(bx: number, by: number, p: { x: number; y: number }, radius: number, k = DEFAULT_ASPECT): boolean {
+  const dx = (bx - p.x) / radius, dy = ((by - p.y) * aspectOf(k)) / radius;
+  return dx * dx + dy * dy <= 1;
 }
 
 /** Half-width of the ring in card widths. `widthPct` is the tier width (bigger for players who are behind). */
@@ -112,11 +154,38 @@ export function ringRadius(widthPct: number, wide: boolean): number {
   return Math.min(MAX_RING_RADIUS, base * (wide ? WIDE_CATCH_FACTOR : 1));
 }
 
-/** Does the ring catch the bomb when it reaches the thin line? */
-export function isCaught(b: Pick<Bomb, 'x0' | 'vx' | 'spawnedAt' | 'landAt'>, ringX: number, radius: number, magnet: boolean): boolean {
-  let bx = bombX(b, b.landAt);
-  if (magnet) bx += clamp(ringX - bx, -MAGNET_PULL, MAGNET_PULL);
-  return Math.abs(bx - ringX) <= radius;
+/** Time step for checking a bomb's flight against the ring (ms). */
+const FLIGHT_STEP_MS = 20;
+
+/**
+ * Does the ring catch the bomb? A plain number is a ring that sat on the thin line at that x the whole time
+ * (the old rule: judged where the bomb lands). A Ring is checked along the bomb's whole flight, using where
+ * the ring really was at each moment, so a catch in the air counts as well as one on the line.
+ * Returns the time of the catch, or 0 for a miss.
+ */
+export function catchTime(b: Pick<Bomb, 'x0' | 'vx' | 'spawnedAt' | 'landAt'>, ring: number | Ring | undefined, radius: number, magnet: boolean): number {
+  if (ring === undefined) return 0;
+  const landX = bombX(b, b.landAt);
+  if (typeof ring === 'number') {
+    let bx = landX;
+    if (magnet) bx += clamp(ring - bx, -MAGNET_PULL, MAGNET_PULL);
+    return Math.abs(bx - ring) <= radius ? b.landAt : 0;
+  }
+  const k = aspectOf(ring.k);
+  for (let t = b.spawnedAt; t <= b.landAt + FLIGHT_STEP_MS / 2; t += FLIGHT_STEP_MS) {
+    const tt = Math.min(t, b.landAt);
+    const p = ringAt(ring, tt);
+    if (!p) continue;
+    let bx = bombX(b, tt);
+    const by = bombProgress(b, tt);
+    // The magnet bends the bomb toward the ring in the last part of its fall.
+    if (magnet && by > 0.6) bx += clamp(p.x - bx, -MAGNET_PULL, MAGNET_PULL) * ((by - 0.6) / 0.4);
+    if (inRing(bx, by, p, radius, k)) return tt;
+  }
+  return 0;
+}
+export function isCaught(b: Pick<Bomb, 'x0' | 'vx' | 'spawnedAt' | 'landAt'>, ring: number | Ring, radius: number, magnet: boolean): boolean {
+  return catchTime(b, ring, radius, magnet) > 0;
 }
 
 /** Bots are always at the table, even though their seats are stored as offline. */
@@ -153,7 +222,7 @@ export function judge(args: {
 }): CatchOutcome {
   const { bomb, target } = args;
   if (target.choice !== null) return 'fizzled';
-  const caught = args.botCatches !== undefined ? args.botCatches : !!args.ring && isCaught(bomb, args.ring.x, args.radius, args.magnet);
+  const caught = args.botCatches !== undefined ? args.botCatches : !!args.ring && isCaught(bomb, args.ring, args.radius, args.magnet);
   if (caught) return 'caught';
   if (target.shield) return 'shield';
   return 'hit';

@@ -311,6 +311,7 @@ function publicState(r: Room, viewerId: string | null = null) {
     // Only the player a bomb is aimed at (or everyone, for the Overclock hazard) is told about it.
     bombs: viewerId ? bombsFor(r, viewerId) : [],
     ring: viewerId ? (r.rings?.[viewerId]?.x ?? null) : null,
+    ringY: viewerId ? (r.rings?.[viewerId]?.y ?? null) : null,
     mine: viewerId ? mineView(r, viewerId) : undefined,
     // Seal Fate: only the owner learns the perk. Everyone else only gets the warning in fateBroadcastMsg.
     fateChosen: fateChosenFor(r, viewerId),
@@ -1819,7 +1820,10 @@ rooms.post('/:code/spin', async (c) => {
 rooms.post('/:code/ring', async (c) => {
   const code = cleanCode(c.req.param('code')), b = await body(c), id = seatId(b);
   const want = Number(b['x']);
-  let result: { x: number; rejected: boolean } | null = null;
+  // y and k are optional: y = height on the card (1 = the thin line), k = this screen's top area height / card width.
+  const wantY = b['y'] === undefined ? undefined : Number(b['y']);
+  const aspect = b['k'] === undefined ? undefined : Number(b['k']);
+  let result: { x: number; y: number; rejected: boolean } | null = null;
   try {
     await mutateJSON<Stored>(roomKey(code), (stored) => {
       if (!stored) return undefined;
@@ -1827,9 +1831,9 @@ rooms.post('/:code/ring', async (c) => {
       if (!seat || stored.phase !== 'question') return undefined;
       seat.seen = Date.now();
       stored.rings = stored.rings ?? {};
-      const step = B.stepRing(stored.rings[id], want, Date.now());
+      const step = B.stepRing(stored.rings[id], want, Date.now(), wantY, aspect);
       stored.rings[id] = step.ring;
-      result = { x: step.ring.x, rejected: step.rejected };
+      result = { x: step.ring.x, y: step.ring.y ?? B.RING_LINE_Y, rejected: step.rejected };
       return stored;
     }, ROOM_TTL);
   } catch (e) {

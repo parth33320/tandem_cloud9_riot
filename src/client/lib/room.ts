@@ -447,13 +447,13 @@ export function useRoom(code: string, me: Player) {
         })
         .catch(() => {});
     },
-    /** Catch ring position as a fraction of the card width (0..1). The server limits its speed. */
-    moveRing: (x: number) => {
+    /** Catch ring position: x across the card (0..1), y down it (1 = the thin line), k = this screen's top area shape. The server limits its speed. */
+    moveRing: (x: number, y?: number, k?: number) => {
       void fetch(`${API_URL}/api/rooms/${encodeURIComponent(code.toUpperCase())}/ring`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ playerId: me.id, x }),
+        body: JSON.stringify({ playerId: me.id, x, y, k }),
       }).catch(() => {});
     },
     /** The answer I am pressing, so Peek can read it before I lock in. Other players never receive it. */

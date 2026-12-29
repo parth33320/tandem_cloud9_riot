@@ -38,11 +38,16 @@ test('only the targeted player sees a bomb, the ring speed is limited by the ser
     const ringReply = await A.page.evaluate(async (c) => {
       const seat = JSON.parse(localStorage.getItem(`tandem-seat-${c}`) || '{}') as { id: string };
       const post = (x: number) => fetch(`/api/rooms/${c}/ring`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ playerId: seat.id, x }) }).then((r) => r.json());
+      const t0 = performance.now();
       await post(0.05);
-      return post(0.95); // a 0.9 card-width jump a few milliseconds later
+      const reply = await post(0.95); // a 0.9 card-width jump right after
+      return { ...reply, gapMs: performance.now() - t0 };
     }, code);
-    expect(ringReply.rejected, 'the jump is rejected').toBe(true);
-    expect(ringReply.x, 'and clamped, not teleported').toBeLessThan(0.5);
+    // The ring may move 2 card widths a second (+0.08 for jitter). Under heavy load the two posts can arrive
+    // far apart, so judge against the time that really passed between them (at most gapMs).
+    const allowed = 0.05 + (2 * ringReply.gapMs) / 1000 + 0.08;
+    if (allowed < 0.95) expect(ringReply.rejected, 'the jump is rejected').toBe(true);
+    expect(ringReply.x, 'and clamped, not teleported').toBeLessThanOrEqual(Math.min(0.95, allowed) + 0.001);
 
     // Wait for a bot to throw a bomb at somebody. Whoever it is aimed at is the only human who sees it.
     let seenA: (string | null)[] = [], seenB: (string | null)[] = [];

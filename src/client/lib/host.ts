@@ -259,6 +259,8 @@ async function playEdge(text: string, lang: Lang, preferred: string | undefined,
 function sayOnce(text: string, bcp: string, voice: SpeechSynthesisVoice | undefined, my: number, delivery?: SpeakDelivery): Promise<boolean> {
   return new Promise((resolve) => {
     if (my !== token) return resolve(false);
+    // Automated test browsers: the OS speech engine ignores the browser's mute, so say nothing and finish at once.
+    if (typeof navigator !== "undefined" && navigator.webdriver) { setTimeout(() => resolve(true), 50); return; }
     const u = new SpeechSynthesisUtterance(text);
     u.lang = voice?.lang ?? bcp;
     if (voice) u.voice = voice;
