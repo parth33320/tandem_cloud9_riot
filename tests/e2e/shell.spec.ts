@@ -103,6 +103,11 @@ test('normal mode: no doorway figure, the menu sits centred over a framed pool t
   await expect(page.locator('.home-bg')).toHaveCSS('object-fit', 'contain');
   await page.getByRole('switch', { name: /horror/i }).click();
   await expect(page.locator('.home-door [data-art="doorway-creature"]')).toHaveCount(1);
+  // a black silhouette with glowing eyes, not the jumpscare photo (that stays a surprise for the game)
+  await expect(page.locator('.home-door image')).toHaveCount(0);
+  await expect(page.locator('.home-door [data-art="doorway-eyes"]')).toHaveCount(1);
+  await expect(page.locator('.home-door .door-head')).toHaveCount(1);
+  await expect(page.locator('.home-door [data-art="doorway-shadow"]')).toHaveCount(1);
   await expect(page.locator('.home-door [data-art="doorway-threshold"]')).toHaveCount(1);
   // the spill never takes the ribbons' taps
   const rib = (await page.getByTestId('menu-archive').boundingBox())!;
@@ -156,4 +161,20 @@ test('the Horror switch is kept: it survives a reload, and a missing room stays 
   await expect(page.getByText(/Room not found/)).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('main').first()).toHaveAttribute('data-skin', 'horror');
   expect(await page.evaluate(() => document.documentElement.dataset.skin)).toBe('horror');
+});
+
+test('horror doorway: the figure drops in and sways; with No flash it hangs lowered and still, with no twitch', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.addInitScript(() => localStorage.setItem('tandem-settings', JSON.stringify({ horrorMode: true })));
+  await page.goto('/');
+  const drop = page.locator('.home-door .door-drop');
+  await expect(drop).toHaveCSS('animation-name', 'door-drop');
+  await expect(page.locator('.home-door .door-sway')).toHaveCSS('animation-name', 'door-sway');
+  await page.addInitScript(() => localStorage.setItem('tandem-settings', JSON.stringify({ horrorMode: true, noFlash: true })));
+  await page.reload();
+  await expect(page.locator('.home-art')).toHaveClass(/is-calm/);
+  await expect(drop).toHaveCSS('animation-name', 'none');
+  await page.waitForTimeout(5000);
+  await expect(page.locator('.home-door [data-twitch]')).toHaveCount(0);
+  await expect(page.locator('.home-door .door-shadow')).toHaveCSS('opacity', '0.85');
 });

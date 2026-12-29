@@ -795,3 +795,21 @@
 /* the timer during the Reveal and while the host reads: a word, not just an icon */
 .tbl-timer.is-label { flex-direction: column; gap: 0; min-width: 64px; line-height: 1; }
 .tbl-timer.is-label small { font-size: 9px; font-weight: 800; letter-spacing: .12em; }
+
+/* Horror doorway: the figure drops slowly from the lintel (3.8 s), then sways; its shadow grows with it.
+   Calm (reduce motion or No flash): it hangs lowered and still. */
+.home-art .door-drop, .home-art .door-sway, .home-art .door-head, .home-art .door-shadow { transform-box: view-box; }
+.home-art .door-drop { transform-origin: 60px 10px; animation: door-drop 3.8s cubic-bezier(.33, .02, .2, 1) both; }
+.home-art .door-sway { transform-origin: 60px 10px; animation: door-sway 5.6s ease-in-out 3.8s infinite; }
+.home-art .door-head { transform-origin: 60px 168px; }
+.home-art .door-shadow { transform-origin: 60px 271px; animation: door-shadow-grow 3.8s cubic-bezier(.33, .02, .2, 1) both, door-shadow-sway 5.6s ease-in-out 3.8s infinite; }
+@keyframes door-drop { from { transform: translateY(-178px); } to { transform: translateY(0); } }
+@keyframes door-sway { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
+@keyframes door-shadow-grow { from { opacity: .2; transform: scale(.35, .5); } to { opacity: .85; transform: scale(1, 1); } }
+@keyframes door-shadow-sway { 0%, 100% { transform: skewX(-4deg); } 50% { transform: skewX(4deg); } }
+.home-art.is-calm .door-drop, .home-art.is-calm .door-sway, .home-art.is-calm .door-shadow { animation: none; }
+.home-art.is-calm .door-shadow { opacity: .85; }
+@media (prefers-reduced-motion: reduce) {
+  .home-art .door-drop, .home-art .door-sway, .home-art .door-shadow { animation: none; }
+  .home-art .door-shadow { opacity: .85; }
+}
