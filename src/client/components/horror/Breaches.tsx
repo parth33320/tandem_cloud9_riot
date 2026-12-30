@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
-import { EdgeProp, HoleFrame, LanternArt, ThreatFace, type Avatar, type BreachEdge } from "./art";
+import { EdgeProp, HoleFrame, HoleRim, LanternArt, MonsterRiftPeek, ThreatFace, type Avatar, type BreachEdge } from "./art";
 import type { Horror } from "./useHorror";
 import { playHorrorBanished, playHorrorHatchCue, playHorrorPeek, playHorrorSpotted } from "@/utils/soundEffects.js";
-import eyesImg from "../../../assets/images/monster_edge_eyes_1798534399871.jpg";
 
 const EDGES: BreachEdge[] = ["left", "right", "top", "bottom"];
 const NAMES: Record<BreachEdge, string> = { left: "Left chain", right: "Right chain", top: "Overhead grate", bottom: "Floor bar" };
@@ -155,10 +154,10 @@ export function EdgeBreaches({ h, onCheck, onLight }: { h: Horror; onCheck: (e: 
                     setWaiting(key(hole));
                     onCheck(edge, slot);
                   }}>
-                  <span className="hz-hole-rim" aria-hidden="true" />
-                  <HoleFrame edge={edge} sealed={sealed} className="hz-hole-frame" />
+                  <HoleFrame edge={edge} slot={slot} seed={width} sealed={sealed} className="hz-hole-frame" />
+                  <HoleRim edge={edge} slot={slot} seed={width} sealed={sealed} className="hz-hole-rim" />
                   {isLit && !there && !caught && <span className="hz-hole-inside" aria-hidden="true" />}
-                  {(there || caught) && <img src={eyesImg} alt="" aria-hidden="true" className="hz-hole-eyes" style={{ transform: EYES_TURN[edge] }} />}
+                  {(there || caught) && <MonsterRiftPeek className="hz-hole-eyes" style={{ transform: EYES_TURN[edge] }} />}
                   {isLit && <span className="hz-hole-glow" aria-hidden="true" />}
                 </button>
               );

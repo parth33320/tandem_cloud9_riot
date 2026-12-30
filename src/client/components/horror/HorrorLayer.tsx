@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SCARE_ASSETS, preloadJumpscareFrames } from "./art";
+import { MonsterGrabClaw, MonsterScareRig, preloadJumpscareFrames, type ScareRigParts } from "./art";
 import { buildScarePlan, sampleScareMotion } from "./scareDirector";
 import { SCARE_MS, type Horror } from "./useHorror";
 import { playHorrorEscalation, playHorrorHatchCue, playHorrorThunder, playJumpscare, startHorrorAmbience, stopHorrorAmbience } from "@/utils/soundEffects.js";
@@ -7,25 +7,26 @@ import { playHorrorEscalation, playHorrorHatchCue, playHorrorThunder, playJumpsc
 /**
  * Full-screen randomized XYZ jumpscare stage (taps always pass through).
  * Every scare picks a fresh attack variant, Z-curve, XY entry/exit, mirror flip, roll twist,
- * spin angle, and screen-edge claw grab positions so no two scares play the same.
+ * spin angle, and screen-edge claw grab positions, animating a backgroundless articulated SVG rig at 60fps.
  */
 function ScareStage({ calm, scareKey }: { calm: boolean; scareKey: number }) {
   const plan = useMemo(() => buildScarePlan(), [scareKey]);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const primaryRef = useRef<HTMLImageElement | null>(null);
-  const mirrorRef = useRef<HTMLImageElement | null>(null);
-  const lungeRef = useRef<HTMLImageElement | null>(null);
+  const primaryRef = useRef<HTMLDivElement | null>(null);
+  const partsRef = useRef<ScareRigParts>({
+    head: null,
+    jaw: null,
+    hairL: null,
+    hairR: null,
+    armL: null,
+    armR: null,
+    legL: null,
+    legR: null,
+    pupils: null,
+  });
   const edgeRef = useRef<HTMLDivElement | null>(null);
-  const clawARef = useRef<HTMLImageElement | null>(null);
-  const clawBRef = useRef<HTMLImageElement | null>(null);
-
-  const isSprint = plan.variant === "sprint-sides" || plan.variant === "sprint-twist";
-  const primarySrc =
-    plan.variant === "ceiling-drop" || plan.variant === "wall-crawl"
-      ? SCARE_ASSETS.crawl
-      : plan.variant === "head-toss"
-        ? SCARE_ASSETS.head
-        : SCARE_ASSETS.charge;
+  const clawARef = useRef<HTMLDivElement | null>(null);
+  const clawBRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (calm) return;
@@ -38,32 +39,28 @@ function ScareStage({ calm, scareKey }: { calm: boolean; scareKey: number }) {
       if (stage) {
         stage.style.transform = `translate3d(${m.shakeX.toFixed(2)}%, ${m.shakeY.toFixed(2)}%, 0) rotate(${m.stageTwist.toFixed(2)}deg)`;
       }
-      const f = `contrast(${(1.12 + m.z * 0.28).toFixed(2)}) brightness(${m.brightness.toFixed(2)})${m.blur > 0.15 ? ` blur(${m.blur.toFixed(1)}px)` : ""}`;
-      const baseT = `translate3d(${m.x.toFixed(2)}%, ${m.y.toFixed(2)}%, 0) scale(${(m.scale * plan.flipX).toFixed(3)}, ${m.scale.toFixed(3)}) rotate(${m.rotate.toFixed(1)}deg)`;
-      if (isSprint) {
-        // Ultra-fast alternating left/right stride swap (beats 0..4), then airborne double-claw lunge slam!
-        const lungeActive = m.u >= 0.46;
-        const strideIdx = Math.floor(m.u * 11) % 2;
-        if (primaryRef.current) {
-          primaryRef.current.style.opacity = !lungeActive && strideIdx === 0 ? String(m.opacity) : "0";
-          primaryRef.current.style.transform = baseT;
-          primaryRef.current.style.filter = f;
-        }
-        if (mirrorRef.current) {
-          mirrorRef.current.style.opacity = !lungeActive && strideIdx === 1 ? String(m.opacity) : "0";
-          mirrorRef.current.style.transform = `translate3d(${m.x.toFixed(2)}%, ${m.y.toFixed(2)}%, 0) scale(${(-m.scale * plan.flipX).toFixed(3)}, ${m.scale.toFixed(3)}) rotate(${(-m.rotate).toFixed(1)}deg)`;
-          mirrorRef.current.style.filter = f;
-        }
-        if (lungeRef.current) {
-          const lScale = m.scale * 1.12;
-          lungeRef.current.style.opacity = lungeActive ? String(m.opacity) : "0";
-          lungeRef.current.style.transform = `translate3d(${m.x.toFixed(2)}%, ${m.y.toFixed(2)}%, 0) scale(${(lScale * plan.flipX).toFixed(3)}, ${lScale.toFixed(3)}) rotate(${(m.rotate * 0.4).toFixed(1)}deg)`;
-          lungeRef.current.style.filter = f;
-        }
-      } else if (primaryRef.current) {
+      const f = `contrast(${(1.08 + m.z * 0.24).toFixed(2)}) brightness(${m.brightness.toFixed(2)}) drop-shadow(0 12px 26px rgba(0,0,0,.92))`;
+      if (primaryRef.current) {
         primaryRef.current.style.opacity = String(m.opacity);
-        primaryRef.current.style.transform = baseT;
+        primaryRef.current.style.transform = `translate3d(${m.x.toFixed(2)}%, ${m.y.toFixed(2)}%, 0) scale(${(m.scale * plan.flipX).toFixed(3)}, ${m.scale.toFixed(3)}) rotate(${m.rotate.toFixed(1)}deg)`;
         primaryRef.current.style.filter = f;
+      }
+      // Live skeletal rig animation (hinged jaw, whipping hair, striding legs, lunging arms, darting eyes)
+      const rig = partsRef.current;
+      if (rig.head) rig.head.style.transform = `rotate(${(m.stride * -3.5).toFixed(1)}deg)`;
+      if (rig.jaw) rig.jaw.style.transform = `translateY(${(m.jawOpen * 16).toFixed(1)}px) scaleY(${(1 + m.jawOpen * 0.24).toFixed(3)})`;
+      if (rig.hairL) rig.hairL.style.transform = `rotate(${m.hairWhip.toFixed(1)}deg)`;
+      if (rig.hairR) rig.hairR.style.transform = `rotate(${(-m.hairWhip).toFixed(1)}deg)`;
+      if (rig.armL) {
+        rig.armL.style.transform = `rotate(${(-16 - m.lungeSpread * 30 + m.stride * 22).toFixed(1)}deg) scale(${(1 + m.lungeSpread * 0.14).toFixed(3)})`;
+      }
+      if (rig.armR) {
+        rig.armR.style.transform = `rotate(${(16 + m.lungeSpread * 30 + m.stride * 22).toFixed(1)}deg) scale(${(1 + m.lungeSpread * 0.14).toFixed(3)})`;
+      }
+      if (rig.legL) rig.legL.style.transform = `rotate(${(m.stride * 24).toFixed(1)}deg)`;
+      if (rig.legR) rig.legR.style.transform = `rotate(${(-m.stride * 24).toFixed(1)}deg)`;
+      if (rig.pupils) {
+        rig.pupils.style.transform = `translate(${(Math.sin(m.u * 40) * 3.5).toFixed(1)}px, ${(Math.cos(m.u * 32) * 2).toFixed(1)}px)`;
       }
       if (edgeRef.current) {
         edgeRef.current.style.opacity = String(Math.min(1, 0.35 + m.z * 0.7) * m.opacity);
@@ -85,7 +82,7 @@ function ScareStage({ calm, scareKey }: { calm: boolean; scareKey: number }) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [calm, plan, isSprint]);
+  }, [calm, plan]);
 
   return (
     <div
@@ -96,69 +93,35 @@ function ScareStage({ calm, scareKey }: { calm: boolean; scareKey: number }) {
       className={`hz-scare ${calm ? "is-calm" : ""}`}
     >
       <div ref={stageRef} className="hz-scare-stage">
-        <img
+        <div
           ref={primaryRef}
-          src={primarySrc}
-          alt=""
-          aria-hidden="true"
           className="hz-scare-face"
-          data-art="monster-jumpscare"
-          draggable={false}
           style={{
-            objectPosition: plan.variant === "head-toss" ? "50% 50%" : plan.variant === "ceiling-drop" ? "50% 35%" : "50% 27%",
-            transformOrigin: plan.variant === "head-toss" ? "50% 50%" : plan.variant === "ceiling-drop" ? "50% 38%" : "50% 28%",
+            transformOrigin: plan.variant === "head-toss" ? "50% 50%" : plan.variant === "ceiling-drop" ? "50% 38%" : "50% 34%",
           }}
-        />
-        {isSprint && !calm && (
-          <>
-            <img ref={mirrorRef} src={SCARE_ASSETS.charge} alt="" aria-hidden="true" className="hz-scare-layer" draggable={false} />
-            <img ref={lungeRef} src={SCARE_ASSETS.lunge} alt="" aria-hidden="true" className="hz-scare-layer hz-scare-lunge" draggable={false} />
-          </>
-        )}
+        >
+          <MonsterScareRig variant={plan.variant} partsRef={partsRef} className="hz-scare-svg" />
+        </div>
       </div>
       {/* Randomized grabbing monster claws clamping onto left/right OR top/bottom screen borders */}
       {!calm && plan.variant === "sprint-sides" && (
         <>
-          <img
-            ref={clawARef}
-            src={SCARE_ASSETS.claw}
-            alt=""
-            aria-hidden="true"
-            className="hz-scare-claw is-left"
-            style={{ top: `${plan.grabA}%` }}
-            draggable={false}
-          />
-          <img
-            ref={clawBRef}
-            src={SCARE_ASSETS.claw}
-            alt=""
-            aria-hidden="true"
-            className="hz-scare-claw is-right"
-            style={{ top: `${plan.grabB}%` }}
-            draggable={false}
-          />
+          <div ref={clawARef} className="hz-scare-claw is-left" style={{ top: `${plan.grabA}%` }}>
+            <MonsterGrabClaw className="hz-scare-claw-svg" />
+          </div>
+          <div ref={clawBRef} className="hz-scare-claw is-right" style={{ top: `${plan.grabB}%` }}>
+            <MonsterGrabClaw className="hz-scare-claw-svg" />
+          </div>
         </>
       )}
       {!calm && plan.variant === "sprint-twist" && (
         <>
-          <img
-            ref={clawARef}
-            src={SCARE_ASSETS.claw}
-            alt=""
-            aria-hidden="true"
-            className="hz-scare-claw is-top"
-            style={{ left: `${plan.grabA}%` }}
-            draggable={false}
-          />
-          <img
-            ref={clawBRef}
-            src={SCARE_ASSETS.claw}
-            alt=""
-            aria-hidden="true"
-            className="hz-scare-claw is-bottom"
-            style={{ left: `${plan.grabB}%` }}
-            draggable={false}
-          />
+          <div ref={clawARef} className="hz-scare-claw is-top" style={{ left: `${plan.grabA}%` }}>
+            <MonsterGrabClaw className="hz-scare-claw-svg" />
+          </div>
+          <div ref={clawBRef} className="hz-scare-claw is-bottom" style={{ left: `${plan.grabB}%` }}>
+            <MonsterGrabClaw className="hz-scare-claw-svg" />
+          </div>
         </>
       )}
       <div ref={edgeRef} className="hz-scare-edge" />
@@ -271,10 +234,11 @@ export function HorrorLayer({ h, muted, seed = 1 }: { h: Horror; muted: boolean;
   useEffect(() => { if (h.lightningAt) playHorrorThunder(0.55 + Math.random() * 0.45); }, [h.lightningAt]);
 
   if (!h.on) return null;
-  // The light circle is the whole screen at full oil and shrinks to a small pool around the lantern.
-  const full = c.diag * 1.25;
+  // Keep full-screen lighting even top-to-bottom at high oil (~90-100%), while shrinking strictly with oil drop.
+  const full = c.diag * 2.2;
   const radius = Math.round(c.diag * 0.17 + (full - c.diag * 0.17) * (h.oil / 100));
-  const dark = `radial-gradient(circle at ${c.x}px ${c.y}px, rgba(0,0,0,0) 0, rgba(0,0,0,0) ${Math.round(radius * 0.4)}px, rgba(0,0,0,.55) ${Math.round(radius * 0.8)}px, rgba(0,0,0,.94) ${radius}px)`;
+  const clearFrac = 0.4 + 0.18 * (h.oil / 100);
+  const dark = `radial-gradient(circle at ${c.x}px ${c.y}px, rgba(0,0,0,0) 0, rgba(0,0,0,0) ${Math.round(radius * clearFrac)}px, rgba(0,0,0,.55) ${Math.round(radius * (clearFrac + 0.28))}px, rgba(0,0,0,.94) ${radius}px)`;
   return (
     <>
       <div aria-hidden="true" data-testid="hz-dark" className={`hz-dark ${h.flicker ? "is-flicker" : ""}`} style={{ background: dark }} />

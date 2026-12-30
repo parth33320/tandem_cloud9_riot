@@ -102,7 +102,7 @@ function RoomPage() {
       <HandPointer />
       <CineLayer state={state} meId={me.id} />
       {(!effectiveHorror || inTable) && <img src={table} alt="" className="tbl-felt camera-push absolute inset-0 h-full w-full object-contain opacity-80" />}
-      <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-transparent to-background/80" />
+      <div className="absolute inset-0 bg-background/20" />
 
       {inTable ? (
         <PlayerTable state={state} meId={me.id} meName={name} spectator={isSpectator} reactions={reactions} ink={ink}

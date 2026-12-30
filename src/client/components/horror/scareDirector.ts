@@ -178,9 +178,13 @@ export function sampleScareMotion(plan: ScarePlan, rawP: number) {
     ? Math.pow(grab, 0.85) * plan.twistDeg * Math.sin(Math.min(1, p * 1.15) * Math.PI * 0.65)
     : shakeX * 0.55;
 
-  // Speed blur ramps as it rockets past the lens
-  const blur = z < 0.55 ? 0 : (z - 0.55) * 3.8 + (p > plan.rushFrac ? ((p - plan.rushFrac) / (1 - plan.rushFrac)) * 4.5 : 0);
-  const brightness = 0.65 + z * 0.72;
+  // Keep the monster razor-sharp even when slammed right up against the lens; export live skeletal motion channels.
+  const blur = 0;
+  const brightness = 0.72 + z * 0.62;
+  const jawOpen = 0.25 + 0.75 * Math.min(1, z * 1.15 + Math.abs(Math.sin(u * Math.PI * 5.5)) * 0.22);
+  const stride = isSprint ? Math.sin(u * Math.PI * 13) : Math.sin(u * Math.PI * 9) * 0.55;
+  const lungeSpread = u >= 0.44 ? Math.min(1, (u - 0.44) / 0.25) : 0;
+  const hairWhip = Math.sin(p * 42 + plan.shakePhase) * (4 + z * 10);
 
-  return { x, y, z, scale, rotate, opacity, grab, shakeX, shakeY, stageTwist, blur, brightness, u };
+  return { x, y, z, scale, rotate, opacity, grab, shakeX, shakeY, stageTwist, blur, brightness, u, jawOpen, stride, lungeSpread, hairWhip };
 }

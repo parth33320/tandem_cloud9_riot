@@ -92,7 +92,7 @@ test('layers: the breaches (45) are above the card, the lantern ring (50) is abo
   const h = await img.evaluate((e) => (e as HTMLElement).offsetHeight);
   const vp = page.viewportSize()!;
   expect(h).toBeGreaterThanOrEqual(vp.height - 1);
-  expect(await img.evaluate((e) => (e as HTMLImageElement).src)).toMatch(/monster_(jumpscare_charge|run_lunge|scare_)/);
+  expect(await img.evaluate((e) => e.getAttribute('data-art'))).toBe('monster-jumpscare');
   // it is in front of the word, and taps still pass through to the answers
   const word = (await page.locator('.tbl-word-text').boundingBox())!;
   const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.className ?? '', [word.x + word.width / 2, word.y + word.height / 2]);
@@ -164,7 +164,7 @@ test('Recall assembly stays lit (no dark room or oil veil); Dark-Room Recall kee
   // the word is not under the mask, and the breaches are reachable
   const word = (await page.locator('.tbl-word-text').boundingBox())!;
   expect(word.y + word.height).toBeLessThan(m.y);
-  for (const e of ['left', 'right', 'top']) {
+  for (const e of ['left', 'right', 'top', 'bottom']) {
     const b = (await page.getByTestId(`hole-${e}-0`).boundingBox())!;
     const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-testid^="hole-"]')?.getAttribute('data-testid'), [b.x + b.width / 2, b.y + b.height / 2]);
     expect(hit, `${e} hole is on top`).toBe(`hole-${e}-0`);
@@ -198,7 +198,7 @@ test('the edge where the monster is rattles; shining the lantern on a hole is fr
   const there = (await page.getByTestId('hole-left-1').boundingBox())!;
   await page.mouse.move(there.x + there.width / 2, there.y + there.height / 2);
   await expect(page.getByTestId('hole-left-1')).toHaveAttribute('data-eyes', 'true');
-  expect(await page.getByTestId('hole-left-1').locator('img').evaluate((e) => (e as HTMLImageElement).src)).toMatch(/monster_edge_eyes/);
+  expect(await page.getByTestId('hole-left-1').locator('[data-art="monster-rift-peek"]').count()).toBe(1);
   await expect.poll(() => counter(page, '__tandemPeeks')).toBeGreaterThanOrEqual(peeks + 1);
   await expect.poll(() => counter(page, '__tandemStingers')).toBeGreaterThanOrEqual(stingers + 1);
   expect((await calls(page)).filter((c) => c[0] === 'light')).toEqual([['light', 'left', 1]]);
@@ -207,7 +207,7 @@ test('the edge where the monster is rattles; shining the lantern on a hole is fr
   await page.goto('/test-harness/table.html?h=1&oil=70&edges=1,1,1,1&threat=top&slot=0');
   const t = (await page.getByTestId('hole-top-0').boundingBox())!;
   await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2);
-  await expect(page.getByTestId('hole-top-0').locator('img')).toHaveCSS('transform', /matrix\(-1/);
+  await expect(page.getByTestId('hole-top-0').locator('[data-art="monster-rift-peek"]')).toHaveCSS('transform', /matrix\(-1/);
 });
 
 test('strike: tap a hole (edge and slot) to drive it off; a sealed hole does nothing; caught and empty answers show', async ({ page }) => {

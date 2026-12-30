@@ -15,7 +15,7 @@ import { HorrorLayer } from "@/components/horror/HorrorLayer";
 import { EdgeBreaches, LanternHud, RailFace } from "@/components/horror/Breaches";
 import type { HorrorEdge } from "@/lib/room";
 import { useHorror, type Horror } from "@/components/horror/useHorror";
-import { bombX, bombProgress, ringRadius, inRing, BOMB_PAD, RING_LINE_Y, RING_MAX_SPEED, MAGNET_PULL } from "../../../shared/bombs";
+import { bombX, bombProgress, ringRadius, inRing, BOMB_PAD, RING_LINE_Y, RING_MAX_SPEED, RING_MAX_Y, MAGNET_PULL } from "../../../shared/bombs";
 import { playBlock } from "@/utils/soundEffects.js";
 
 type Hex = "HEAVY_CURSOR" | "INVERTED_CONTROLS" | null;
@@ -287,14 +287,29 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
     const geo = () => {
       const card = cardRef.current?.getBoundingClientRect(), top = topRef.current?.getBoundingClientRect();
       if (!card || !top || top.width <= 0 || top.height <= 0) return null;
-      return { card, top, laneW: top.width * 0.92, k: top.height / (top.width * 0.92), maxY: (card.bottom - 8 - top.top) / top.height };
+      const col = cardRef.current?.closest(".tbl-col-main")?.getBoundingClientRect() ?? card;
+      const frameLeft = Math.max(0, col.left);
+      const frameRight = Math.min(window.innerWidth, col.right);
+      const frameTop = Math.max(0, col.top);
+      const frameBottom = Math.min(window.innerHeight, col.bottom);
+      const laneW = top.width * 0.92;
+      return {
+        card,
+        top,
+        laneW,
+        k: top.height / laneW,
+        minX: clamp(((frameLeft + 8 - top.left) / top.width - 0.04) / 0.92, -0.5, 0),
+        maxX: clamp(((frameRight - 8 - top.left) / top.width - 0.04) / 0.92, 1, 1.5),
+        minY: clamp((frameTop + 8 - top.top) / top.height, -3, 0),
+        maxY: clamp((frameBottom - 8 - top.top) / top.height, (card.bottom - 8 - top.top) / top.height, 8),
+      };
     };
     const on = (e: PointerEvent) => {
       const g = geo();
       if (!g) return;
       aimRef.current = {
-        x: clamp(((e.clientX - g.top.left) / g.top.width - 0.04) / 0.92, 0, 1),
-        y: clamp((e.clientY - g.top.top) / g.top.height, 0, g.maxY),
+        x: clamp(((e.clientX - g.top.left) / g.top.width - 0.04) / 0.92, g.minX, g.maxX),
+        y: clamp((e.clientY - g.top.top) / g.top.height, g.minY, g.maxY),
       };
     };
     window.addEventListener("pointermove", on, { passive: true });
@@ -309,8 +324,8 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
         const dx = aimRef.current.x - posRef.current, dy = (aimRef.current.y - posYRef.current) * g.k;
         const dist = Math.hypot(dx, dy), step = RING_MAX_SPEED * dt;
         const f = dist > step && dist > 0 ? step / dist : 1;
-        posRef.current = clamp(posRef.current + dx * f, 0, 1);
-        posYRef.current = clamp(posYRef.current + (dy / g.k) * f, 0, g.maxY);
+        posRef.current = clamp(posRef.current + dx * f, g.minX, g.maxX);
+        posYRef.current = clamp(posYRef.current + (dy / g.k) * f, g.minY, g.maxY);
         const px = g.top.left - g.card.left + g.top.width * 0.04 + posRef.current * g.laneW;
         const py = g.top.top - g.card.top + posYRef.current * g.top.height;
         const d = 2 * radiusRef.current * g.laneW;
@@ -319,6 +334,8 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
         if (el) { el.style.left = `${g.card.left + px}px`; el.style.top = `${g.card.top + py}px`; el.style.width = `${d}px`; el.style.height = `${d}px`; }
         // Mid-air catch, at once: a bomb that enters the ring (with a little padding for the bomb icon) pops right away.
         const t0 = Date.now();
+        const sx = clamp(posRef.current, 0, 1);
+        const sy = clamp(posYRef.current, 0, RING_MAX_Y);
         for (const b of bombsRef.current) {
           if (caughtRef.current.has(b.id) || t0 < b.spawnedAt) continue;
           let bx = bombX(b, Math.min(t0, b.landAt));
@@ -330,8 +347,8 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
             playBlock();
             if (el) { el.classList.remove("is-catch"); void el.offsetWidth; el.classList.add("is-catch"); }
             // Flush the catch ring position to the server immediately (even if hovering steady without further pointer movement).
-            sent.current = { t: t0, x: posRef.current, y: posYRef.current };
-            moveRef.current(Math.round(posRef.current * 1000) / 1000, Math.round(posYRef.current * 1000) / 1000, Math.round(g.k * 1000) / 1000);
+            sent.current = { t: t0, x: sx, y: sy };
+            moveRef.current(Math.round(sx * 1000) / 1000, Math.round(sy * 1000) / 1000, Math.round(g.k * 1000) / 1000);
           }
         }
         // The Horror spotlight and the Dark-Room mask read these.
@@ -341,12 +358,12 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
         const rows = rowsRef.current?.getBoundingClientRect();
         if (cs && rows) { cs.setProperty("--ring-rx", `${px - (rows.left - g.card.left)}px`); cs.setProperty("--ring-ry", `${py - (rows.top - g.card.top)}px`); }
         const t = Date.now();
-        const moved = Math.hypot(posRef.current - sent.current.x, (posYRef.current - sent.current.y) * g.k);
+        const moved = Math.hypot(sx - sent.current.x, (sy - sent.current.y) * g.k);
         // While a bomb is falling the ring reports twice as often.
         const every = bombsRef.current.length ? 50 : 100;
         if (t - sent.current.t >= every && moved >= 0.008) {
-          sent.current = { t, x: posRef.current, y: posYRef.current };
-          moveRef.current(Math.round(posRef.current * 1000) / 1000, Math.round(posYRef.current * 1000) / 1000, Math.round(g.k * 1000) / 1000);
+          sent.current = { t, x: sx, y: sy };
+          moveRef.current(Math.round(sx * 1000) / 1000, Math.round(sy * 1000) / 1000, Math.round(g.k * 1000) / 1000);
         }
       }
       raf = requestAnimationFrame(tick);

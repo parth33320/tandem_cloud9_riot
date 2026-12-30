@@ -155,7 +155,7 @@
   --ring: #c4151c;
   --felt: #0e0606;
   --gold: #e01414;
-  --scene: radial-gradient(ellipse at 50% 25%, #160607, #030101 75%);
+  --scene: radial-gradient(ellipse at 50% 50%, #160707, #070202 85%);
 }
 
 @layer base {
@@ -724,11 +724,11 @@
 .hz-scare { background: radial-gradient(ellipse at 50% 35%, rgba(40,0,4,.58), rgba(0,0,0,.94)); animation: hz-scare-bg .55s linear both; }
 .hz-scare.is-calm { animation: hz-scare-calm .55s ease-in-out both; }
 .hz-scare-stage { position: absolute; inset: 0; transform-origin: 50% 50%; will-change: transform; pointer-events: none; }
-.hz-scare-face, .hz-scare-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 27%; mix-blend-mode: screen; filter: contrast(1.12) saturate(.95); transform-origin: 50% 28%; will-change: transform, opacity, filter; pointer-events: none; }
-.hz-scare-lunge { object-position: 50% 35%; transform-origin: 50% 36%; }
+.hz-scare-face { position: absolute; inset: 0; width: 100%; height: 100%; filter: contrast(1.08) drop-shadow(0 12px 26px rgba(0,0,0,.92)); transform-origin: 50% 34%; will-change: transform, opacity, filter; pointer-events: none; }
+.hz-scare-svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .hz-scare.is-calm .hz-scare-face { animation: hz-scare-face-calm .55s ease-out both; }
-.hz-scare.is-calm .hz-scare-layer { display: none; }
-.hz-scare-claw { position: absolute; width: clamp(140px, 44vw, 240px); height: clamp(140px, 44vw, 240px); object-fit: contain; mix-blend-mode: screen; filter: contrast(1.24) brightness(1.05); pointer-events: none; will-change: transform, opacity; opacity: 0; }
+.hz-scare-claw { position: absolute; width: clamp(140px, 44vw, 240px); height: clamp(140px, 44vw, 240px); filter: drop-shadow(0 10px 18px rgba(0,0,0,.92)); pointer-events: none; will-change: transform, opacity; opacity: 0; }
+.hz-scare-claw-svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .hz-scare-claw.is-left { left: -4%; transform-origin: left center; }
 .hz-scare-claw.is-right { right: -4%; transform-origin: right center; }
 .hz-scare-claw.is-top { top: -8%; transform-origin: center center; }
@@ -742,7 +742,7 @@
 /* the card in the dark: a warm pool of light where the lantern ring is */
 [data-skin="horror"] .tbl-card { background:
   radial-gradient(circle at var(--ring-x, 50%) var(--ring-y, 60%), rgba(255,186,104,.16) 0, rgba(255,186,104,.05) calc(var(--ring-r, 50px) * 1.6), rgba(0,0,0,0) calc(var(--ring-r, 50px) * 2.8)),
-  linear-gradient(180deg, rgba(17,10,8,.55), rgba(6,3,3,.62)); box-shadow: inset 0 0 0 1px rgba(90,20,20,.5), 0 18px 30px -10px rgba(0,0,0,.8); }
+  linear-gradient(180deg, rgba(12,7,6,.56), rgba(12,7,6,.56)); box-shadow: inset 0 0 0 1px rgba(90,20,20,.5), 0 18px 30px -10px rgba(0,0,0,.8); }
 [data-skin="horror"] .tbl-qcard { background: radial-gradient(circle at 20% 18%, rgba(120,62,38,.18), transparent 46%), radial-gradient(circle at 82% 85%, rgba(92,24,18,.24), transparent 52%), linear-gradient(170deg, #1d1512, #0b0706); color: #e8dccb; border: 1px solid #6b231e; border-radius: 5px; padding: 10px 8px;
   box-shadow: 0 7px 18px rgba(0,0,0,.82), inset 0 0 0 3px #120d0b, inset 0 0 0 4px rgba(138,74,40,.38); }
 [data-skin="horror"] .tbl-qcard.has-prose { padding: 8px 14px; }
@@ -766,10 +766,10 @@
 .tbl-shell > .hz-edges { position: fixed; inset: 0; z-index: 45; pointer-events: none; }
 .hz-edge { position: fixed; pointer-events: none; }
 .hz-edge-prop { position: absolute; pointer-events: none; overflow: visible; filter: brightness(1.06) drop-shadow(0 1px 2px rgba(0,0,0,.85)); transition: opacity .3s, filter .25s; }
-.hz-edge-left .hz-edge-prop { z-index: 3; left: 0; top: -26px; width: 22px; height: calc(100% + 56px); transform: none; }
-.hz-edge-right .hz-edge-prop { z-index: 3; right: 0; left: auto; top: -26px; width: 22px; height: calc(100% + 56px); transform: none; }
-.hz-edge-top .hz-edge-prop { z-index: 3; left: -48px; top: 0; width: calc(100% + 96px); height: 28px; }
-.hz-edge-bottom .hz-edge-prop { z-index: 3; left: -48px; bottom: 0; top: auto; width: calc(100% + 96px); height: 22px; transform: none; }
+.hz-edge-left .hz-edge-prop { z-index: 1; left: 0; top: -26px; width: 22px; height: calc(100% + 56px); transform: none; }
+.hz-edge-right .hz-edge-prop { z-index: 1; right: 0; left: auto; top: -26px; width: 22px; height: calc(100% + 56px); transform: none; }
+.hz-edge-top .hz-edge-prop { z-index: 1; left: -48px; top: 0; width: calc(100% + 96px); height: 28px; }
+.hz-edge-bottom .hz-edge-prop { z-index: 1; left: -48px; bottom: 0; top: auto; width: calc(100% + 96px); height: 22px; transform: none; }
 .hz-chain-seg, .hz-hook, .hz-grate-body, .hz-floor-bar, .hz-clasp, .hz-padlock { transform-box: view-box; will-change: transform; }
 /* Subtle idle sway from cellar drafts; silenced in calm / reduced motion */
 .hz-edges:not(.is-calm) .hz-chain-seg { animation: hz-chain-idle 4.4s ease-in-out infinite; animation-delay: calc(var(--ci, 0) * -0.22s); }
@@ -802,37 +802,49 @@
   50% { filter: brightness(2.05) contrast(1.25) drop-shadow(0 0 9px #fff) drop-shadow(0 0 13px rgba(255,80,70,.95)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hz-edges .hz-chain-seg, .hz-edges .hz-hook, .hz-edges .hz-grate-body, .hz-edges .hz-floor-bar, .hz-edges .hz-clasp, .hz-edges .hz-padlock, .hz-edges .hz-edge.is-rattling .hz-edge-prop { animation: none !important; }
+  .hz-edges .hz-chain-seg, .hz-edges .hz-hook, .hz-edges .hz-grate-body, .hz-edges .hz-floor-bar, .hz-edges .hz-clasp, .hz-edges .hz-padlock, .hz-edges .hz-edge.is-rattling .hz-edge-prop,
+  .hz-edges .hz-rift-head, .hz-edges .hz-rift-jaw, .hz-edges .hz-rift-pupil, .hz-edges .hz-rift-hair, .hz-edges .hz-rift-hand-l, .hz-edges .hz-rift-hand-r { animation: none !important; }
 }
-.hz-hole { position: absolute; z-index: 1; pointer-events: auto; transform: translate(-50%, -50%); padding: 0; border: 0; background: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; overflow: hidden; border-radius: 3px; }
+.hz-hole { position: absolute; z-index: 4; pointer-events: auto; transform: translate(-50%, -50%); padding: 0; border: 0; background: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; overflow: visible; }
 .hz-hole.is-v { width: 44px; height: 52px; }
 .hz-hole.is-h { width: 64px; height: 44px; }
-.hz-hole-frame { position: absolute; inset: 0; width: 100%; height: 100%; transition: filter .25s; }
-.hz-hole-rim { position: absolute; inset: 4px; z-index: 4; border: 1px solid rgba(176, 28, 30, .65); border-radius: 2px; box-shadow: inset 0 0 6px rgba(176, 22, 26, .42), 0 0 5px rgba(130, 12, 16, .35); pointer-events: none; }
-.hz-edge.is-rattling .hz-hole:not(.is-sealed) .hz-hole-rim { border-color: rgba(255, 58, 58, .88); box-shadow: inset 0 0 8px rgba(255, 36, 36, .48), 0 0 8px rgba(210, 20, 24, .5); }
-.hz-hole-inside { position: absolute; inset: 18%; z-index: 1; background: radial-gradient(circle, rgba(80,48,34,.6), rgba(0,0,0,.92)); }
-.hz-hole-eyes { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; object-fit: cover; mix-blend-mode: screen; animation: hz-eyes-in .22s ease-out both; }
-.hz-hole-glow { position: absolute; inset: -30%; z-index: 3; background: radial-gradient(circle, rgba(255,186,104,.32), rgba(255,186,104,0) 60%); pointer-events: none; }
-/* the eyes are bigger than the hole: they spill out of it into the lantern's glow, with a soft edge */
-.hz-hole[data-eyes] { overflow: visible; z-index: 2; }
-.hz-hole[data-eyes] .hz-hole-eyes { inset: -55%; width: 210%; height: 210%; -webkit-mask-image: radial-gradient(circle, #000 40%, transparent 70%); mask-image: radial-gradient(circle, #000 40%, transparent 70%); }
-.hz-hole.is-urgent .hz-hole-eyes { animation: hz-eyes-urgent .22s steps(2) infinite; }
-@keyframes hz-eyes-in { 0% { opacity: 0; transform: scale(1.15); } 100% { opacity: 1; } }
-@keyframes hz-eyes-urgent { 0% { filter: brightness(1.3); } 100% { filter: brightness(.7); } }
+.hz-hole-frame { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible; transition: filter .25s; }
+.hz-hole-rim { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; color: rgba(212, 26, 30, .86); overflow: visible; filter: drop-shadow(0 0 4px rgba(185, 16, 20, .7)); pointer-events: none; }
+.hz-edge.is-rattling .hz-hole:not(.is-sealed) .hz-hole-rim { color: rgba(255, 58, 58, .98); filter: drop-shadow(0 0 7px rgba(255, 36, 36, .88)); }
+.hz-hole-inside { position: absolute; inset: 22%; z-index: 2; border-radius: 40%; background: radial-gradient(circle, rgba(90,52,36,.58), rgba(0,0,0,0) 70%); pointer-events: none; }
+.hz-hole-eyes { position: absolute; inset: -42%; z-index: 3; width: 184%; height: 184%; overflow: visible; pointer-events: none; filter: drop-shadow(0 3px 7px rgba(0,0,0,.95)); animation: hz-eyes-in .22s ease-out both; }
+.hz-hole-glow { position: absolute; inset: -30%; z-index: 4; background: radial-gradient(circle, rgba(255,186,104,.32), rgba(255,186,104,0) 60%); pointer-events: none; }
+/* The backgroundless monster emerges and grips over the jagged rift rim */
+.hz-hole[data-eyes] { overflow: visible; z-index: 5; }
+.hz-edges:not(.is-calm) .hz-rift-head { transform-box: view-box; animation: hz-rift-head 1.5s ease-in-out infinite; }
+.hz-edges:not(.is-calm) .hz-rift-jaw { transform-box: view-box; animation: hz-rift-jaw .72s ease-in-out infinite; }
+.hz-edges:not(.is-calm) .hz-rift-pupil { transform-box: view-box; animation: hz-rift-pupil 1.3s steps(3) infinite; }
+.hz-edges:not(.is-calm) .hz-rift-hair { transform-box: view-box; transform-origin: 90px 44px; animation: hz-rift-hair 1.1s ease-in-out infinite; }
+.hz-edges:not(.is-calm) .hz-rift-hand-l { transform-box: view-box; animation: hz-rift-hand-l .85s ease-in-out infinite; }
+.hz-edges:not(.is-calm) .hz-rift-hand-r { transform-box: view-box; animation: hz-rift-hand-r .9s ease-in-out infinite; }
+.hz-hole.is-urgent .hz-hole-eyes { animation: hz-eyes-urgent .2s steps(2) infinite; }
+@keyframes hz-eyes-in { 0% { opacity: 0; scale: 1.15; } 100% { opacity: 1; scale: 1; } }
+@keyframes hz-eyes-urgent { 0% { filter: brightness(1.32) drop-shadow(0 3px 7px rgba(255,30,30,.75)); } 100% { filter: brightness(.78) drop-shadow(0 3px 7px rgba(0,0,0,.95)); } }
+@keyframes hz-rift-head { 0%, 100% { transform: translateY(3px) rotate(-3deg); } 50% { transform: translateY(-2px) rotate(3deg); } }
+@keyframes hz-rift-jaw { 0%, 100% { transform: translateY(0) scaleY(1); } 50% { transform: translateY(4px) scaleY(1.22); } }
+@keyframes hz-rift-pupil { 0% { transform: translate(-1.8px, -.6px); } 50% { transform: translate(1.8px, .5px); } 100% { transform: translate(0, -1px); } }
+@keyframes hz-rift-hair { 0%, 100% { transform: rotate(-3.5deg); } 50% { transform: rotate(3.5deg); } }
+@keyframes hz-rift-hand-l { 0%, 100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-3px) rotate(4deg); } }
+@keyframes hz-rift-hand-r { 0%, 100% { transform: translateY(0) rotate(3deg); } 50% { transform: translateY(-3px) rotate(-4deg); } }
 .hz-edges.is-calm .hz-hole-eyes { animation: none; }
 .hz-hole.is-sealed, .hz-hole.is-off { cursor: default; }
 .hz-hole.is-sealed .hz-hole-frame { filter: grayscale(.8) brightness(.6); }
-.hz-hole.is-sealed .hz-hole-rim { border-color: rgba(130,130,130,.5); box-shadow: none; }
+.hz-hole.is-sealed .hz-hole-rim { color: rgba(130,130,130,.52); filter: none; }
 .hz-hole:active:not(.is-sealed):not(.is-off) { transform: translate(-50%, -50%) scale(.92); }
 .hz-hole.is-waiting { opacity: .8; }
 .hz-hole:focus-visible { outline: 3px solid #ff6b6b; outline-offset: 2px; }
 .hz-hole[data-empty] .hz-hole-frame { animation: hz-shutter .5s ease-out; }
 .hz-hole[data-caught] .hz-hole-eyes { animation: hz-sink .9s ease-in both; }
 .hz-edges:not(.is-calm) .hz-edge.is-lunge .hz-hole-rim { animation: hz-lunge-flash .35s ease-out 2; }
-.hz-edges.is-calm .hz-edge.is-lunge .hz-hole-rim { border-width: 3px; }
-@keyframes hz-sink { 0% { transform: translateY(-2px); } 60% { transform: translateY(0); } 100% { transform: translateY(6px); opacity: 0; } }
+.hz-edges.is-calm .hz-edge.is-lunge .hz-hole-rim { color: #fff; filter: drop-shadow(0 0 6px #ff2a2a); }
+@keyframes hz-sink { 0% { translate: 0 -2px; opacity: 1; } 60% { translate: 0 0; opacity: 1; } 100% { translate: 0 8px; opacity: 0; } }
 @keyframes hz-shutter { 0% { filter: brightness(1); } 30% { filter: brightness(.3); } 100% { filter: brightness(1); } }
-@keyframes hz-lunge-flash { 0% { box-shadow: 0 0 18px 6px #ff2a2a; border-color: #fff; } 100% { box-shadow: 0 0 6px rgba(196,21,28,.6); } }
+@keyframes hz-lunge-flash { 0% { color: #fff; filter: drop-shadow(0 0 12px #ff2a2a); } 100% { color: rgba(212, 26, 30, .86); filter: drop-shadow(0 0 4px rgba(185, 16, 20, .7)); } }
 /* in the dark only three things stay faintly visible: the word, the red rims, and the props (to track the rattle).
    A hole the lantern is shining on comes back to full light. */
 .hz-edges.is-dark .hz-hole-frame { filter: brightness(.12); }
