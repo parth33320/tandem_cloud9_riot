@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Icon, type IconName } from "@/components/kit/icons";
-import { KitButton, Sheet } from "@/components/kit/controls";
+import { KitButton, Sheet, KitTipAnchor } from "@/components/kit/controls";
 import { useSettings } from "@/lib/settings";
 import { wordOf, type RoomState } from "@/lib/room";
 import { RELATION_LABEL, WORDS, type Word } from "@/lib/words";
@@ -98,7 +98,7 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
           )}
           {finalCard && <span className="tbl-final"><Icon name="crown" size={16} /> x2</span>}
         </div>
-        {observeOn && <ObserveWriting word={text} glyphs={glyphs} calm={calm} className="is-question" />}
+        {observeOn && <ObserveWriting word={text} glyphs={glyphs} calm={calm} className="is-question" variant="question" />}
       </div>
     );
   }
@@ -138,8 +138,13 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
       )}
       {/* Free in the Reveal: how the word is written. The full note (fun fact) opens from the Note button and lives in the Journal. */}
       <div className="tbl-reveal-tools">
-        <ObserveWriting word={headForm} glyphs={glyphs} calm={calm} className="is-reveal" />
-        <KitButton testId="note-btn" icon="note" name="Note" description="The story behind this word" size={44} onClick={() => setNoteOpen(true)} />
+        <ObserveWriting word={headForm} glyphs={glyphs} calm={calm} className="is-reveal" variant="reveal" />
+        <KitTipAnchor
+          className="tbl-note-tooltip"
+          text={fact || "No fact available for this word."}
+        >
+          <KitButton testId="note-btn" icon="note" name="Note" description="The story behind this word" size={44} onClick={() => setNoteOpen(true)} />
+        </KitTipAnchor>
       </div>
       <Sheet open={noteOpen} onClose={() => setNoteOpen(false)} title="Note">
         <p className="tbl-note-full">{fact}</p>

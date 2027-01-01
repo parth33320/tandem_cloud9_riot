@@ -468,6 +468,17 @@
 .tbl-rows { display: grid; gap: 6px; align-content: start; }
 .tbl-rows.is-q { min-height: calc(4 * 48px + 3 * 6px); }
 .tbl-rowwrap { display: block; }
+.tbl-answers-unified { display: flex; flex-direction: column; gap: 0; min-height: calc(4 * 44px); }
+.tbl-answers-unified .kb-tag { min-height: 44px; padding: 0 14px; font-size: 14px; line-height: 1.15; border-radius: 0; border: 0; margin: 0; position: relative; }
+.tbl-answers-unified .kb-tag.has-divider::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: currentColor; opacity: 0.25; }
+.tbl-answers-unified .kb-tag.is-removed { opacity: 0.4; text-decoration: line-through; }
+.tbl-answers-unified .kb-tag.is-mine { box-shadow: inset 3px 0 0 #8a1f24; }
+.tbl-answers-unified .kb-tag.is-mine:hover { background: rgba(138,31,36,0.12); }
+[data-skin="horror"] .tbl-answers-unified .kb-tag { background: rgba(255,255,255,0.04); color: #efe6d4; }
+[data-skin="horror"] .tbl-answers-unified .kb-tag.is-mine { box-shadow: inset 3px 0 0 #ff2a2a; }
+.tbl-answers-unified .tbl-peek-count { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); margin-left: 0; }
+.tbl-answers-unified .kb-hold { border-radius: 0; }
+
 .kb-hold { position: absolute; inset: 0; background: rgba(138,31,36,.38); transform-origin: left; animation: kb-hold 1.5s linear forwards; pointer-events: none; }
 @keyframes kb-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .kb-badge { position: absolute; right: 3px; bottom: 3px; min-width: 16px; height: 15px; padding: 0 3px; display: grid; place-items: center; font: 700 10px Georgia, serif; background: #2d2210; color: #f4ead0; border-radius: 2px; z-index: 2; pointer-events: none; }
@@ -606,9 +617,10 @@
 [data-skin="horror"] .tbl-felt { filter: brightness(.42) sepia(.4) saturate(.6) hue-rotate(-15deg) contrast(1.1); }
 .home-shade { position: fixed; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.35), rgba(0,0,0,.7)); pointer-events: none; }
 .home-top, .home-stage, .home-panel { position: relative; z-index: 2; width: min(100%, 520px); margin-inline: auto; }
-.home-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 52px; }
-.home-title { margin: 0; font: 700 34px/1 Georgia, serif; letter-spacing: .04em; color: #e2c36d; text-shadow: 0 2px 0 #3d2410; }
-.home-tools { display: flex; gap: 2px; }
+.home-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 52px; flex-wrap: wrap; }
+.home-title { margin: 0; font: 700 clamp(22px, 6.2vw, 34px)/1 Georgia, serif; letter-spacing: .04em; color: #e2c36d; text-shadow: 0 2px 0 #3d2410; white-space: nowrap; flex-shrink: 0; }
+.home-tools { display: flex; gap: 2px; flex-wrap: wrap; justify-content: flex-end; align-items: center; min-width: 0; }
+.home-tools-inner { display: flex; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
 .home-stage { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 112px; gap: 6px; }
 /* No doorway (normal mode): one centred column; the ribbon plus its PLAY seal is centred as a pair. */
 .home-stage.is-centered { grid-template-columns: 1fr; }
@@ -1082,3 +1094,25 @@
 /* Status row: passive chips stay small and together, actions (Use perk, Double down, All in, Team up, Let it hit) come after them. */
 .tbl-status .tbl-info { padding: 1px 5px; font-size: 11px; gap: 3px; }
 .tbl-status > .kb-wrap, .tbl-status > .tbl-perk { order: 2; }
+
+/* ObserveDiagram: unified SVG canvas with textbook callout lines */
+.obs-canvas { overflow: visible; }
+.obs-characters { pointer-events: none; }
+.obs-char-ghost { opacity: 0.15; }
+.obs-char-active { pointer-events: none; }
+.obs-callouts { pointer-events: none; }
+.obs-callout path { transition: opacity 0.2s; }
+.obs-callout circle { pointer-events: none; }
+.obs-label-btn { pointer-events: auto; }
+.obs-label-btn:focus-visible { outline: 2px solid #c99a1e; outline-offset: 2px; }
+
+/* Note tooltip */
+.tbl-note-tooltip { display: inline-flex; }
+.tbl-note-tooltip .kb-tip { max-width: 260px; font-size: 12px; line-height: 1.35; }
+
+/* Reveal tools layout for ObserveDiagram */
+.tbl-reveal-tools .obs.is-reveal { max-width: none; width: 100%; min-width: 0; }
+.tbl-reveal-tools .obs-canvas { width: 100%; height: auto; }
+
+/* Journal ObserveDiagram */
+.obs.is-journal .obs-canvas { max-width: 400px; margin: 0 auto; }

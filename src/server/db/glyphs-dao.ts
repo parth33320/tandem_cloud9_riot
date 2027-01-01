@@ -7,7 +7,9 @@ import bundledGlyphsRaw from '../data/bundled-glyphs.json' with { type: 'json' }
 import type { Glyph } from '../../shared/glyphs.js';
 import { isDbConnectionError } from './hints-dao.js';
 
-const bundledGlyphs: Record<string, Glyph> = bundledGlyphsRaw as Record<string, Glyph>;
+// The bundled JSON has anchor as number[] but Glyph type expects [number, number].
+// Cast through unknown to satisfy TypeScript while preserving runtime behavior.
+const bundledGlyphs: Record<string, Glyph> = bundledGlyphsRaw as unknown as Record<string, Glyph>;
 
 export type SqlExecutor = (query: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
 const TTL_MS = 60 * 60_000;

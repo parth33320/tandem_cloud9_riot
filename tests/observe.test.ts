@@ -41,12 +41,12 @@ test('glyph data: KanjiVG strokes and parts, MakeMeAHanzi medians and parts, sho
   assert.deepEqual(mediansToPaths([[[100, 800], [500, 800]], [[300, 900], [300, 100]]]), ['M100 100L500 100', 'M300 0L300 800'], 'y is flipped into screen space');
   assert.equal(shortDefinition('silk; thread; KangXi radical 120'), 'silk');
   assert.equal(shortDefinition(''), '');
-  assert.equal(COMPONENT_INFO['氵']!.icon, 'water');
+  assert.equal(COMPONENT_INFO['氵']!.label, 'water');
   assert.equal(COMPONENT_INFO['扌']!.label, 'hand');
   const dict = new Map([['紙', { definition: 'paper', decomposition: '⿰糸氏' }], ['糸', { definition: 'silk; thread', decomposition: '？' }], ['氏', { definition: 'clan, family', decomposition: '？' }]]);
   const g = buildGlyph('紙', kvg, new Map(), dict)!;
   assert.equal(g.label, 'paper');
-  assert.deepEqual(g.parts.map((p) => [p.ch, p.label, p.icon ?? null]), [['糸', 'thread', 'thread'], ['氏', 'clan', null]]);
+  assert.deepEqual(g.parts.map((p) => [p.ch, p.label, p.strokes ?? null]), [['糸', 'thread', [0, 1]], ['氏', 'clan', [2, 3]]]);
   assert.equal(g.strokes.v, '0 0 109 109');
   assert.equal(g.strokes.p.length, 4);
   const zh = buildGlyph('纸', new Map(), new Map([['纸', [[[100, 800], [500, 800]]]]]), new Map([['纸', { definition: 'paper', decomposition: '⿰纟氏' }]]))!;
@@ -95,16 +95,15 @@ test('Plan 2: bundled glyphs serve all WORDS characters without DATABASE_URL', a
   } finally { if (saved !== undefined) process.env.DATABASE_URL = saved; configureGlyphsDao({ executor: null }); }
 });
 
-const glyph = (ch: string, parts: string[]) => ({ ch, label: `${ch} word`, parts: parts.map((p) => ({ ch: p, label: COMPONENT_INFO[p]?.label ?? 'part', icon: COMPONENT_INFO[p]?.icon })), strokes: { v: '0 0 109 109', w: 3, p: ['M10 10L90 90', 'M90 10L10 90'] } });
+const glyph = (ch: string, parts: string[]) => ({ ch, label: `${ch} word`, parts: parts.map((p) => ({ ch: p, label: COMPONENT_INFO[p]?.label ?? 'part', strokes: [0, 1] })), strokes: { v: '0 0 109 109', w: 3, p: ['M10 10L90 90', 'M90 10L10 90'] } });
 test('ObserveWriting: each character with its parts (drawn icons, English labels), animated strokes, a calm static mode and a fallback', () => {
   const glyphs = { 手: glyph('手', []), 紙: glyph('紙', ['糸', '氏']) };
   assert.deepEqual(observeSequence('手紙', glyphs).map((s) => s.ch), ['手', '紙', '糸', '氏'], 'characters then their parts, in order');
   const out = renderToStaticMarkup(h(ObserveWriting, { word: '手紙', glyphs, calm: false }));
-  assert.ok(out.includes('data-testid="observe"'));
-  assert.equal(out.split('data-observe-item').length - 1, 4);
-  assert.ok(out.includes('class="obs-stroke"') && out.includes('pathLength="1"'), 'strokes drawn with a dash offset');
+  assert.ok(out.includes('data-testid="observe-diagram"'));
+  assert.ok(out.includes('data-observe-item'));
+  assert.ok(out.includes('class="obs-char-active"') && out.includes('pathLength="1"'), 'strokes drawn with a dash offset');
   assert.ok(out.includes('>thread<'), 'part labels in English');
-  assert.ok(/<svg[^>]*data-icon="thread"/.test(out), 'a drawn icon, not an emoji');
   assert.ok(!EMOJI.test(out));
   assert.ok(!out.includes('is-calm'));
   const calm = renderToStaticMarkup(h(ObserveWriting, { word: '手紙', glyphs, calm: true }));

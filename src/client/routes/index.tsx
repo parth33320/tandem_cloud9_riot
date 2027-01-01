@@ -122,12 +122,14 @@ function Index() {
       <header className="home-top">
         <h1 className="home-title" data-testid="home-title">Tandem</h1>
         <nav className="home-tools" aria-label="Main">
-          <KitButton icon="category" name="Words" description="Browse the word pool and add words" size={44} onClick={() => void nav({ to: "/words" })} />
-          <KitButton icon="crown" name="Ranks" description="Leaderboards and streaks" size={44} onClick={() => void nav({ to: "/leaderboard" })} />
-          <KitButton icon="list" name="Rules" description="How to play, in 30 seconds" size={44} onClick={() => void nav({ to: "/how-to-play" })} />
-          <KitButton icon="journal" name="Journal" description="Every word you have seen, with its story and how it is written" size={44} onClick={() => void nav({ to: "/journal" })} />
-          {me && <KitButton icon="teamup" name="My words" description="The words that tricked you" size={44} onClick={() => void nav({ to: "/me" })} />}
-          <KitButton icon="settings" name="Settings" description="Sound, voice, horror and your face" size={44} onClick={() => setSettingsOpen(true)} />
+          <div className="home-tools-inner">
+            <KitButton icon="category" name="Words" description="Browse the word pool and add words" size={44} onClick={() => void nav({ to: "/words" })} />
+            <KitButton icon="crown" name="Ranks" description="Leaderboards and streaks" size={44} onClick={() => void nav({ to: "/leaderboard" })} />
+            <KitButton icon="list" name="Rules" description="How to play, in 30 seconds" size={44} onClick={() => void nav({ to: "/how-to-play" })} />
+            <KitButton icon="journal" name="Journal" description="Every word you have seen, with its story and how it is written" size={44} onClick={() => void nav({ to: "/journal" })} />
+            {me && <KitButton icon="teamup" name="My words" description="The words that tricked you" size={44} onClick={() => void nav({ to: "/me" })} />}
+            <KitButton icon="settings" name="Settings" description="Sound, voice, horror and your face" size={44} onClick={() => setSettingsOpen(true)} />
+          </div>
           <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} hideTrigger />
         </nav>
       </header>

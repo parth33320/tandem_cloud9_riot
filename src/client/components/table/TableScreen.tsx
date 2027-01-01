@@ -572,26 +572,33 @@ function Answers(props: TableProps & { hex: Hex; meP: Player | undefined; drag: 
     return <RecallTiles assembly={state.recallAssembly} disabled={mine !== null} onSubmit={props.onSubmitRecall} />;
   }
   return (
-    <>
+    <div className="tbl-answers-unified" role="group" aria-label="Answer choices">
       {order.map((i) => {
         const opt = state.options[i] ?? "";
         const out = gone.includes(i) || disabledByServer.includes(i);
         const heavy = hex === "HEAVY_CURSOR";
+        const isFirst = i === order[0];
+        const isLast = i === order[order.length - 1];
         return (
           <div
             key={`${state.round}-${i}`}
-            className={`tbl-rowwrap ${mine === i ? "is-mine" : ""}`}
+            className={`${state.recallKind === "cjkChoice" ? `tbl-cjk-row ${state.view === "zh" ? "f-zh" : "f-ja"}` : ""} ${mine === i ? "is-mine" : ""} ${out ? "is-removed" : ""} ${!isFirst ? "has-divider" : ""} ${!isLast ? "not-last" : ""}`}
             onPointerDown={() => {
               if (!heavy || mine !== null || out) return;
               setHold(i);
               holdTimer.current = setTimeout(() => { holdTimer.current = null; setHold(null); if (!props.drag.current.moved) onChoose(i); }, HEX_HOLD_MS);
             }}
-            onPointerUp={cancelHold} onPointerLeave={cancelHold} onPointerCancel={cancelHold}
+            onPointerUp={cancelHold}
+            onPointerLeave={cancelHold}
+            onPointerCancel={cancelHold}
             onPointerDownCapture={() => { if (mine === null && !out) props.onHover(i); }}
           >
             <KitButton
-              className={state.recallKind === "cjkChoice" ? `tbl-cjk-row ${state.view === "zh" ? "f-zh" : "f-ja"}` : undefined}
-              variant="tag" letter={LETTERS[i]} name={`Answer ${LETTERS[i]}`} testId={`answer-row-${i}`}
+              className={`${state.recallKind === "cjkChoice" ? `tbl-cjk-row ${state.view === "zh" ? "f-zh" : "f-ja"}` : ""} ${mine === i ? "is-mine" : ""} ${out ? "is-removed" : ""} ${!isFirst ? "has-divider" : ""} ${!isLast ? "not-last" : ""}`}
+              variant="tag"
+              letter={LETTERS[i]}
+              name={`Answer ${LETTERS[i]}`}
+              testId={`answer-row-${i}`}
               dataset={{ "choice-idx": i }}
               on={mine === i}
               disabled={out}
@@ -611,7 +618,7 @@ function Answers(props: TableProps & { hex: Hex; meP: Player | undefined; drag: 
           </div>
         );
       })}
-    </>
+    </div>
   );
 }
 
