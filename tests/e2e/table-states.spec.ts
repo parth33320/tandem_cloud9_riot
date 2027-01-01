@@ -368,6 +368,41 @@ test('The Reveal: no truncated note bar, a Note button opens the full note, Obse
   // the status row drops the default "average" chip
   await expect(page.getByTestId('status-row')).not.toContainText('average');
 });
+test('tone-marked pinyin (shǒuzhǐ) renders in one font with no fallback glyphs and no overflow, on the card and in the Journal', async ({ page }) => {
+  for (const h of [740, 660]) {
+    await page.setViewportSize({ width: 390, height: h });
+    await open(page, 'reveal', '&w=0&rs=8');
+    await page.evaluate(() => document.fonts.ready);
+    const zh = page.locator('.tbl-mean-two .tbl-col').nth(1).locator('.tbl-reading');
+    await expect(zh).toHaveText('shǒuzhǐ');
+    const r = await zh.evaluate(async (el) => {
+      await document.fonts.ready;
+      const cs = getComputedStyle(el);
+      const text = el.textContent ?? '';
+      // the Latin Extended face that holds ǒ and ǐ must be the one that loaded (not a system fallback)
+      const ext = [...document.fonts].filter((f) => f.family.replace(/"/g, '') === 'Manrope' && /U\+0?100-2BA/i.test(f.unicodeRange));
+      return {
+        family: cs.fontFamily, nfc: text === text.normalize('NFC'), combining: /[\u0300-\u036f]/.test(text),
+        extLoaded: ext.some((f) => f.status === 'loaded'), covered: document.fonts.check(`${cs.fontSize} Manrope`, text),
+        overflow: el.scrollWidth - el.clientWidth, lines: Math.round(el.getBoundingClientRect().height / parseFloat(cs.lineHeight)),
+      };
+    });
+    expect(r.family).toMatch(/^"?Manrope"?,\s*"?Noto Sans"?,\s*system-ui,\s*sans-serif$/);
+    expect(r.nfc && !r.combining, 'precomposed tone letters').toBe(true);
+    expect(r.extLoaded, 'the Manrope Latin Extended face is loaded').toBe(true);
+    expect(r.covered).toBe(true);
+    expect(r.overflow, 'no overflow').toBeLessThanOrEqual(0);
+    expect(r.lines, 'one line').toBe(1);
+  }
+  // the Journal uses the same font for readings
+  await page.addInitScript(() => localStorage.setItem('tandem-journal', JSON.stringify([{ id: 1, form: '手紙', zhForm: '手纸', reading: 'tegami', pinyin: 'shǒuzhǐ', ja: 'letter', zh: 'toilet paper', relation: 'false', fact: 'A note.', seenAt: 1, count: 1 }])));
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Journal', exact: true }).click();
+  await page.getByTestId('journal-entry').getByRole('button').first().click();
+  const py = page.getByTestId('journal-body').locator('.tbl-reading', { hasText: 'shǒuzhǐ' });
+  await expect(py).toBeVisible();
+  expect(await py.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/^"?Manrope"?/);
+});
 test('the Hint reads its sentence from the word pool: the Japanese meaning for a Japanese card, the Chinese one for a Chinese card', async ({ page }) => {
   await page.route(/generativelanguage|\/api\/ai\//, (r) => { throw new Error('the Hint must not call an AI service: ' + r.request().url()); });
   await open(page, 'hint', '&w=0');

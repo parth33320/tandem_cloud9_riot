@@ -481,7 +481,9 @@
 .tbl-word-main { display: flex; flex-direction: column; align-items: center; gap: 3px; max-width: 100%; }
 .tbl-word-text { font-weight: 600; line-height: 1.08; overflow-wrap: anywhere; }
 .tbl-qcard:not(.has-prose) .tbl-word-text { white-space: nowrap; word-break: keep-all; overflow-wrap: normal; max-width: 100%; }
-.tbl-reading { font-size: 12.5px; line-height: 1.15; opacity: .78; max-width: 100%; }
+/* Readings (romaji and tone-marked pinyin): Manrope has the Latin Extended letters (ǒ ǐ ǚ ā ō), Georgia does not,
+   which split syllables like "shǒuzhǐ" across two fonts. */
+.tbl-reading { font-family: "Manrope", "Noto Sans", system-ui, sans-serif; font-size: 12.5px; line-height: 1.15; opacity: .78; max-width: 100%; }
 .tbl-prompt { margin: 0; font-size: 12.5px; line-height: 1.25; }
 .tbl-ai { max-width: 100%; font-size: 11.5px; line-height: 1.22; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tbl-ai-wait { display: inline-flex; align-items: center; gap: 4px; }

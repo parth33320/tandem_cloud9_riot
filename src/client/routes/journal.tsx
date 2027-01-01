@@ -63,8 +63,8 @@ function Entry({ e, open, onToggle }: { e: JournalEntry; open: boolean; onToggle
       {open && (
         <div className="journal-body" data-testid="journal-body">
           <div className="journal-means">
-            <p><b>JP</b> {e.reading} — {e.ja}</p>
-            <p><b>ZH</b> {e.pinyin} — {e.zh}</p>
+            <p><b>JP</b> <span className="tbl-reading">{e.reading}</span> — {e.ja}</p>
+            <p><b>ZH</b> <span className="tbl-reading">{e.pinyin}</span> — {e.zh}</p>
           </div>
           {e.fact && <p className="journal-fact">{e.fact}</p>}
           {e.clues && (
