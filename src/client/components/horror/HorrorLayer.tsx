@@ -243,7 +243,7 @@ export function HorrorLayer({ h, muted, seed = 1 }: { h: Horror; muted: boolean;
     <>
       <div aria-hidden="true" data-testid="hz-dark" className={`hz-dark ${h.flicker ? "is-flicker" : ""}`} style={{ background: dark }} />
       {/* The room's darkness sits BEHIND the table (z-index 0): the words, buttons, bombs and breaches stay lit above it.
-          It is the only layer that flickers. Under 5% oil it turns to a green night-vision dark. */}
+          It is the only layer that flickers; the room veil is always neutral pitch black. */}
       {h.veilOpacity > 0 && (
         <div
           aria-hidden="true"
@@ -251,7 +251,9 @@ export function HorrorLayer({ h, muted, seed = 1 }: { h: Horror; muted: boolean;
           data-night-vision={h.nightVision || undefined}
           className="hz-oil-veil"
           style={{
-            backgroundColor: h.nightVision ? `rgba(2, 20, 7, ${flickerVeil ?? h.veilOpacity})` : `rgba(0, 0, 0, ${flickerVeil ?? h.veilOpacity})`,
+            backgroundColor: h.veilOpacity >= 1
+              ? "rgba(0, 0, 0, 1)"
+              : `rgba(0, 0, 0, ${flickerVeil ?? h.veilOpacity})`,
             transition: flickerVeil !== null ? "background-color 0.04s linear" : undefined,
           }}
         />

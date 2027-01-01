@@ -1,0 +1,8 @@
+{
+  "name": "Tandem — Chinese × Japanese False Friends",
+  "description": "A daily and live multiplayer card game about Chinese and Japanese words written with the same characters but different meanings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

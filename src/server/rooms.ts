@@ -806,7 +806,7 @@ function onLeave(r: Room, id: string, fx: Effect[]) {
 /** Who is still here, and whether a deadline has passed. Runs on every request. */
 /** z-score of a seat on the room's bell curve (0 when there is none). */
 const zOf = (r: Room, id: string): number => Number(getRoomBellCurve(r)?.byId?.[id]?.zScore ?? 0);
-/** A horror oil event for one player. A blackout (oil hit 0, reset to 30) owes them a delayed jumpscare. */
+/** A horror oil event for one player. A blackout (oil hit 0) owes them a delayed jumpscare. */
 export function hzEvent(r: Room, p: Seat, event: string, now = Date.now(), extra: Record<string, unknown> = {}) {
   if (!r.horrorMode || !p.hasHorrorVow) return null;
   const res = (logic as any).applyHorrorEvent(p, { phase: r.phase, event, now, ...extra });

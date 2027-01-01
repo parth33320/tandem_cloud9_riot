@@ -439,7 +439,7 @@
 .tbl-col-main { width: min(100%, 560px, max(390px, calc(100dvh * .62))); display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 8px; min-height: 0; }
 .tbl-main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
 .tbl-side { display: none; }
-.tbl-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 48px; color: #f1e7cc; }
+.tbl-bar { position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 48px; color: #f1e7cc; }
 .tbl-id { display: flex; flex-direction: column; line-height: 1.1; min-width: 0; flex: 1 1 auto; overflow: hidden; }
 .tbl-id b { font-size: 15px; letter-spacing: .08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tbl-bar > .hz-lantern, .tbl-bar > .tbl-tools, .tbl-bar > .tbl-timer { flex: none; }
@@ -459,6 +459,7 @@
 .tbl-card { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 8px 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
 .tbl-top { position: relative; flex: 1; min-height: 0; display: flex; }
 .tbl-line { position: relative; flex: none; height: 34px; display: flex; align-items: center; justify-content: center; }
+.tbl-line.is-reveal { height: 6px; margin: 2px 0; pointer-events: none; }
 .tbl-line::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; background: currentColor; opacity: .55; }
 .tbl-ring { position: fixed; left: 50%; top: 50%; width: 60px; height: 60px; transform: translate(-50%, -50%); border: 3px solid #8a1f24; border-radius: 50%; background: rgba(138,31,36,.08); pointer-events: none; box-shadow: 0 0 0 2px rgba(255,255,255,.5); z-index: 50; }
 .tbl-ring.is-catch { animation: tbl-ring-catch .32s ease-out; }
@@ -489,17 +490,21 @@
 .tbl-ai-wait { display: inline-flex; align-items: center; gap: 4px; }
 .tbl-final { position: absolute; top: 2px; right: 2px; display: inline-flex; align-items: center; gap: 2px; font-weight: 700; font-size: 12px; color: #8a1f24; }
 .tbl-reveal .tbl-final { position: static; }
-.tbl-reveal { width: 100%; display: flex; flex-direction: column; justify-content: center; gap: 4px; min-height: 0; }
-.tbl-rel { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .1em; }
+.tbl-card.is-reveal { padding: 6px 8px; }
+.tbl-card.is-reveal .tbl-top { align-items: center; }
+.tbl-card.is-reveal .tbl-rows { gap: 4px; }
+.tbl-card.is-reveal .kb-tag { min-height: 44px; padding-top: 4px; padding-bottom: 4px; font-size: 13.5px; line-height: 1.12; }
+.tbl-reveal { width: 100%; display: flex; flex-direction: column; justify-content: center; gap: 3px; min-height: 0; }
+.tbl-rel { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; line-height: 1.1; text-transform: uppercase; letter-spacing: .1em; }
 .tbl-by { font-size: 10px; opacity: .7; text-transform: none; letter-spacing: 0; }
 .tbl-mean-two { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
 .tbl-mean-two .tbl-col + .tbl-col { border-left: 1px solid currentColor; }
 .tbl-col { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 0 6px; min-width: 0; text-align: center; }
 .tbl-lang { font-size: 10px; font-weight: 700; letter-spacing: .12em; border: 1px solid currentColor; padding: 0 4px; }
-.tbl-form { font-size: 1.9rem; font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; }
+.tbl-form { font-size: 1.65rem; font-weight: 600; line-height: 1.12; overflow-wrap: anywhere; }
 .tbl-forms { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .tbl-mean-one { display: flex; flex-direction: column; align-items: center; gap: 1px; }
-.tbl-meaning { font-size: 13px; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.tbl-meaning { font-size: 12.5px; line-height: 1.18; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .tbl-note-full { font-size: 14px; line-height: 1.4; margin: 0 0 10px; }
 .tbl-bomb { position: absolute; transform: translate(-50%, -50%); pointer-events: none; z-index: 3; color: #2d2210; filter: drop-shadow(0 2px 2px rgba(0,0,0,.4)); }
 .tbl-ink { position: absolute; inset: 0; pointer-events: none; z-index: 8; overflow: hidden; }
@@ -519,20 +524,21 @@
 .tbl-hp i { display: block; height: 100%; background: #c4151c; }
 .kb.tbl-mini { width: auto; min-height: 44px; padding: 0 12px; }
 
-.tbl-reveal-panel { display: flex; flex-direction: column; gap: 6px; color: #f1e7cc; }
-.tbl-result { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 30px; }
-.tbl-gain-big { font-size: 28px; color: #e2c36d; text-shadow: 0 2px 0 #000a; }
-.tbl-stand { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
-.tbl-stand-row { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 8px; background: #efe3c4; color: #2d2210; border-radius: 2px; font-size: 13px; }
+.tbl-reveal-panel { flex: none; display: flex; flex-direction: column; gap: 4px; color: #f1e7cc; }
+.tbl-result { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 24px; }
+.tbl-result .tbl-small { display: inline-flex; align-items: center; justify-content: center; gap: 4px; line-height: 1.1; }
+.tbl-gain-big { font-size: 24px; line-height: 1.05; color: #e2c36d; text-shadow: 0 2px 0 #000a; }
+.tbl-stand { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.tbl-stand-row { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 1px 8px; background: #efe3c4; color: #2d2210; border-radius: 2px; font-size: 12.5px; }
 .tbl-stand-row.is-me { box-shadow: inset 4px 0 0 #8a1f24; font-weight: 700; }
 .tbl-stand-row.is-off { opacity: .55; }
 .tbl-stand-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tbl-streak { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; }
 .tbl-gain { font-size: 11px; font-weight: 700; color: #1f6b3a; }
 .tbl-actions { display: flex; align-items: center; justify-content: center; gap: 10px; }
-.tbl-next { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; }
+.tbl-next { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 46px; }
 .tbl-next .kb-wrap-block { width: auto; min-width: 180px; }
-.tbl-next .kb-plank { min-height: 48px; }
+.tbl-next .kb-plank { min-height: 44px; }
 
 .tbl-targets { display: grid; gap: 8px; }
 .tbl-reason { font-size: 11px; font-weight: 400; opacity: .8; margin-left: 4px; }
@@ -743,8 +749,8 @@
 
 /* the card in the dark: a warm pool of light where the lantern ring is */
 [data-skin="horror"] .tbl-card { background:
-  radial-gradient(circle at var(--ring-x, 50%) var(--ring-y, 60%), rgba(255,186,104,.16) 0, rgba(255,186,104,.05) calc(var(--ring-r, 50px) * 1.6), rgba(0,0,0,0) calc(var(--ring-r, 50px) * 2.8)),
   linear-gradient(rgba(0,0,0,var(--hz-dim, 0)), rgba(0,0,0,var(--hz-dim, 0))),
+  radial-gradient(circle at var(--ring-x, 50%) var(--ring-y, 60%), rgba(255,186,104,.16) 0, rgba(255,186,104,.05) calc(var(--ring-r, 50px) * 1.6), rgba(0,0,0,0) calc(var(--ring-r, 50px) * 2.8)),
   linear-gradient(180deg, rgba(12,7,6,.56), rgba(12,7,6,.56)); box-shadow: inset 0 0 0 1px rgba(90,20,20,.5), 0 18px 30px -10px rgba(0,0,0,.8); }
 /* the question card's backing darkens with the room (a background layer, so its words stay fully lit) */
 [data-skin="horror"] .tbl-qcard { background: linear-gradient(rgba(0,0,0,var(--hz-dim, 0)), rgba(0,0,0,var(--hz-dim, 0))), radial-gradient(circle at 20% 18%, rgba(120,62,38,.18), transparent 46%), radial-gradient(circle at 82% 85%, rgba(92,24,18,.24), transparent 52%), linear-gradient(170deg, #1d1512, #0b0706); color: #e8dccb; border: 1px solid #6b231e; border-radius: 5px; padding: 10px 8px;
@@ -753,6 +759,7 @@
 [data-skin="horror"] .tbl-word-text { color: #f6efe0; text-shadow: 0 0 1px rgba(255,255,255,.6), 0 2px 0 #000; }
 /* Give the 4 outer edges of the mobile display room for breaches & shiny props without scrolling */
 .tbl-shell:has(.hz-edges) .tbl-col-main { padding: 44px 24px 44px; }
+.tbl-shell:has(.hz-edges):has(.tbl-card.is-reveal) .tbl-col-main { padding: 30px 24px 26px; }
 [data-skin="horror"] .tbl-word,
 [data-skin="horror"] .tbl-word.is-reverse { padding: 4px 12px; }
 @media (max-height: 700px) {
@@ -767,7 +774,7 @@
 /* the four edge breaches: fixed along the 4 edges of the mobile display (z 45; the ring is at 50 and the scare at 95) */
 .tbl-shell > .hz-edges { position: fixed; inset: 0; z-index: 45; pointer-events: none; }
 .hz-edge { position: fixed; pointer-events: none; }
-.hz-edge-prop { position: absolute; pointer-events: none; overflow: visible; filter: brightness(1.06) drop-shadow(0 1px 2px rgba(0,0,0,.85)); transition: opacity .3s, filter .25s; }
+.hz-edge-prop { position: absolute; pointer-events: none; overflow: visible; opacity: calc(1 - var(--hz-dim, 0) * 0.88); filter: brightness(calc(1.06 - var(--hz-dim, 0) * 0.88)) drop-shadow(0 1px 2px rgba(0,0,0,.85)); transition: opacity .3s, filter .25s; }
 .hz-edge-left .hz-edge-prop { z-index: 1; left: 0; top: -26px; width: 22px; height: calc(100% + 56px); transform: none; }
 .hz-edge-right .hz-edge-prop { z-index: 1; right: 0; left: auto; top: -26px; width: 22px; height: calc(100% + 56px); transform: none; }
 .hz-edge-top .hz-edge-prop { z-index: 1; left: -48px; top: 0; width: calc(100% + 96px); height: 28px; }
@@ -850,7 +857,7 @@
 /* in the dark only three things stay faintly visible: the word, the red rims, and the props (to track the rattle).
    A hole the lantern is shining on comes back to full light. */
 .hz-edges.is-dark .hz-hole-frame { filter: brightness(.12); }
-.hz-edges.is-dark .hz-edge-prop { opacity: .68; }
+.hz-edges.is-dark .hz-edge-prop { opacity: calc(1 - var(--hz-dim, 0) * 0.88); }
 .hz-edges.is-dark .hz-hole[data-lit] .hz-hole-frame { filter: none; }
 
 /* Dark-Room Recall: the answers sit in shadow except inside the lantern ring. Taps pass through. */
@@ -858,15 +865,15 @@
    cut out tightly at the drawn ring radius. It never flickers. My locked-in row and the ink sit above it. */
 .hz-darkroom { position: absolute; inset: -2px; z-index: 3; pointer-events: none;
   background: radial-gradient(circle at var(--ring-rx, 50%) var(--ring-ry, -400px), rgba(4,2,2,0) 0, rgba(4,2,2,0) calc(var(--ring-r, 50px) - 1px), rgba(4,2,2,var(--hz-mask, 0)) calc(var(--ring-r, 50px) + 1px)); }
-.tbl-shell.hz-nv .hz-darkroom { background: radial-gradient(circle at var(--ring-rx, 50%) var(--ring-ry, -400px), rgba(2,14,5,0) 0, rgba(2,14,5,0) calc(var(--ring-r, 50px) - 1px), rgba(2,14,5,var(--hz-mask, 0)) calc(var(--ring-r, 50px) + 1px)); }
+.tbl-shell[data-blackout="true"] .hz-darkroom { background: rgb(0, 0, 0); }
 .tbl-rows.is-q .tbl-rowwrap.is-mine { position: relative; z-index: 4; }
 /* Night vision (under 5% oil): the game UI goes green; the card's words, Recall, the Reveal text, tooltips, the red rift rims,
    a rattling prop, the LOW label and my locked-in row keep their colour. */
 .tbl-shell.hz-nv { --hz-nv-filter: sepia(1) saturate(2.6) hue-rotate(58deg) brightness(1.05); }
 .tbl-shell.hz-nv .tbl-bar .tbl-id, .tbl-shell.hz-nv .tbl-bar .tbl-tools, .tbl-shell.hz-nv .tbl-bar .tbl-timer, .tbl-shell.hz-nv .tbl-bar > .tbl-tag,
 .tbl-shell.hz-nv .hz-lantern-art, .tbl-shell.hz-nv .hz-oil b, .tbl-shell.hz-nv .tbl-strip, .tbl-shell.hz-nv .tbl-killer,
-.tbl-shell.hz-nv .tbl-abil, .tbl-shell.hz-nv .tbl-reveal-panel, .tbl-shell.hz-nv .tbl-side, .tbl-shell.hz-nv .tbl-bomb, .tbl-shell.hz-nv .tbl-ink,
-.tbl-shell.hz-nv .hz-edge:not(.is-rattling) .hz-edge-prop,
+.tbl-shell.hz-nv .tbl-abil, .tbl-shell.hz-nv .tbl-reveal-panel, .tbl-shell.hz-nv .tbl-side, .tbl-shell.hz-nv .tbl-bomb, .tbl-shell.hz-nv .tbl-ink { filter: var(--hz-nv-filter); }
+.tbl-shell.hz-nv .hz-edge:not(.is-rattling) .hz-edge-prop { filter: var(--hz-nv-filter) brightness(calc(1.06 - var(--hz-dim, 0) * 0.88)); }
 .tbl-shell.hz-nv .tbl-card:not(.is-recall-card) .tbl-rows.is-q .tbl-rowwrap:not(.is-mine) { filter: var(--hz-nv-filter); }
 
 /* my face right above the multiple choices */
@@ -1036,9 +1043,10 @@
 @keyframes obs-draw { to { stroke-dashoffset: 0; } }
 @keyframes obs-pulse { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.08); } }
 @media (prefers-reduced-motion: reduce) { .obs-item, .obs-stroke { animation: none !important; } .obs-stroke { stroke-dashoffset: 0 !important; } }
-.obs-note { margin: 0; font-size: 10px; opacity: .85; text-align: center; }
-.tbl-reveal-tools { display: flex; align-items: center; justify-content: center; gap: 6px; }
-.tbl-reveal-tools .obs { flex: 1 1 auto; }
+.obs-note { margin: 0; font-size: 9.5px; line-height: 1.15; opacity: .85; text-align: center; }
+.tbl-reveal-tools { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 6px; width: 100%; position: relative; z-index: 2; }
+.tbl-reveal-tools .obs { grid-column: 2; align-items: center; }
+.tbl-reveal-tools > .kb-wrap { grid-column: 3; justify-self: end; align-self: start; position: relative; z-index: 6; }
 .tbl-reveal .tbl-meaning { -webkit-line-clamp: unset; display: block; }
 [data-skin="horror"] .obs-item { background: rgba(255,255,255,.06); color: #efe6d4; }
 /* Word Journal (/journal): square 44 px controls, the relation in words, parlor and horror skins. */

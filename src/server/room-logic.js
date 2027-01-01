@@ -276,7 +276,7 @@ export const RECALL_CLEAN_BONUS_BASE = 40;          // Unstealable base on Recal
 export const RECALL_CLEAN_BONUS_VOW2 = 80;          // Unstealable doubled bonus with Vow 2
 export const HORROR_FLAT_VOW_ADD = 0.4;             // Additive only, never multiplies Z-score
 export const VOW3_NEXT_CARD_BOOST = 0.5;            // Earned after surviving All-In Overclock
-export const LANTERN_BLACKOUT_RESET = 30;           // Lantern resets to 30% after 0% hit
+export const LANTERN_BLACKOUT_RESET = 0;            // Lantern stays at 0% after blackout until refilled
 export const HORROR_SILENCE_MS = 1500;              // Brief silence after valid edge tap
 export const HORROR_BOMB_HIT_DRAIN = 10;              // Was 25 before the balance sim
 export const HORROR_HESITATION_PER_SEC = 1.5;           // Was 3 before the balance sim
@@ -1394,6 +1394,7 @@ export function applyHorrorEvent(player, {
   }
 
   let lantern = clamp(player.lanternPct ?? 100, 0, 100);
+  const prevLantern = lantern;
   let blackoutTriggered = false;
   let jumpscare = false;
   let recoiled = false;
@@ -1460,11 +1461,13 @@ export function applyHorrorEvent(player, {
   }
 
   if (lantern <= 0) {
-    blackoutTriggered = true;
-    jumpscare = true;
-    player.horrorBonusCanceled = true;
-    player.horrorBlackoutUntil = now + 1200;
-    player.mugshotState = 4;
+    if (prevLantern > 0) {
+      blackoutTriggered = true;
+      jumpscare = true;
+      player.horrorBonusCanceled = true;
+      player.horrorBlackoutUntil = now + 1200;
+      player.mugshotState = 4;
+    }
     lantern = LANTERN_BLACKOUT_RESET;
   } else if (!jumpscare) {
     player.mugshotState = computeMugshotStateCode({

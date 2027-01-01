@@ -204,11 +204,11 @@ test('on a room: each player has their own monster; a lunge costs 20 oil and the
   assert.ok(view.hz && 'edges' in view.hz && view.hz.threat === false);
 });
 
-test('a blackout resets the oil to 30 at once and owes a delayed scare', () => {
+test('a blackout leaves the oil at 0 at once and owes a delayed scare', () => {
   const a = seat('a', { lanternPct: 5 });
   const r = room([a]);
   hzEvent(r, a, 'BOMB_HIT');
-  assert.equal(a.lanternPct, 30);
+  assert.equal(a.lanternPct, 0);
   assert.ok(a.hz.pendingScareAt > Date.now());
   assert.equal(a.hz.pendingKind, 'blackout');
 });

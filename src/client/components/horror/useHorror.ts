@@ -67,6 +67,8 @@ export type Horror = {
   veilOpacity: number;
   /** Under 5 percent oil (0 included): green night vision on the game UI; the card's words stay untinted. */
   nightVision: boolean;
+  /** True during a blackout (0% oil hit or active blackout window). */
+  blackout: boolean;
 };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -89,7 +91,7 @@ export function horrorView({ state, noFlash, reduced, now }: { state: RoomState;
     ? 0
     : oil <= 0 || blackout
       ? 1
-      : Number(Math.min(0.95, Math.pow(1 - oil / 100, 1.55)).toFixed(3));
+      : Number(Math.min(0.98, 1 - oil / 100).toFixed(3));
   return {
     on, oil, live, calm, blackout, isRecall, veilOpacity,
     low: on && oil > 0 && oil < 25,
@@ -179,6 +181,6 @@ export function useHorror(state: RoomState, noFlash: boolean): Horror {
     scareAt, scaring, lungeAt: hz?.lungeAt ?? 0, lungeEdge: hz?.lungeEdge ?? null, lunging,
     caughtAt: hz?.caughtAt ?? 0, emptyAt: hz?.emptyAt ?? 0, owed, escalateAt, mood,
     lightning: on && !calm && lightningAt > 0 && now - lightningAt < FLASH_MS, lightningAt,
-    calm, darkRoom: base.darkRoom, veilOpacity: base.veilOpacity, nightVision: base.nightVision,
+    calm, darkRoom: base.darkRoom, veilOpacity: base.veilOpacity, nightVision: base.nightVision, blackout,
   };
 }

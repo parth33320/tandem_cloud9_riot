@@ -95,7 +95,7 @@ export function TableScreen(props: TableProps) {
   const shellStyle = h.on ? ({ "--hz-dim": String(h.veilOpacity), "--hz-mask": String(h.veilOpacity) } as React.CSSProperties) : undefined;
 
   return (
-    <div className={`tbl-shell ${h.nightVision ? "hz-nv" : ""}`} data-testid="table-screen" data-night-vision={h.nightVision || undefined} style={shellStyle}>
+    <div className={`tbl-shell ${h.nightVision ? "hz-nv" : ""}`} data-testid="table-screen" data-night-vision={h.nightVision || undefined} data-blackout={h.blackout || undefined} style={shellStyle}>
       {h.on && <HorrorLayer h={h} muted={s.muted} seed={seedOf(state.code, state.daily ?? 1)} />}
       {/* Horror: the four edge breaches at the table's real edges (above the card, under the ring and the scare). */}
       {h.on && !reveal && !spectator && (
@@ -465,10 +465,10 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
   return (
     <section
       ref={cardRef}
-      className={`tbl-card kit-panel ${isRecall ? "is-recall-card" : ""}`}
+      className={`tbl-card kit-panel ${isRecall ? "is-recall-card" : ""} ${reveal ? "is-reveal" : ""}`}
       data-testid="card"
-      onPointerDownCapture={(e) => { drag.current = { down: true, x: e.clientX, y: e.clientY, moved: false }; }}
-      onClickCapture={(e) => { if (drag.current.moved) { drag.current.moved = false; e.stopPropagation(); e.preventDefault(); } }}
+      onPointerDownCapture={(e) => { if (reveal) return; drag.current = { down: true, x: e.clientX, y: e.clientY, moved: false }; }}
+      onClickCapture={(e) => { if (!reveal && drag.current.moved) { drag.current.moved = false; e.stopPropagation(); e.preventDefault(); } }}
     >
       <div className="tbl-top" data-testid="card-top" ref={topRef}>
         {props.cardTop}
@@ -487,7 +487,7 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
           );
         })}
       </div>
-      <div className="tbl-line" aria-hidden={!props.h.on || reveal || spectator || undefined}>
+      <div className={`tbl-line ${reveal ? "is-reveal" : ""}`} aria-hidden={!props.h.on || reveal || spectator || undefined}>
         {props.h.on && !reveal && !spectator && <RailFace h={props.h} avatar={settings.avatar} posRef={posRef} posYRef={posYRef} />}
       </div>
       <div ref={rowsRef} className={`tbl-rows ${reveal ? "" : "is-q"}`} data-testid="answer-rows">
