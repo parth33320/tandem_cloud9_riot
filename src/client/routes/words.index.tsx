@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { PageShell } from "@/components/PageShell";
 import { ErrorBlock, LoadingBlock, Spinner } from "@/components/Spinner";
 import { WordCard } from "@/components/words";
+import { KitSelect } from "@/components/kit/controls";
 import { api, type CommunityWord, type WordList } from "@/lib/api";
 import { RELATION_LABEL, type Relation } from "@/lib/words";
 
@@ -82,26 +83,23 @@ function WordsPage() {
 
 /** Presenter: the filter and sort bar. */
 function Filters({ search, q, setQ, set }: { search: Search; q: string; setQ: (v: string) => void; set: (p: Partial<Search>) => void }) {
-  const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-sm transition ${on ? "border-primary bg-primary text-primary-foreground" : "border-input hover:bg-secondary"}`;
+  // Square-cornered toggles, 44 px tall (no pills); the pressed state is also in aria-pressed and the border, not colour alone.
+  const chip = (on: boolean) => `inline-flex min-h-11 items-center rounded-md border-2 px-3 text-sm transition ${on ? "border-primary bg-primary font-semibold text-primary-foreground" : "border-input hover:bg-secondary"}`;
   return (
     <div className="glass mb-6 space-y-3 rounded-2xl p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search 手紙, letter, tegami…" aria-label="Search words"
-          className="min-w-0 flex-1 rounded-lg border border-input bg-background/60 px-4 py-2 outline-none focus:ring-2 focus:ring-ring" />
-        <div className="flex gap-2">
-          <select aria-label="Which words" value={search.source} onChange={(e) => set({ source: e.target.value as Search["source"] })} className="rounded-lg border border-input bg-background/60 px-3 py-2 text-sm">
-            {Object.entries(SOURCES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-          <select aria-label="Sort by" value={search.sort} onChange={(e) => set({ sort: e.target.value as Search["sort"] })} className="rounded-lg border border-input bg-background/60 px-3 py-2 text-sm">
-            {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-          <Link to="/words/new" className="hidden shrink-0 rounded-lg bg-primary px-4 py-2 text-sm font-bold text-primary-foreground sm:block">+ Add a word</Link>
+          className="h-11 min-w-0 flex-1 rounded-lg border border-input bg-background/60 px-4 outline-none focus:ring-2 focus:ring-ring" />
+        <div className="flex flex-wrap gap-2">
+          <KitSelect<keyof typeof SOURCES> name="Which words" value={search.source ?? ""} onChange={(v) => set({ source: v })} options={Object.entries(SOURCES).map(([id, label]) => ({ id: id as keyof typeof SOURCES, label }))} />
+          <KitSelect<keyof typeof SORTS> name="Sort by" value={search.sort ?? ""} onChange={(v) => set({ sort: v })} options={Object.entries(SORTS).map(([id, label]) => ({ id: id as keyof typeof SORTS, label }))} />
+          <Link to="/words/new" className="hidden min-h-11 shrink-0 items-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground sm:inline-flex">+ Add a word</Link>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button className={chip(!search.relation)} onClick={() => set({ relation: undefined })}>All</button>
-        {(["false", "partial", "true"] as Relation[]).map((r) => <button key={r} className={chip(search.relation === r)} onClick={() => set({ relation: r })}>{RELATION_LABEL[r]}s</button>)}
-        <Link to="/words/new" className="ml-auto rounded-lg bg-primary px-4 py-2 text-sm font-bold text-primary-foreground sm:hidden">+ Add</Link>
+        <button type="button" aria-pressed={!search.relation} className={chip(!search.relation)} onClick={() => set({ relation: undefined })}>All</button>
+        {(["false", "partial", "true"] as Relation[]).map((r) => <button type="button" key={r} aria-pressed={search.relation === r} className={chip(search.relation === r)} onClick={() => set({ relation: r })}>{RELATION_LABEL[r]}s</button>)}
+        <Link to="/words/new" className="ml-auto inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground sm:hidden">+ Add</Link>
       </div>
     </div>
   );

@@ -1533,7 +1533,8 @@ export function mineView(r: Room, viewerId: string) {
     shortBet: (r.shortBets ?? []).some((s) => s.bettorId === viewerId),
     defaultTarget: def ? { id: def.id, name: def.name } : null,
     perkPlan: perkPlan(r, me),
-    hz: r.horrorMode && me.hasHorrorVow ? H.hzView(me.hz, Date.now(), zOf(r, me.id)) : null,
+    // Only a seated player has a monster: a watcher's snapshot carries no private horror view.
+    hz: r.horrorMode && me.hasHorrorVow && me.role === 'player' ? H.hzView(me.hz, Date.now(), zOf(r, me.id)) : null,
   };
 }
 function fxPush(r: Room, fx: Effect[], kind: string, fromId: string | null, toId: string | null, extra: Record<string, unknown> = {}) {

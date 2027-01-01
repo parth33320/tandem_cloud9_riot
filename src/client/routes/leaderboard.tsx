@@ -5,6 +5,7 @@ import { PageShell } from "@/components/PageShell";
 import { ErrorBlock, LoadingBlock } from "@/components/Spinner";
 import { api, DIRECTION_LABEL, type LeaderRow } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { KitSelect } from "@/components/kit/controls";
 import type { Direction } from "@/lib/content";
 
 const DIRS: Direction[] = ["zh2ja", "ja2zh", "en"];
@@ -40,28 +41,25 @@ function Leaderboard() {
         <div role="tablist" aria-label="Direction" className="glass flex flex-wrap gap-1 rounded-2xl p-1">
           {DIRS.map((d) => (
             <button key={d} role="tab" aria-selected={d === direction} onClick={() => nav({ search: (p) => ({ ...p, direction: d }) })}
-              className={`rounded-xl px-3 py-2 text-sm transition ${d === direction ? "bg-primary font-semibold text-primary-foreground" : "hover:bg-secondary"}`}>
+              className={`min-h-11 rounded-xl px-3 text-sm transition ${d === direction ? "bg-primary font-semibold text-primary-foreground" : "hover:bg-secondary"}`}>
               {DIRECTION_LABEL[d]}
             </button>
           ))}
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Sort by</span>
-          <select value={sort} onChange={(e) => nav({ search: (p) => ({ ...p, sort: e.target.value as Sort }) })}
-            className="rounded-lg border border-input bg-background/60 px-3 py-2">
-            {Object.entries(SORTS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-          </select>
-        </label>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="text-muted-foreground" aria-hidden="true">Sort by</span>
+          <KitSelect name="Sort by" value={sort} onChange={(v) => nav({ search: (p) => ({ ...p, sort: v }) })} options={Object.entries(SORTS).map(([id, label]) => ({ id: id as Sort, label }))} />
+        </div>
       </div>
       {error ? <ErrorBlock message={error} onRetry={load} /> : !rows ? <LoadingBlock label="Counting the chips…" /> : <Board rows={rows} meId={me?.id} />}
-      {!me && <p className="mt-6 text-center text-sm text-muted-foreground"><Link to="/login" search={{ redirect: "/leaderboard" }} className="text-primary underline">Log in to Reddit</Link> and your games will show up here.</p>}
+      {!me && <p className="mt-6 text-center text-sm text-muted-foreground"><Link to="/login" search={{ redirect: "/leaderboard" }} className="inline-flex min-h-11 items-center text-primary underline">Log in to Reddit</Link> and your games will show up here.</p>}
     </PageShell>
   );
 }
 
 /** Presenter: the ranked table. */
 function Board({ rows, meId }: { rows: LeaderRow[]; meId: string | undefined }) {
-  if (!rows.length) return <div className="glass rounded-2xl p-10 text-center text-muted-foreground">No games on this board yet. <Link to="/" className="text-primary underline">Be the first high roller.</Link></div>;
+  if (!rows.length) return <div className="glass rounded-2xl p-10 text-center text-muted-foreground">No games on this board yet. <Link to="/" className="inline-flex min-h-11 items-center text-primary underline">Be the first high roller.</Link></div>;
   return (
     <ol className="glass divide-y divide-border/40 overflow-hidden rounded-2xl">
       {rows.map((r, i) => (

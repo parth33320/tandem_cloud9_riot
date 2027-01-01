@@ -22,7 +22,7 @@ export function SiteNav() {
       <nav aria-label="Main" className="mx-auto flex max-w-5xl items-center justify-between gap-8">
         <Link
           to="/"
-          className="font-display text-2xl font-bold tracking-tight gold-text whitespace-nowrap shrink-0"
+          className="inline-flex min-h-11 items-center font-display text-2xl font-bold tracking-tight gold-text whitespace-nowrap shrink-0"
         >
           Tandem
         </Link>
@@ -33,7 +33,7 @@ export function SiteNav() {
               key={l.to}
               to={l.to}
               activeOptions={{ exact: l.to === "/" }}
-              className="whitespace-nowrap shrink-0 text-sm text-muted-foreground underline-offset-8 transition-colors hover:text-foreground hover:underline"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center whitespace-nowrap shrink-0 text-sm text-muted-foreground underline-offset-8 transition-colors hover:text-foreground hover:underline"
               activeProps={{ className: "text-foreground underline decoration-primary/70" }}
             >
               {l.label}
@@ -45,7 +45,7 @@ export function SiteNav() {
           {ready && me && (
             <Link
               to="/me"
-              className="whitespace-nowrap text-sm text-muted-foreground transition-colors hover:text-foreground"
+              className="inline-flex min-h-11 items-center whitespace-nowrap text-sm text-muted-foreground transition-colors hover:text-foreground"
               activeProps={{ className: "text-primary" }}
             >
               {me.username}
@@ -56,7 +56,7 @@ export function SiteNav() {
 
         <button
           type="button"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-secondary/60 md:hidden"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-secondary/60 md:hidden"
           aria-expanded={open}
           aria-label={open ? "Close menu" : "Open menu"}
           onClick={() => setOpen(!open)}
@@ -73,7 +73,7 @@ export function SiteNav() {
               to={l.to}
               onClick={() => setOpen(false)}
               activeOptions={{ exact: l.to === "/" }}
-              className="rounded-lg px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+              className="flex min-h-11 items-center rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
               activeProps={{ className: "text-foreground bg-secondary/40" }}
             >
               {l.label}
@@ -83,7 +83,7 @@ export function SiteNav() {
             <Link
               to="/me"
               onClick={() => setOpen(false)}
-              className="rounded-lg px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+              className="flex min-h-11 items-center rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
             >
               {me.username}
             </Link>

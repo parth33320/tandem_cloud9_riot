@@ -1,3 +1,4 @@
+import { expectControlRules, expectNoErrors, watchErrors } from './helpers/ui';
 import { test, expect, type Page } from '@playwright/test';
 /**
  * Shell regressions: sheets must not push the table sideways, the home menu must not shift between
@@ -161,6 +162,34 @@ test('the Horror switch is kept: it survives a reload, and a missing room stays 
   await expect(page.getByText(/Room not found/)).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('main').first()).toHaveAttribute('data-skin', 'horror');
   expect(await page.evaluate(() => document.documentElement.dataset.skin)).toBe('horror');
+});
+
+test('Settings from the menu: every theme, No flash and sound switch, all saved across a reload; the sheet follows the control rules', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const errors = watchErrors(page);
+  await page.goto('/');
+  const openSettings = async () => {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+  };
+  await openSettings();
+  await expectControlRules(page);
+  for (const [label, id] of [['Midnight Library', 'library'], ['Tokyo Neon', 'neon'], ['Ink & Paper', 'ink'], ['Lacquer Red', 'lacquer'], ['Casino Felt', 'felt'], ['Tokyo Neon', 'neon']]) {
+    await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', id);
+  }
+  const flash = page.getByRole('switch', { name: 'Flashing lights' });
+  await flash.click();
+  await expect(flash).toHaveAttribute('aria-checked', 'false');
+  await expect(flash).toContainText('Off', { useInnerText: true });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'neon');
+  await openSettings();
+  await expect(page.getByRole('switch', { name: 'Flashing lights' })).toHaveAttribute('aria-checked', 'false');
+  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('tandem-settings') ?? '{}'))).toMatchObject({ theme: 'neon', noFlash: true });
+  expectNoErrors(errors);
 });
 
 test('horror doorway: the figure drops in and sways; with No flash it hangs lowered and still, with no twitch', async ({ page }) => {

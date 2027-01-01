@@ -5,7 +5,7 @@ import { LANGS, LINES, EDGE_TTS_ENABLED, failedVoices, speak, voicesFor, type La
 import { EDGE_VOICES } from "@/lib/edge-voices";
 import { THEMES, useSettings } from "@/lib/settings";
 import { useAuth } from "@/lib/auth";
-import { KitSwitch } from "@/components/kit/controls";
+import { KitSelect, KitSwitch } from "@/components/kit/controls";
 import { AVATAR_GLASSES, AVATAR_HAIR, AVATAR_HATS, AVATAR_SKINS, AVATAR_STYLES, ThreatFace, type Avatar, type Mood } from "@/components/horror/art";
 
 /** Minimal slide-out settings panel. */
@@ -37,7 +37,7 @@ export function SettingsSheet({ className = "", open, onOpenChange, hideTrigger 
     <Sheet {...(open !== undefined ? { open, onOpenChange } : {})}>
       {!hideTrigger && <SheetTrigger
         aria-label="Settings"
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground ${className}`}
+        className={`inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground ${className}`}
       >
         <Settings className="h-4 w-4" aria-hidden="true" />
         <span>Settings</span>
@@ -104,29 +104,19 @@ export function SettingsSheet({ className = "", open, onOpenChange, hideTrigger 
 
           <Group label="Voice">
             <div className="flex gap-2">
-              <select
-                value={s.voice}
-                onChange={(e) => set({ voice: e.target.value })}
-                className="w-0 min-w-0 flex-1 truncate rounded-lg border border-input bg-background/60 px-3 py-2 text-sm"
-              >
-                <option value="">Default</option>
-                {EDGE_TTS_ENABLED &&
-                  EDGE_VOICES[s.lang].map((v) => (
-                    <option key={v.name} value={v.name}>{v.label}</option>
-                  ))}
-                {usable.length > 0 && (
-                  <optgroup label="Device voices">
-                    {usable.map((v, i) => (
-                      <option key={v.name} value={v.name}>Voice {i + 1}</option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
+              {/* Our own list (no browser dropdown): the host voices, then this device's voices. */}
+              <div className="w-0 min-w-0 flex-1">
+                <KitSelect name="Voice" value={s.voice} onChange={(v) => set({ voice: v })} options={[
+                  { id: "", label: "Default" },
+                  ...(EDGE_TTS_ENABLED ? EDGE_VOICES[s.lang].map((v) => ({ id: v.name, label: v.label })) : []),
+                  ...usable.map((v, i) => ({ id: v.name, label: `Device voice ${i + 1}` })),
+                ]} />
+              </div>
               <button
                 type="button"
                 onClick={test}
                 disabled={hear === "playing"}
-                className="shrink-0 rounded-lg border border-input px-4 text-sm transition-colors hover:bg-secondary disabled:opacity-50"
+                className="min-h-11 shrink-0 rounded-lg border border-input px-4 text-sm transition-colors hover:bg-secondary disabled:opacity-50"
               >
                 {hear === "playing" ? "…" : "Test"}
               </button>
@@ -209,7 +199,7 @@ export function Chip({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
+      className={`min-h-11 rounded-lg border px-3 text-sm transition-colors ${
         active
           ? "border-primary bg-primary text-primary-foreground"
           : "border-input hover:bg-secondary"

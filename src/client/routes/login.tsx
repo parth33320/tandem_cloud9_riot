@@ -76,7 +76,7 @@ function Login() {
         <p className="mt-4 text-xs text-muted-foreground">
           Tandem only uses your username and avatar. It never posts anything for you.
         </p>
-        <Link to="/" className="mt-6 inline-block text-sm underline underline-offset-4 hover:text-foreground">
+        <Link to="/" className="mt-6 inline-flex min-h-11 items-center text-sm underline underline-offset-4 hover:text-foreground">
           Keep playing as a guest
         </Link>
       </div>
