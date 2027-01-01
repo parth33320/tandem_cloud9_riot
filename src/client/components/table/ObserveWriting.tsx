@@ -7,17 +7,18 @@ import type { Glyph, IconKey } from "../../../shared/glyphs";
  * Tap any tile to stop on it (tap again to go on). With No flash or reduce motion nothing moves: the first tile is
  * marked with a border and every diagram is already complete. It sits beside the card in one horizontal row, so it
  * never covers the word, the answers or the bombs.
+ * Parts are visually linked to their parent character via data-parent-char and shared highlight.
  */
-export type ObserveItem = { key: string; ch: string; label: string; icon?: IconKey | undefined; kind: "char" | "part"; glyph?: Glyph | undefined };
+export type ObserveItem = { key: string; ch: string; label: string; icon?: IconKey | undefined; kind: "char" | "part"; glyph?: Glyph | undefined; parentIndex?: number };
 export const OBSERVE_STEP_MS = 1200;
 
-/** Characters in order, each followed by its parts. */
+/** Characters in order, each followed by its parts. Parts carry parentIndex for visual association. */
 export function observeSequence(word: string, glyphs: Record<string, Glyph>): ObserveItem[] {
   const out: ObserveItem[] = [];
   [...word].forEach((ch, i) => {
     const g = glyphs[ch];
     out.push({ key: `c${i}`, ch, label: g?.label ?? "", kind: "char", glyph: g });
-    g?.parts.forEach((p, j) => out.push({ key: `c${i}p${j}`, ch: p.ch, label: p.label, icon: p.icon, kind: "part" }));
+    g?.parts.forEach((p, j) => out.push({ key: `c${i}p${j}`, ch: p.ch, label: p.label, icon: p.icon, kind: "part", parentIndex: i }));
   });
   return out;
 }
@@ -34,15 +35,23 @@ const ICON: Record<IconKey, string[]> = {
   grass: ["M5 20c0-6 2-10 5-13", "M12 20V5", "M19 20c0-6-2-10-5-13"], gate: ["M4 20V4h6v16", "M14 20V4h6v16"], cart: ["M4 8h16v7H4z", "M8 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM16 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"],
   shell: ["M12 3c5 0 8 4 8 9s-3 9-8 9-8-4-8-9 3-9 8-9z", "M12 3v18M8 6l4 6 4-6"], food: ["M4 12h16a8 8 0 0 1-16 0z", "M9 4v5M12 3v6M15 4v5"],
   foot: ["M8 3h5v9l4 4v5H7v-5l1-4z"], knife: ["M5 19 17 5l2 2L7 21z"], power: ["M13 3 6 14h5l-1 7 7-11h-5z"], field: ["M4 4h16v16H4z", "M12 4v16M4 12h16"],
-  stone: ["M4 18 7 9l6-3 6 5 1 7z"], insect: ["M12 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M12 12v8", "M5 9l4 2M19 9l-4 2M5 17l4-2M19 17l-4-2"],
-  horse: ["M6 20v-7l3-5 4-4 2 3 3 1-1 3-3-1v10"], bird: ["M3 12c4-6 10-6 14-2l4-1-3 4c0 4-4 7-9 7H5l3-4z"], roof: ["M3 12 12 5l9 7", "M6 11v9h12v-9"],
-  walk: ["M4 17c4 0 6 3 16 3", "M10 4v9"], child: ["M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M12 10v10", "M7 14h10"], big: ["M5 9h14", "M12 4v5l-7 11", "M12 9l7 11"],
-  small: ["M12 4v16", "M7 10 5 15M17 10l2 5"],
+  stone: ["M4 18 7 9l6-3 6 5 1 7z"], insect: ["M12 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M12 12v8", "M5 9l4 2M19 9l-4 2M5 17l4-2M19 17l4-2"], horse: ["M6 20v-7l3-5 4-4 2 3 3 1-1 3-3-1v10"], bird: ["M3 12c4-6 10-6 14-2l4-1-3 4c0 4-4 7-9 7H5l3-4z"], roof: ["M3 12 12 5l9 7", "M6 11v9h12v-9"],
+  walk: ["M4 17c4 0 6 3 16 3", "M10 4v9"], child: ["M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M12 10v10", "M7 14h10"], big: ["M5 9h14", "M12 4v5l-7 11", "M12 9l7 11"], small: ["M12 4v16", "M7 10 5 15M17 10l2 5"],
+  mound: ["M6 20 12 5l6 15"], dog: ["M4 18 8 9 12 8 16 9 20 18", "M12 9v9"], spirit: ["M12 4v10M8 8h8M8 16h8"], clothing: ["M5 5h14", "M5 5v14", "M19 5v14"], sickness: ["M12 4v16", "M4 10h16", "M8 4v4M16 4v4"], cover: ["M4 8h16", "M4 8v12", "M20 8v12"], net: ["M4 4h16v16H4z", "M8 4v16", "M12 4v16", "M16 4v16", "M4 8h16", "M4 12h16", "M4 16h16"], step: ["M4 16v-8h8", "M12 16v-8h8", "M4 4v4M12 4v4"], strike: ["M12 3v18", "M4 12h16"], shelter: ["M4 16 12 8l8 8", "M4 16v4", "M20 16v4"], cliff: ["M4 20 12 4l8 16"], body: ["M12 4v14", "M5 10h14", "M5 18h14"], jade: ["M4 4h16v16H4z", "M8 4v16", "M12 4v16", "M4 8h16", "M4 12h16"], grain: ["M12 3 6 18", "M12 3l6 15", "M12 12 6 21l6-9"], rice: ["M12 3 6 18", "M12 3l6 15", "M12 18h-6", "M9 12h6"], ear: ["M4 12 12 4l8 8", "M12 16v4", "M4 12h8"], see: ["M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0z", "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z", "M12 3v2M12 19v2M3 12h2M19 12h2"], head: ["M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M8 12h8", "M12 8v8"], spear: ["M12 3 4 19h16z"], bow: ["M6 12a6 6 0 0 1 12 0", "M12 3v9"], cloth: ["M4 4h16", "M4 4v16", "M20 4v16", "M4 20h16", "M8 4v16", "M12 4v16", "M16 4v16"], evening: ["M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M12 12v8"], air: ["M12 3v18", "M3 12h18"], white: ["M4 4h16v16H4z", "M12 4v16M4 12h16"],
+  generic: ["M12 3v18M3 12h18", "M12 12a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"],
 };
 function PartIcon({ icon }: { icon: IconKey }) {
   return (
     <svg className="obs-icon" data-icon={icon} viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       {ICON[icon].map((d, i) => <path key={i} d={d} />)}
+    </svg>
+  );
+}
+
+function GenericPartIcon() {
+  return (
+    <svg className="obs-icon" data-icon="generic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {ICON.generic.map((d, i) => <path key={i} d={d} />)}
     </svg>
   );
 }
@@ -77,6 +86,8 @@ export function ObserveWriting({ word, glyphs, calm, className = "" }: { word: s
       </div>
     );
   }
+  // Active character index for visual association (highlight all tiles of that character)
+  const activeCharIdx = items[active]?.kind === "char" ? active : items[active]?.parentIndex ?? -1;
   const tap = (i: number) => {
     if (paused && active === i) { setPaused(false); return; }
     setActive(i); setPaused(true);
@@ -86,13 +97,17 @@ export function ObserveWriting({ word, glyphs, calm, className = "" }: { word: s
       <div className="obs-row">
         {items.map((it, i) => {
           const on = i === active;
+          const isPart = it.kind === "part";
+          const parentIdx = it.parentIndex ?? -1;
           const name = it.label ? `${it.ch}: ${it.label}` : it.ch;
+          const isActiveFamily = !calm && !paused && parentIdx >= 0 && parentIdx === activeCharIdx;
           return (
-            <button key={it.key} type="button" className={`obs-item is-${it.kind}`} data-observe-item data-active={on || undefined} aria-pressed={paused && on}
+            <button key={it.key} type="button" className={`obs-item is-${it.kind} ${isActiveFamily ? "is-active-family" : ""}`} data-observe-item data-active={on || undefined} data-parent-char={isPart && parentIdx >= 0 ? parentIdx : undefined} aria-pressed={paused && on}
               aria-label={`${name}${paused && on ? " (stopped, tap to go on)" : ""}`} onClick={() => tap(i)}>
-              {it.kind === "char" && it.glyph ? <Strokes g={it.glyph} active={on && !calm} /> : it.icon ? <PartIcon icon={it.icon} /> : null}
+              {it.kind === "char" && it.glyph ? <Strokes g={it.glyph} active={on && !calm} /> : it.icon ? <PartIcon icon={it.icon} /> : <GenericPartIcon />}
               <span className="obs-ch" lang="ja">{it.ch}</span>
               {it.label && <span className="obs-label">{it.label}</span>}
+              {isPart && parentIdx >= 0 && <span className="obs-parent-tag" aria-hidden="true">{[...word][parentIdx] ?? ""}›</span>}
             </button>
           );
         })}

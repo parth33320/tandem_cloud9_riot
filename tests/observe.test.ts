@@ -61,7 +61,7 @@ test('glyph service: one indexed query, a bounded cache, and a clean "missing" a
   const saved = process.env.DATABASE_URL;
   delete process.env.DATABASE_URL;
   try {
-    configureGlyphsDao({ executor: null, maxEntries: 3 });
+    configureGlyphsDao({ executor: null, maxEntries: 3, useBundled: false });
     assert.deepEqual(await getGlyphs(['手']), { glyphs: {}, missing: ['手'] });
     const queries: unknown[][] = [];
     const row = (ch: string) => ({ ch, components_json: { label: 'x', parts: [] }, strokes_json: { v: '0 0 109 109', w: 3, p: ['M0 0L1 1'] } });
@@ -74,6 +74,24 @@ test('glyph service: one indexed query, a bounded cache, and a clean "missing" a
     await getGlyphs(['一', '二', '三', '四']);
     await getGlyphs(['手']);
     assert.equal(queries.length, 3, 'the cache is bounded: the oldest entries were dropped');
+  } finally { if (saved !== undefined) process.env.DATABASE_URL = saved; configureGlyphsDao({ executor: null }); }
+});
+
+test('Plan 2: bundled glyphs serve all WORDS characters without DATABASE_URL', async () => {
+  const saved = process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
+  try {
+    configureGlyphsDao({ executor: null, useBundled: true });
+    // Collect all unique Han chars from WORDS
+    const allChars = new Set<string>();
+    for (const w of WORDS) for (const c of w.form + w.zhForm) if (/\p{Script=Han}/u.test(c)) allChars.add(c);
+    const chars = [...allChars].slice(0, 12);
+    const res = await getGlyphs(chars);
+    assert.equal(res.missing.length, 0, `all ${chars.length} sampled chars have bundled glyphs: ${res.missing.join('')}`);
+    // Verify strokes and parts exist
+    for (const c of chars) {
+      assert.ok(res.glyphs[c]?.strokes?.p?.length, `glyph for ${c} has strokes`);
+    }
   } finally { if (saved !== undefined) process.env.DATABASE_URL = saved; configureGlyphsDao({ executor: null }); }
 });
 

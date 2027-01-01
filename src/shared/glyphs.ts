@@ -6,7 +6,10 @@
  */
 export type IconKey = 'hand' | 'water' | 'tree' | 'fire' | 'mouth' | 'person' | 'heart' | 'speech' | 'thread' | 'sun' | 'moon' | 'earth'
   | 'metal' | 'woman' | 'eye' | 'mountain' | 'rain' | 'bamboo' | 'grass' | 'gate' | 'cart' | 'shell' | 'food' | 'foot' | 'knife' | 'power'
-  | 'field' | 'stone' | 'insect' | 'horse' | 'bird' | 'roof' | 'walk' | 'child' | 'big' | 'small';
+  | 'field' | 'stone' | 'insect' | 'horse' | 'bird' | 'roof' | 'walk' | 'child' | 'big' | 'small'
+  | 'mound' | 'dog' | 'spirit' | 'clothing' | 'sickness' | 'cover' | 'net' | 'step' | 'strike' | 'shelter' | 'cliff' | 'body'
+  | 'jade' | 'grain' | 'rice' | 'ear' | 'see' | 'head' | 'spear' | 'bow' | 'cloth' | 'evening' | 'air' | 'white'
+  | 'generic';
 export type GlyphPart = { ch: string; label: string; icon?: IconKey | undefined };
 /** strokes: v = SVG viewBox, w = stroke width in that box, p = one centerline path per stroke, in writing order. */
 export type Glyph = { ch: string; label: string; parts: GlyphPart[]; strokes: { v: string; w: number; p: string[] } };
@@ -20,9 +23,9 @@ export const COMPONENT_INFO: Record<string, { label: string; icon?: IconKey }> =
   ['車车', 'cart', 'cart'], ['貝贝', 'shell', 'shell'], ['食飠饣', 'food', 'food'], ['足⻊', 'foot', 'foot'], ['刀刂', 'knife', 'knife'],
   ['力', 'power', 'power'], ['田', 'field', 'field'], ['石', 'stone', 'stone'], ['虫', 'insect', 'insect'], ['馬马', 'horse', 'horse'],
   ['鳥鸟', 'bird', 'bird'], ['宀', 'roof', 'roof'], ['辵辶⻌', 'walk', 'walk'], ['子', 'child', 'child'], ['大', 'big', 'big'], ['小', 'small', 'small'],
-  ['阝', 'mound'], ['犭', 'dog'], ['礻示', 'spirit'], ['衤衣', 'clothing'], ['疒', 'sickness'], ['冖', 'cover'], ['罒', 'net'], ['彳', 'step'],
-  ['攵攴', 'strike'], ['广', 'shelter'], ['厂', 'cliff'], ['尸', 'body'], ['王玉', 'jade'], ['禾', 'grain'], ['米', 'rice'], ['耳', 'ear'],
-  ['見见', 'see'], ['頁页', 'head'], ['戈', 'spear'], ['弓', 'bow'], ['巾', 'cloth'], ['夕', 'evening'], ['气氣', 'air'], ['白', 'white'],
+  ['阝', 'mound', 'mound'], ['犭', 'dog', 'dog'], ['礻示', 'spirit', 'spirit'], ['衤衣', 'clothing', 'clothing'], ['疒', 'sickness', 'sickness'], ['冖', 'cover', 'cover'], ['罒', 'net', 'net'], ['彳', 'step', 'step'],
+  ['攵攴', 'strike', 'strike'], ['广', 'shelter', 'shelter'], ['厂', 'cliff', 'cliff'], ['尸', 'body', 'body'], ['王玉', 'jade', 'jade'], ['禾', 'grain', 'grain'], ['米', 'rice', 'rice'], ['耳', 'ear', 'ear'],
+  ['見见', 'see', 'see'], ['頁页', 'head', 'head'], ['戈', 'spear', 'spear'], ['弓', 'bow', 'bow'], ['巾', 'cloth', 'cloth'], ['夕', 'evening', 'evening'], ['气氣', 'air', 'air'], ['白', 'white', 'white'],
 ] as Array<[string, string, IconKey?]>).flatMap(([chars, label, icon]) => [...chars].map((c) => [c, icon ? { label, icon } : { label }])));
 
 const HAN = /\p{Script=Han}/u;

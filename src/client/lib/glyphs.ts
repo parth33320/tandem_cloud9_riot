@@ -21,6 +21,18 @@ function toDevice() {
 }
 const HAN = /\p{Script=Han}/u;
 
+/** Synchronously return already-cached glyphs for `text` (no network). Used to render immediately without flash. */
+export function peekGlyphs(text: string): Record<string, Glyph> {
+  if (typeof window === "undefined") return {};
+  fromDevice();
+  const out: Record<string, Glyph> = {};
+  for (const c of [...new Set([...text].filter((c) => HAN.test(c)))].slice(0, 12)) {
+    const g = mem.get(c);
+    if (g) out[c] = g;
+  }
+  return out;
+}
+
 /** Glyphs for the Han characters of `text` (12 at most per request). Missing ones are simply left out. */
 export async function fetchGlyphs(text: string): Promise<Record<string, Glyph>> {
   fromDevice();
@@ -41,7 +53,7 @@ export async function fetchGlyphs(text: string): Promise<Record<string, Glyph>> 
 
 /** React: the glyphs for `text` once `on` (e.g. the lifeline is bought, or the Reveal is showing). */
 export function useGlyphs(text: string, on = true): Record<string, Glyph> {
-  const [g, setG] = useState<Record<string, Glyph>>({});
+  const [g, setG] = useState<Record<string, Glyph>>(() => peekGlyphs(text));
   useEffect(() => {
     if (!on || !text) return;
     let live = true;
