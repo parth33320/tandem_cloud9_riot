@@ -22,6 +22,10 @@ import type { RoomState, Player } from "../lib/room";
 const q = new URLSearchParams(location.search);
 const scene = q.get("s") ?? "normal";
 const horror = q.get("h") === "1";
+/** spectator=1 (or spec=1): watch the table (SpectatorPicks). reading=1: the host is reading (clock not started). creator=0: Bob is the host. */
+const spectator = q.get("spectator") === "1" || q.get("spec") === "1";
+const reading = q.get("reading") === "1";
+const recallScene = scene === "recall" || scene === "recall-choice" || scene === "recall-cjk";
 const revealAge = Number(q.get("rs") ?? 8);
 const now = Date.now();
 function fxFor(s: string) {
@@ -49,6 +53,10 @@ const me: Record<string, Partial<Player>> = {
   inverted: { cursorHex: { type: "INVERTED_CONTROLS", until: now + 60000 } },
   heavy: { cursorHex: { type: "HEAVY_CURSOR", until: now + 60000 } },
   hint: { hints: ["ai"] },
+  "hint-active": { hints: ["ai"] },
+  chosen: { choice: 1 },
+  "dir-en": { dir: "en" },
+  "reveal-horror": { choice: 1, gain: 0, streak: 0, fatePendingOwner: true },
   "reveal-timeout": { choice: -1 },
 };
 const players: Player[] = [
@@ -60,20 +68,25 @@ const players: Player[] = [
 const byId: Record<string, ReturnType<typeof tierInfo>> = {};
 for (const p of players) byId[p.id] = tierInfo(p.id);
 const reveal = scene.startsWith("reveal");
+const zeroOilBombs = scene === "bombs-zero-oil";
 const state = {
-  code: "TEST1", phase: reveal ? "reveal" : "question", round: scene === "recall" || scene === "recall-choice" ? 4 : 3, total: 10,
-  options: ["guidance/tour or invitation", "casting a ballot / voting", "immediate household family", "bonsai / potted dwarf tree"],
-  correct: reveal ? 2 : -1, deadline: now + 17000, players, chat: [], word: WORDS[Number(q.get("w") ?? 4)]!, creatorId: "me", view: (q.get("view") === "zh" ? "zh" : "ja"),
+  code: "TEST1", phase: reveal ? "reveal" : "question", round: recallScene ? 4 : scene === "hint-active" ? 10 : 3, total: 10, reading,
+  options: scene === "recall-cjk" ? ["盆栽", "手紙", "大家", "汽車"] : ["guidance/tour or invitation", "casting a ballot / voting", "immediate household family", "bonsai / potted dwarf tree"],
+  correct: reveal ? 2 : -1, deadline: reading ? 0 : now + 17000, readUntil: reading ? now + 60000 : 0, players, chat: [], word: (scene === "dir-en" && !q.get("w") ? WORDS.find((w) => w.zhForm !== w.form) : WORDS[Number(q.get("w") ?? 4)])!,
+  creatorId: q.get("creator") === "0" ? "p2" : "me", view: (q.get("view") === "zh" ? "zh" : "ja"),
+  horrorBlackoutUntil: scene === "blackout" ? now + 600000 : 0,
   bellCurve: { mean: 100, stdDev: 50, spread: 300, spreadFactor: 1, byId },
-  recallIndices: scene === "recall" || scene === "recall-choice" ? [3] : [],
-  recallKind: scene === "recall" ? "assembly" : scene === "recall-choice" ? "choice" : null,
+  recallIndices: recallScene ? [3] : [],
+  recallKind: scene === "recall" ? "assembly" : scene === "recall-choice" ? "choice" : scene === "recall-cjk" ? "cjkChoice" : null,
   recallAssembly: scene === "recall" ? { enabled: true, targetLength: 3, tiles: ["盆", "栽", "手", "紙", "大", "家", "水", "火", "木", "土"] } : null,
-  fillBlankPrompt: scene === "recall" || scene === "recall-choice" ? "Fill in: ___ means bonsai" : null,
+  fillBlankPrompt: scene === "recall" || scene === "recall-choice" ? "Fill in: ___ means bonsai"
+    : scene === "recall-cjk" ? "The old man trimmed his _____ every morning on the balcony."
+    : scene === "hint-active" ? "She kept every _____ from her pen pal inside a wooden box." : null,
   revealVotes: { MICRO_STEAL: 1 }, revealTally: { SWAP: 2 }, stickyLockOn: {},
   revealStartedAt: now - revealAge * 1000, timedReveal: true, revealDeadline: now - revealAge * 1000 + 15000,
   // Game Director: "bounty" puts the bounty on Bob (#1); "knowledge" is a 2x knowledge card.
   director: scene === "bounty" ? { mode: "anti_macro", leaderId: "p2", bounty: 60, knowledgeMult: 1, bombAtLeaderMult: 0.8 } : scene === "knowledge" ? { mode: "anti_aggro", leaderId: "p2", bounty: 0, knowledgeMult: 2, bombAtLeaderMult: 1 } : null,
-  killer: scene.includes("boss") ? { active: true, score: 35, pool: 14, huntedId: scene === "boss-hunted" ? "me" : "p4", huntedName: scene === "boss-hunted" ? "Alice" : "Tanuki", helpers: scene === "boss-joined" ? ["me", "p2"] : ["p2"], hits: scene === "boss-joined" ? 2 : 1, need: 3, spawnRound: 3, gone: null } : null,
+  killer: scene.includes("boss") || scene === "reveal-horror" ? { active: true, score: 35, pool: 14, huntedId: scene === "boss-hunted" ? "me" : "p4", huntedName: scene === "boss-hunted" ? "Alice" : "Tanuki", helpers: scene === "boss-joined" ? ["me", "p2"] : ["p2"], hits: scene === "boss-joined" ? 2 : 1, need: 3, spawnRound: 3, gone: null } : null,
   horrorMode: horror,
   lanternPct: Number(q.get("oil") ?? 100),
   mugshotState: q.get("threat") ? { side: q.get("threat"), active: true, caught: false } : null,
@@ -91,7 +104,11 @@ const state = {
       caughtAt: 0, emptyAt: 0, scareInMs: null, scareKey: 0, scareKind: null,
     } : null,
   },
-  bombs: scene === "bombs" ? [
+  bombs: zeroOilBombs ? [
+    { id: "b1", fromId: "p2", fromName: "Bob", source: "shop", returned: false, hazard: false, spawnedAt: now - 800, landAt: now + 60000, x0: 0.2, vx: 0 },
+    { id: "b2", fromId: "p3", fromName: "Kitsune", source: "return", returned: true, hazard: false, spawnedAt: now - 800, landAt: now + 60000, x0: 0.5, vx: 0 },
+    { id: "b3", fromId: "me", fromName: "Overclock", source: "hazard", returned: false, hazard: true, spawnedAt: now - 800, landAt: now + 60000, x0: 0.8, vx: 0 },
+  ] : scene === "bombs" ? [
     { id: "b1", fromId: "p2", fromName: "Bob", source: "shop", returned: false, hazard: false, spawnedAt: now - 800, landAt: now + 1600, x0: 0.3, vx: 0.4 },
     { id: "b2", fromId: "p3", fromName: "Kitsune", source: "return", returned: true, hazard: false, spawnedAt: now - 300, landAt: now + 2100, x0: 0.7, vx: -0.3 },
   ] : [],
@@ -108,7 +125,7 @@ function Harness() {
     <main data-skin={horror ? "horror" : "parlor"} style={{ height: "100dvh", background: horror ? "#000" : "#143022" }}>
       <KitDefs />
       <TableScreen
-        state={st} meId="me" spectator={q.get("spec") === "1"} ink={scene === "ink" ? { by: "Bob", bounced: false, key: 1 } : null}
+        state={st} meId="me" spectator={spectator} ink={scene === "ink" ? { by: "Bob", bounced: false, key: 1 } : null}
         used={scene === "eliminate" ? ["eliminate"] : []} gone={scene === "eliminate" ? [0, 2] : []} reactions={[]}
         cardTop={<CardTop state={st} meId="me" meName="Alice" />}
         onChoose={rec("choose")} onHint={rec("hint")} onBomb={rec("bomb")} onShield={rec("shield")} onSpin={rec("spin")}
