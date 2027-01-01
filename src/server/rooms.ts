@@ -12,6 +12,7 @@ import { WORDS, dealRound, dealWord, dealReverseRecall, reverseEligible } from '
 import type { Word } from '../client/lib/words';
 import { getJSON, mutateJSON, Conflict } from './store';
 import { getHintsBatch, type WordHint } from './db/hints-dao.js';
+import { drawWords, enrichInBackground } from './db/words-dao.js';
 import { classifyArchetype, recordMatchLog, type PlayerMatchSummary } from './db/telemetry-dao.js';
 import * as botAi from './bot-ai.js';
 import * as H from './horror';
@@ -229,6 +230,8 @@ type Stored = {
   nextBotBombAt?: number | undefined;
   /** Who has led after each card, and for how many cards in a row (the Game Director reads it). */
   leadStreak?: { id: string; n: number } | undefined;
+  /** Extra random lexicon words drawn with the deck: the Game Director steers the next card from these too. */
+  reserve?: Word[] | undefined;
   /** The Game Director's call for the current card (bot-ai.js evaluateDirective). Server-decided, public. */
   director?: Record<string, any> | null | undefined;
   parallelFuturePreview?: { word: string; isGuaranteedRecall?: boolean; cue?: string | undefined; expiresAt: number } | null | undefined;
@@ -684,7 +687,7 @@ function endRound(r: Room, fx: Effect[]) {
   if (r.killer?.active) killerAtReveal(r, fx);
   // AI Game Director: remember who leads, and steer upcoming cards.
   botAi.updateLeadStreak(r);
-  botAi.evaluateGameDirector(r, [...WORDS]);
+  botAi.evaluateGameDirector(r, [...WORDS, ...(r.reserve ?? [])]);
 }
 function finish(r: Room, fx: Effect[]) {
   r.phase = 'final';
@@ -950,18 +953,30 @@ async function withRoom(code: string, playerId: string | null, act: (r: Room, fx
 
 /** The deck for one game: the built-in words plus community words with enough votes.
  *  Normal games feature up to 2 community words; practice games deal the creator's trap words first. */
-async function buildDeck(practiceFor: string | null): Promise<{ pool: Word[]; queue: Record<string, Word> }> {
+/** Random lexicon cards per game, plus this many spare ones for the Game Director to steer with. */
+const DECK_RESERVE = 8;
+async function buildDeck(practiceFor: string | null): Promise<{ pool: Word[]; queue: Record<string, Word>; reserve: Word[] }> {
   const community = await approvedWords().catch(() => [] as Word[]);
   const pool = [...WORDS, ...community];
   const queue: Record<string, Word> = {};
+  let reserve: Word[] = [];
   if (practiceFor) {
     const traps = (await trapWords(practiceFor)).slice(0, TOTAL).map(({ row }) => fromRow(row));
     R.practiceDeck(traps, pool, TOTAL).forEach((w, i) => { queue[String(i + 1)] = w; });
   } else {
     const picks = [...community].sort(() => Math.random() - 0.5);
     R.featuredRounds(picks.length, TOTAL).forEach((round, i) => { if (picks[i]) queue[String(round)] = picks[i]!; });
+    // Random cards from the whole shared-word lexicon in Neon (sql/003_words.sql). Without a database (or when it is
+    // down or empty) this adds nothing and the game deals from the 340 built-in words exactly as before.
+    const drawn = await drawWords(TOTAL + DECK_RESERVE, pool.map((w) => w.id)).catch(() => [] as Word[]);
+    let k = 0;
+    for (let round = 1; round <= TOTAL && k < drawn.length; round++) if (!queue[String(round)]) queue[String(round)] = { ...drawn[k++]!, drawn: true } as Word;
+    reserve = drawn.slice(k).map((w) => ({ ...w, drawn: true }) as Word);
+    // False / half friends without hint sentences get them written in the background for later games (never awaited).
+    enrichInBackground(drawn);
+    pool.push(...drawn);
   }
-  return { pool, queue };
+  return { pool, queue, reserve };
 }
 
 // ---- Pass 4 / Pass 5: slot perks, live economy settlement, falling bombs & paddle ----
@@ -1740,6 +1755,7 @@ rooms.post('/:code/start', async (c) => {
   return c.json({ state: (await withRoom(code, id, (r) => {
     if (!R.canStart(r, id)) return false;
     r.queue = deck.queue;
+    r.reserve = deck.reserve;
     startRound(r, 1, LEAD_MS, deck.pool);
   })).state });
 });

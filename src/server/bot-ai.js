@@ -498,9 +498,12 @@ export function evaluateGameDirector(room, pool = [], rng = Math.random) {
 
   // Steer next unplayed queue slot if pool is available
   const nextRound = (room.round ?? 0) + 1;
-  if (d.steerRelation && pool.length > 0 && !room.queue?.[String(nextRound)]) {
+  // An empty slot, or a random lexicon card (drawn: true) of the wrong kind, can be steered; a featured community card cannot.
+  const slot = room.queue?.[String(nextRound)];
+  if (d.steerRelation && pool.length > 0 && (!slot || (slot.drawn && slot.relation !== d.steerRelation))) {
     const seen = new Set(room.seenIds ?? []);
-    const candidates = pool.filter((w) => !seen.has(w.id) && w.relation === d.steerRelation);
+    const queued = new Set(Object.values(room.queue ?? {}).map((w) => w.id));
+    const candidates = pool.filter((w) => !seen.has(w.id) && !queued.has(w.id) && w.relation === d.steerRelation);
     if (candidates.length > 0) {
       room.queue = room.queue ?? {};
       room.queue[String(nextRound)] = candidates[Math.floor(rng() * candidates.length)];

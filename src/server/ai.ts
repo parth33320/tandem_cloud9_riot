@@ -6,13 +6,9 @@
 import { Hono } from 'hono';
 import { context, redis, settings } from './devvit-shim';
 import { HttpError } from './data';
-import { getHintByWordKey, warmupHintCache } from './db/hints-dao.js';
-
-// Warm up in-memory hint Map once at module load (non-blocking, safe if DATABASE_URL is unset/unreachable)
-warmupHintCache('ja').catch((err) => {
-  const msg = err instanceof Error ? err.message : String(err);
-  console.info(`[hints-dao] Warmup skipped (using fallback hints): ${msg}`);
-});
+import { getHintByWordKey } from './db/hints-dao.js';
+// Hints are fetched by indexed key when a card needs them and kept in a bounded LRU cache (hints-dao BoundedHintCache).
+// The table is never loaded whole at startup: with 100k+ rows that would exhaust the server's memory.
 
 export interface DeterministicHintResponse {
   hint: string;

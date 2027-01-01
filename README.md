@@ -154,6 +154,28 @@ scripts/horror-sim.ts     # horror balance simulation
 
 ---
 
+## Shared-word lexicon (Neon Postgres)
+
+Besides the 340 curated words, games can draw from every word that Japanese and Chinese share: the same characters, or
+their Shinjitai / Traditional / Simplified equivalents (手紙 = 手纸, 新聞 = 新闻, 気候 = 氣候 = 气候). About 21,000 pairs.
+
+* **Schema:** `sql/003_words.sql` (compact for the Neon Free Tier: trimmed glosses, no full-text indexes).
+* **Import:** `npx tsx scripts/import-shared-words.ts --dry-run --limit=500` to check, then without `--dry-run` to import.
+  It downloads JMdict and CC-CEDICT once into `.cache/lexicon/` (gitignored). The curated words go in first and are never
+  overwritten. `--max-mb` (default 400) stops it before the 512 MB Free Tier limit.
+* **Hint sentences:** `npx tsx scripts/enrich-words-hints.ts --limit=500` writes English fill-in-the-blank hints for false and
+  half friends with Gemini (`GEMINI_API_KEY`, server side only) and saves each batch, so it can be stopped and re-run.
+  Words drawn in a game without hints also get them written in the background, a few per minute.
+* **In game:** each normal game deals random lexicon words (`src/server/db/words-dao.ts`, random index probes, no full scans);
+  the Daily draws the same five for everyone that day. Without `DATABASE_URL`, or when the database is down or empty, the
+  game deals the 340 built-in words as before.
+* The relation of a lexicon word (true, half or false friend) starts as a comparison of the two dictionaries' English
+  meanings and is corrected by the hint step when the meanings turn out to be the same.
+
+Keep `DATABASE_URL` and `GEMINI_API_KEY` in the environment or `.env` only; never commit `.env` or `.cache/`.
+
+---
+
 ## Design & Documentation
 
 * **`DESIGN.md`** is the technical architecture map and roadmap.
@@ -164,3 +186,7 @@ scripts/horror-sim.ts     # horror balance simulation
 ## License
 
 Copyright (c) 2026 The Tandem authors. All rights reserved.
+
+The shared-word lexicon data comes from JMdict (the Electronic Dictionary Research and Development Group, EDRDG) and
+CC-CEDICT (MDBG), both under the Creative Commons Attribution-ShareAlike 4.0 licence. See `NOTICE`. The game code is not
+covered by that licence; the imported word data in the database is.

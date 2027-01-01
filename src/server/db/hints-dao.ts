@@ -75,7 +75,40 @@ export class InMemoryHintCache implements HintCache {
   }
 }
 
-let activeCache: HintCache = new InMemoryHintCache();
+/**
+ * The default cache: at most `maxEntries` hints, least recently used first out, each kept `ttlMs`. The word_hints
+ * table can hold 100k+ rows, so it is never loaded whole; hints are fetched by indexed key when a card needs them.
+ */
+export class BoundedHintCache implements HintCache {
+  private store = new Map<string, CacheEntry>();
+  clock: () => number = () => Date.now();
+  private maxEntries: number;
+  private ttlMs: number | null;
+  constructor(maxEntries = 2000, ttlMs: number | null = 30 * 60_000) {
+    this.maxEntries = maxEntries;
+    this.ttlMs = ttlMs;
+  }
+  get size() { return this.store.size; }
+  async get(key: string): Promise<WordHint | null> {
+    const e = this.store.get(key);
+    if (!e) return null;
+    if (e.expiresAt !== null && this.clock() >= e.expiresAt) { this.store.delete(key); return null; }
+    this.store.delete(key);
+    this.store.set(key, e);
+    return e.value;
+  }
+  async set(_key: string, value: WordHint): Promise<void> {
+    const k = `${value.word_key}:${value.target_lang}`;
+    this.store.delete(k);
+    this.store.set(k, { value, expiresAt: this.ttlMs !== null ? this.clock() + this.ttlMs : null });
+    while (this.store.size > this.maxEntries) this.store.delete(this.store.keys().next().value!);
+  }
+  async setMany(entries: WordHint[]): Promise<void> { for (const e of entries) await this.set(e.word_key, e); }
+  async clear(): Promise<void> { this.store.clear(); }
+}
+/** At most this many hints are preloaded by warmupHintCache. */
+export const WARMUP_LIMIT = 500;
+let activeCache: HintCache = new BoundedHintCache();
 let customExecutor: SqlExecutor | null = null;
 let dbBackoffUntil = 0;
 let dbUnreachableLogged = false;
@@ -254,17 +287,19 @@ export async function upsertHints(hints: WordHintInput[]): Promise<number> {
   return upserted.length;
 }
 
-export async function warmupHintCache(targetLang: 'ja' | 'zh' = 'ja'): Promise<number> {
+/** Preload a bounded number of hints (the most recently updated), never the whole table. */
+export async function warmupHintCache(targetLang: 'ja' | 'zh' = 'ja', limit = WARMUP_LIMIT): Promise<number> {
   const exec = getExecutor();
   if (!exec) return 0;
-
   try {
     const rows = await exec(
       `SELECT id, word_key, target_lang, is_false_friend, short_hint,
               fill_blank_prompt, answer_token, trap_note, updated_at
        FROM word_hints
-       WHERE target_lang = $1`,
-      [targetLang],
+       WHERE target_lang = $1
+       ORDER BY updated_at DESC
+       LIMIT $2`,
+      [targetLang, Math.max(1, Math.min(2000, Math.floor(limit)))],
     );
 
     const allHints = rows.map(mapRow);

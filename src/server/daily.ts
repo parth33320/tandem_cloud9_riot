@@ -17,6 +17,7 @@ import { Hono } from 'hono';
 import { context, reddit, redis } from './devvit-shim';
 import { WORDS } from '../client/lib/content';
 import { hash, type Word } from '../client/lib/words';
+import { drawDailyWords } from './db/words-dao.js';
 import { HttpError, currentAccount, requireAccount, accountsById, approvedWords, netVotes, type Account } from './data';
 
 /** Cards in a daily challenge: short enough to play every day. */
@@ -69,9 +70,23 @@ export async function bonusWord(n: number): Promise<Word | null> {
   if (word) await redis.hSet('daily:bonusUsed', { [String(word.id)]: String(n) });
   return word;
 }
+/**
+ * Today's five cards: a seeded draw from the shared-word lexicon (the same for every player), or the fixed built-in
+ * cards without a database. The first answer is saved for the day, so a database that comes and goes can never give
+ * two players different cards. Past days that were never saved keep their built-in cards.
+ */
+async function dayCards(n: number): Promise<Word[]> {
+  const key = `daily:${n}:deck`;
+  const saved = parse<Word[]>(await redis.get(key));
+  if (saved?.length === DAILY_CARDS) return saved;
+  if (n < dayNumber()) return dailyWords(n);
+  const drawn = await drawDailyWords(n, DAILY_CARDS).catch(() => [] as Word[]);
+  await redis.set(key, JSON.stringify(drawn.length === DAILY_CARDS ? drawn : dailyWords(n)), { nx: true });
+  return parse<Word[]>(await redis.get(key)) ?? dailyWords(n);
+}
 /** The day's cards: the fixed built-in cards, with card 5 swapped for the community word of the day if there is one. */
 export async function dailyDeck(n: number): Promise<Word[]> {
-  const deck = dailyWords(n);
+  const deck = [...(await dayCards(n))];
   const bonus = await bonusWord(n).catch(() => null);
   if (bonus) deck[DAILY_CARDS - 1] = bonus;
   return deck;

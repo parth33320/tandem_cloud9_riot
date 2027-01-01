@@ -25,6 +25,10 @@ export type Word = {
   by?: string;
   /** In a practice game: this card is one of the room creator's trap words (the rest are "neighbors"). */
   trap?: boolean;
+  /** Server: a random card drawn from the Neon lexicon (the Game Director may swap it for a steered one). */
+  drawn?: boolean;
+  /** Server: a lexicon false / half friend whose hint sentences are not written yet (written in the background). */
+  needsClues?: boolean;
 };
 
 const REL: Record<PoolWord["relation"], Relation> = { true_friend: "true", false_friend: "false", half_friend: "partial" };

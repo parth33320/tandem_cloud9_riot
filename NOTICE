@@ -1,0 +1,22 @@
+Tandem — third-party data notices
+
+The shared-word lexicon that scripts/import-shared-words.ts builds in the Neon `words` table is derived from:
+
+1. JMdict (Japanese-Multilingual Dictionary)
+   Copyright the Electronic Dictionary Research and Development Group (EDRDG).
+   Licensed under the Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0).
+   https://www.edrdg.org/jmdict/j_jmdict.html
+   https://www.edrdg.org/edrdg/licence.html
+
+2. CC-CEDICT (Chinese-English dictionary)
+   Copyright MDBG and the CC-CEDICT contributors.
+   Licensed under the Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0).
+   https://www.mdbg.net/chinese/dictionary?page=cc-cedict
+
+Changes made: headwords of the two dictionaries were matched by character (including Shinjitai, Traditional and
+Simplified equivalents), English glosses were shortened, readings were converted to romaji and tone-marked pinyin,
+and each pair was labelled as a true, half or false friend. The derived word data is shared under the same licence
+(CC BY-SA 4.0). The dictionary files themselves are downloaded at import time into .cache/lexicon/ and are not
+included in this repository.
+
+License text: https://creativecommons.org/licenses/by-sa/4.0/
