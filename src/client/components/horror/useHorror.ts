@@ -70,18 +70,48 @@ export type Horror = {
 };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+/** The parts of the horror view that come straight from the room state (pure, so they can be unit-tested). */
+export type HorrorStatic = Pick<Horror, "on" | "oil" | "low" | "flicker" | "live" | "dark" | "calm" | "darkRoom" | "veilOpacity" | "nightVision"> & { blackout: boolean; isRecall: boolean };
+export function horrorView({ state, noFlash, reduced, now }: { state: RoomState; noFlash: boolean; reduced: boolean; now: number }): HorrorStatic {
+  const on = !!state.horrorMode;
+  const live = on && state.phase === "question" && !state.reading;
+  // A missing or broken value (undefined, NaN, a string) means a full lantern, never NaN on screen.
+  const rawOil = Number(state.lanternPct ?? 100);
+  const oil = Number.isFinite(rawOil) ? clamp(rawOil, 0, 100) : 100;
+  const calm = noFlash || reduced;
+  const isRecall = (state.recallIndices ?? []).includes((state.round ?? 0) - 1);
+  // Oil hit zero: the light goes out at once (the scare for it is owed and comes separately).
+  const blackout = on && (state.horrorBlackoutUntil ?? 0) > now;
+  // Progressive room darkness (pitch black at 0% oil or in a blackout), kept through the Reveal until the next card.
+  // Every Recall kind (assembly, choice, cjkChoice) keeps its content lit: only the room behind it darkens.
+  const isLightPhase = state.phase === "question" || state.phase === "reveal";
+  const veilOpacity = !on || !isLightPhase
+    ? 0
+    : oil <= 0 || blackout
+      ? 1
+      : Number(Math.min(0.95, Math.pow(1 - oil / 100, 1.55)).toFixed(3));
+  return {
+    on, oil, live, calm, blackout, isRecall, veilOpacity,
+    low: on && oil > 0 && oil < 25,
+    flicker: on && oil > 0 && oil < 40 && !calm && !blackout,
+    dark: on && (oil < 40 || blackout),
+    darkRoom: on && state.phase === "question" && !isRecall,
+    nightVision: on && isLightPhase && oil < 5,
+  };
+}
+/** Doom-style face: flinch > relief > agitated > strained > calm. */
+export function pickMood(m: { flinch: boolean; relief: boolean; threat: boolean; owed: boolean; oil: number }): Mood {
+  return m.flinch ? "flinch" : m.relief ? "relief" : m.threat || m.owed ? "agitated" : m.oil < 40 ? "strained" : "calm";
+}
 const NO_EDGES: Record<HorrorEdge, number> = { left: 0, right: 0, top: 0, bottom: 0 };
 
 /** Everything the horror visuals need, worked out from the room state the server sends to this player. */
 export function useHorror(state: RoomState, noFlash: boolean): Horror {
   const on = !!state.horrorMode;
   const live = on && state.phase === "question" && !state.reading;
-  const oil = clamp(state.lanternPct ?? 100, 0, 100);
   const hz: HzView | null = on ? state.mine?.hz ?? null : null;
-  const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  const calm = noFlash || !!reduced;
-  const isRecall = (state.recallIndices ?? []).includes((state.round ?? 0) - 1);
-
+  const reduced = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const calm = noFlash || reduced;
   const [now, setNow] = useState(() => Date.now());
   const [scareAt, setScareAt] = useState(0);
   const [escalateAt, setEscalateAt] = useState(0);
@@ -98,9 +128,8 @@ export function useHorror(state: RoomState, noFlash: boolean): Horror {
     const t = setTimeout(() => { fired.current.add(key); setScareAt(Date.now()); }, wait);
     return () => { clearTimeout(t); clearTimeout(esc); };
   }, [on, key]);
-  // Oil hit zero: the light goes out at once (the scare for it is owed and comes separately).
-  const blackout = on && (state.horrorBlackoutUntil ?? 0) > now;
-
+  const base = horrorView({ state, noFlash, reduced, now });
+  const { oil, blackout } = base;
   // Lightning: now and then a cool dim flash at the edges of the room (on by default, never with No flash or reduce motion).
   useEffect(() => {
     if (!on || calm) return;
@@ -135,33 +164,21 @@ export function useHorror(state: RoomState, noFlash: boolean): Horror {
   // Doom-style face: flinch > relief > agitated > strained > calm.
   const flinch = lunging || blackout || scaring || (lungeSeen.current.local > 0 && now - lungeSeen.current.local < 900);
   const relief = caughtSeen.current.local > 0 && now - caughtSeen.current.local < 1200;
-  const mood: Mood = flinch ? "flinch" : relief ? "relief" : threat || owed ? "agitated" : oil < 40 ? "strained" : "calm";
-
-
-  // Progressive room darkness (pitch black at 0% oil or in a blackout), kept through the Reveal until the next card.
-  // Every Recall kind (assembly, choice, cjkChoice) keeps its content lit: only the room behind it darkens.
-  const isLightPhase = state.phase === "question" || state.phase === "reveal";
-  const veilOpacity = !on || !isLightPhase
-    ? 0
-    : oil <= 0 || blackout
-      ? 1
-      : Number(Math.min(0.95, Math.pow(1 - oil / 100, 1.55)).toFixed(3));
-
+  const mood: Mood = pickMood({ flinch, relief, threat, owed, oil });
   return {
-    on, oil, low: on && oil > 0 && oil < 25, flicker: on && oil > 0 && oil < 40 && !calm && !blackout, live,
+    on, oil, low: base.low, flicker: base.flicker, live,
     edges: hz?.edges ?? NO_EDGES,
     threat,
     threatEdge: threat ? (hz?.threatEdge ?? null) : null,
     threatSlot: threat ? (hz?.threatSlot ?? 0) : null,
     graceLeftMs: threat ? (hz?.graceLeftMs ?? null) : null,
     scurriedAt: hz?.scurriedAt ?? 0,
-    dark: on && (oil < 40 || blackout),
+    dark: base.dark,
     rise,
     glance: threat ? hz?.glance ?? null : null,
     scareAt, scaring, lungeAt: hz?.lungeAt ?? 0, lungeEdge: hz?.lungeEdge ?? null, lunging,
     caughtAt: hz?.caughtAt ?? 0, emptyAt: hz?.emptyAt ?? 0, owed, escalateAt, mood,
     lightning: on && !calm && lightningAt > 0 && now - lightningAt < FLASH_MS, lightningAt,
-    calm, darkRoom: on && state.phase === "question" && !isRecall, veilOpacity,
-    nightVision: on && isLightPhase && oil < 5,
+    calm, darkRoom: base.darkRoom, veilOpacity: base.veilOpacity, nightVision: base.nightVision,
   };
 }
