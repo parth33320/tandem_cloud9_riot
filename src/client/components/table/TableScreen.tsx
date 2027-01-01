@@ -552,6 +552,7 @@ function Answers(props: TableProps & { hex: Hex; meP: Player | undefined; drag: 
   const { state, meP, hex, gone, onChoose } = props;
   const mine = meP?.choice ?? null;
   const disabledByServer = meP?.disabledChoices ?? [];
+  const peekCounts = meP?.mindPeekCounts && (meP.mindPeekUntil ?? 0) > Date.now() ? meP.mindPeekCounts : null;
   const [swap, setSwap] = useState(0);
   const [hold, setHold] = useState<number | null>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -600,6 +601,12 @@ function Answers(props: TableProps & { hex: Hex; meP: Player | undefined; drag: 
               badge={out ? <Icon name="eliminate" size={14} /> : mine === i ? <Icon name="check" size={14} /> : heavy && mine === null ? <Icon name="cursor" size={14} /> : undefined}
             >
               {opt}
+              {peekCounts && (
+                <span className="tbl-peek-count" data-testid={`peek-count-${i}`} title={`${peekCounts[i] ?? 0} rival(s) picked ${LETTERS[i]}`}>
+                  <span className="tbl-peek-bar" style={{ width: `${Math.min(100, (peekCounts[i] ?? 0) * 25)}%` }} aria-hidden="true" />
+                  {peekCounts[i] ?? 0}
+                </span>
+              )}
             </KitButton>
           </div>
         );
@@ -676,6 +683,7 @@ function ResultRows({ state, meP }: { state: RoomState; meP: Player | undefined 
 function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h: Horror; posRef: React.MutableRefObject<number>; posYRef: React.MutableRefObject<number> }) {
   const { s: settings } = useSettings();
   const { state, meP, used, onHint, open } = props;
+  const now = useTick(500);
   const answered = meP.choice !== null;
   const recall = !!state.recallAssembly?.enabled;
   const solo = !!state.daily;
@@ -713,6 +721,9 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
   const usable = !!plan;
   const isRecall = (state.recallIndices ?? []).includes((state.round ?? 0) - 1);
   const mindPeek = meP.mindPeekFlash && meP.mindPeekFlash.expiresAt > Date.now() ? meP.mindPeekFlash : null;
+  const parallelLeft = meP.parallelFutureUntil && meP.parallelFutureUntil > now ? Math.ceil((meP.parallelFutureUntil - now) / 1000) : 0;
+  const bookmarkPerk = meP.bookmarkedPerk ?? null;
+  const bookmarkLeft = meP.bookmarkRoundsLeft ?? 0;
   const letItHit = meP.letItHitPrompt && meP.letItHitPrompt.expiresAt > Date.now() ? meP.letItHitPrompt : null;
   const killer = state.killer?.active ? state.killer : null;
   const joined = !!killer?.helpers.includes(meP.id);
@@ -740,6 +751,8 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
         {(meP.nextCardOverclockBoost ?? 0) > 0 && <span className="tbl-info"><Icon name="overclock" size={14} />+{meP.nextCardOverclockBoost}</span>}
         {meP.activeVow?.honored && <span className="tbl-info">HOLD +{meP.activeVow.bonusPts}</span>}
         {mindPeek && <span className="tbl-info is-alert"><Icon name="peek" size={14} />{LETTERS[mindPeek.peekedChoice]}</span>}
+        {parallelLeft > 0 && <span className="tbl-info is-alert" data-testid="parallel-chip" title="Parallel future: a wrong tap or hit inside the window rewinds"><Icon name="peek" size={14} />Parallel future {parallelLeft}s</span>}
+        {bookmarkPerk && bookmarkLeft > 0 && <span className="tbl-info" data-testid="bookmark-chip" title="Bookmarked perk refills on the next Question rounds"><Icon name={perkInfo(bookmarkPerk).icon} size={14} />Bookmark: {perkInfo(bookmarkPerk).name} ({bookmarkLeft})</span>}
         {state.mine?.shortBet && <span className="tbl-info" title="You have a short bet open"><Icon name="shortbet" size={14} /></span>}
         {state.mine?.wide && <span className="tbl-info" title="Wide catch: a bigger ring this card"><Icon name="wide" size={14} /></span>}
         {state.mine?.magnet && <span className="tbl-info" title="Bomb magnet: bombs bend toward your ring this card"><Icon name="magnet" size={14} /></span>}

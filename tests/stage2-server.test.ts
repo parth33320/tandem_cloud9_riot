@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPerk, bombsFor, fateChosenFor, launchBomb, mineView, perkPlan, privateView, redactForViewer, resolveBombs } from '../src/server/rooms.ts';
+import { applyPerk, bombsFor, fateChosenFor, launchBomb, mineView, perkPlan, privateView, redactForViewer, resolveBombs, rewindParallelFuture, tryMoodFlip } from '../src/server/rooms.ts';
 import * as B from '../src/shared/bombs.ts';
 
 // Stage 2 server rules on a plain room object (no network). The real two-player flow is in tests/e2e.
@@ -122,28 +122,33 @@ test('Disarm sees held bombs: a bomb the target already threw makes them disarma
   assert.equal(perkPlan(r2, r2.players.get('a'))!.target?.id, 'c', 'a chosen lock-on wins');
 });
 
-test('Peek, same guess language: shows their pick before they lock in (the answer they press) and after', () => {
+test('Plan 1 Peek: anonymous per-option pick/hover counts from every rival (never names, never the right answer)', () => {
   const r = room([seat('a', 'Ann', 100, { activePerk: 'MIND_PEEK' }), seat('b', 'Bob', 500)]);
-  assert.equal(perkPlan(r, r.players.get('a'))!.target, null, 'before they pressed anything there is nothing to see');
-  assert.equal(applyPerk(r, fxList(), 'a'), false);
-  assert.equal(r.players.get('a').activePerk, 'MIND_PEEK', 'the perk is kept');
-  r.players.get('b').hoveredChoice = 2; // pressing C, not locked in yet
+  // nobody has picked or pressed an option yet: falls back to removing one wrong answer on my own card
+  assert.equal(perkPlan(r, r.players.get('a'))!.target !== null, true, 'usable as an eliminate while nobody picked');
   assert.equal(applyPerk(r, fxList(), 'a'), true);
-  assert.equal(r.players.get('a').mindPeekFlash.peekedChoice, 2, 'the flash lands on the player who peeked, not the target');
-  assert.equal(r.players.get('b').mindPeekFlash, undefined);
-  // after they lock in, the locked answer wins over the pressed one
-  const r2 = room([seat('a', 'Ann', 100, { activePerk: 'MIND_PEEK' }), seat('b', 'Bob', 500, { hoveredChoice: 1, choice: 3 })]);
+  assert.equal(r.players.get('a').disabledChoices.length, 1, 'eliminates one wrong answer');
+  assert.notEqual(r.players.get('a').disabledChoices[0], r.correct, 'never the right answer');
+  assert.equal(r.players.get('a').mindPeekCounts, undefined, 'no counts when nobody picked');
+  // a rival pressing C: counts [0,0,1,0] land on the player who peeked
+  const r2 = room([seat('a', 'Ann', 100, { activePerk: 'MIND_PEEK' }), seat('b', 'Bob', 500, { hoveredChoice: 2 })]);
   assert.equal(applyPerk(r2, fxList(), 'a'), true);
-  assert.equal(r2.players.get('a').mindPeekFlash.peekedChoice, 3);
+  assert.deepEqual(r2.players.get('a').mindPeekCounts, [0, 0, 1, 0]);
+  assert.ok((r2.players.get('a').mindPeekUntil ?? 0) > Date.now());
+  assert.equal(r2.players.get('b').mindPeekCounts, undefined, 'the target is never told');
+  assert.equal((r2.players.get('a').disabledChoices ?? []).length, 0, 'counts path does not eliminate');
+  // after they lock in, the locked answer wins over the pressed one
+  const r3 = room([seat('a', 'Ann', 100, { activePerk: 'MIND_PEEK' }), seat('b', 'Bob', 500, { hoveredChoice: 1, choice: 3 }), seat('c', 'Cy', 50, { choice: 3 })]);
+  assert.equal(applyPerk(r3, fxList(), 'a'), true);
+  assert.deepEqual(r3.players.get('a').mindPeekCounts, [0, 0, 0, 2]);
 });
 
-test('Peek, different guess language: removes one wrong answer from my own card', () => {
+test('Plan 1 Peek fallback: removes one wrong answer from my own card when no rival has picked', () => {
   const r = room([seat('a', 'Ann', 100, { activePerk: 'MIND_PEEK', dir: 'zh2ja' }), seat('b', 'Bob', 500, { dir: 'ja2zh' })]);
   assert.equal(applyPerk(r, fxList(), 'a'), true);
   const gone = r.players.get('a').disabledChoices;
   assert.equal(gone.length, 1);
   assert.notEqual(gone[0], r.correct, 'never the right answer');
-  assert.equal(r.players.get('a').mindPeekFlash, undefined);
   // a Chinese-guessing player is protected against removing their own right answer (zh set has its own correct index)
   const r2 = room([seat('a', 'Ann', 100, { activePerk: 'MIND_PEEK', dir: 'ja2zh' }), seat('b', 'Bob', 500, { dir: 'zh2ja' })]);
   for (let i = 0; i < 20; i++) { r2.players.get('a').activePerk = 'MIND_PEEK'; r2.players.get('a').disabledChoices = []; applyPerk(r2, fxList(), 'a'); assert.notEqual(r2.players.get('a').disabledChoices[0], 1); }
@@ -160,6 +165,14 @@ test('Swap moves my cursor trick to the highest ranked player it works on; greye
   assert.match(perkPlan(r2, r2.players.get('a'))!.reason!, /nothing to swap/i);
   assert.equal(applyPerk(r2, fxList(), 'a'), false);
   assert.equal(r2.players.get('a').activePerk, 'SWAP', 'the perk is kept');
+  // Plan 1: SWAP also deflects an incoming bomb in flight aimed at this seat onto the target
+  const r3 = room([seat('a', 'Ann', 100, { activePerk: 'SWAP' }), seat('b', 'Bob', 500)]);
+  const incoming = launchBomb(r3, Date.now(), { throwerId: 'b', targetId: 'a', source: 'shop' })!;
+  assert.equal(perkPlan(r3, r3.players.get('a'))!.target?.id, 'b', 'incoming bomb makes SWAP usable');
+  assert.equal(applyPerk(r3, fxList(), 'a'), true);
+  assert.equal(r3.bombs[0].targetId, 'b', 'the bomb is redirected to the swap target');
+  assert.equal(r3.bombs[0].id, incoming.id);
+  assert.equal(r3.players.get('a').activePerk, null);
 });
 
 test('what a seat learns about itself stays private: perk target, short bet, default bomb target', () => {
@@ -209,4 +222,65 @@ test('bots are real targets even though their seats are stored as offline', () =
   const b = launchBomb(r, NOW, { throwerId: 'a', source: 'shop' })!;
   assert.equal(b.targetId, 'bot1', 'the highest ranked player who can be hit is a bot');
   assert.equal(B.whyNotTargetable({ id: 'x', role: 'player', online: false, score: 1, choice: null }, 'a'), 'Offline', 'a person who left is still offline');
+});
+
+test('Plan 1 MOOD_FLIP: a landing ink bomb becomes +30 pts (+15% Lantern in Horror) and never inks', () => {
+  const r = room([seat('a', 'Ann', 500), seat('b', 'Bob', 400, { moodFlipActive: true, lanternPct: 70 })], { horrorMode: true });
+  const bomb = launchBomb(r, NOW, { throwerId: 'a', targetId: 'b', source: 'shop' })!;
+  resolveBombs(r, fxList(), bomb.landAt + 1);
+  const b = r.players.get('b');
+  assert.equal(b.inkUntil, undefined, 'no ink');
+  assert.equal(b.bombHitRound, undefined, 'the hit never landed');
+  assert.equal(b.moodFlipActive, false, 'mood flip is consumed');
+  assert.equal(b.score, 430, '+30 pts');
+  assert.equal(b.lanternPct, 85, '+15% lantern');
+  // outside Horror mode only the +30 pts apply
+  const r2 = room([seat('a', 'Ann', 500), seat('b', 'Bob', 400, { moodFlipActive: true })]);
+  const b2 = launchBomb(r2, NOW, { throwerId: 'a', targetId: 'b', source: 'shop' })!;
+  resolveBombs(r2, fxList(), b2.landAt + 1);
+  assert.equal(r2.players.get('b').score, 430);
+  assert.equal(r2.players.get('b').inkUntil, undefined);
+});
+
+test('Plan 1 PARALLEL_FUTURE: a hit inside the 10s window rewinds score, ink and hex to the snapshot', () => {
+  const snap = { score: 400, lanternPct: null, inkUntil: 0, cursorHex: null, streak: 3, pendingScareAt: 0 };
+  const r = room([seat('a', 'Ann', 500), seat('b', 'Bob', 0, {
+    parallelFutureUntil: NOW + 5000,
+    parallelFutureSnapshot: snap,
+    cursorHex: { type: 'HEAVY_CURSOR', until: NOW + 99_999 },
+  })]);
+  const bomb = launchBomb(r, NOW, { throwerId: 'a', targetId: 'b', source: 'shop' })!;
+  resolveBombs(r, fxList(), bomb.landAt + 1);
+  const b = r.players.get('b');
+  assert.equal(b.score, 400, 'score rewound to the snapshot');
+  assert.equal(b.inkUntil, 0, 'no ink after the rewind');
+  assert.equal(b.cursorHex, null, 'hex rewound to the snapshot');
+  assert.equal(b.parallelFutureUntil, undefined, 'the window is consumed');
+  assert.equal(b.parallelFutureSnapshot, null);
+  // after the 10s window closes a hit lands normally
+  const r2 = room([seat('a', 'Ann', 500), seat('b', 'Bob', 0, { parallelFutureUntil: NOW + 10, parallelFutureSnapshot: snap })]);
+  const bomb2 = launchBomb(r2, NOW, { throwerId: 'a', targetId: 'b', source: 'shop' })!;
+  resolveBombs(r2, fxList(), bomb2.landAt + 1);
+  assert.ok(r2.players.get('b').inkUntil > 0, 'hit lands after expiry');
+  assert.equal(r2.players.get('b').score, 0, 'no rewind');
+});
+
+test('Plan 1 helpers: tryMoodFlip pays +30 once; rewindParallelFuture cancels an owed jumpscare', () => {
+  const r: any = room([seat('a', 'Ann', 100)]);
+  const p: any = seat('a', 'Ann', 100, { moodFlipActive: true });
+  assert.equal(tryMoodFlip(r, p), true);
+  assert.equal(p.score, 130);
+  assert.equal(tryMoodFlip(r, p), false, 'consumed');
+  const p2: any = seat('b', 'Bob', 0, {
+    parallelFutureUntil: Date.now() + 5000,
+    parallelFutureSnapshot: { score: 200, lanternPct: 80, inkUntil: 0, cursorHex: null, streak: 2, pendingScareAt: 0 },
+    hz: { pendingScareAt: 99999 },
+  });
+  r.horrorMode = true;
+  r.players.set('b', p2);
+  assert.equal(rewindParallelFuture(r, p2, Date.now()), true);
+  assert.equal(p2.hz.pendingScareAt, 0, 'owed jumpscare cancelled');
+  assert.equal(p2.lanternPct, 80, 'oil rewound');
+  assert.equal(p2.score, 200);
+  assert.equal(rewindParallelFuture(r, p2, Date.now()), false, 'one shot');
 });

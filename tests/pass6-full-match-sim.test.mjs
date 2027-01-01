@@ -6,7 +6,7 @@
  * 3. Game Director card steering (False Friends at >70% accuracy, True Friends at >70% chaos)
  * 4. 3-whiff pity guarantee for trailing players
  * 6. Spin-All, Random-Spin Fate (target spin #1–#4), & Cooling Hazard 2-round Stage 2 breakdown
- * 7. Auto-Vows (honored vs. broken) & Card 10 TIME_SKIP refund
+ * 7. Auto-Vows (honored vs. broken) & Card 10 final telemetry
  * 8. Final telemetry persistence via telemetry-dao.ts (recordMatchLog)
  */
 
@@ -16,7 +16,6 @@ import {
   ALL_PERKS,
   createAutoVow,
   resolveAutoVow,
-  resolveTimeSkip,
   stepOverclockHeat,
 } from '../src/server/room-logic.js';
 import {
@@ -193,12 +192,9 @@ test('Full 10-Card Match Simulation: Bots, Loans, Director, Breakdown, & Telemet
   assert.equal(dirR9.steerRelation, 'true');
   assert.equal(room.queue['10']?.relation, 'true');
 
-  // --- ROUND 10: Card 10 TIME_SKIP Refund & Telemetry Persistence ---
+  // --- ROUND 10: Card 10 Telemetry Persistence ---
   room.round = 10;
   room.card10StartScores = { human1: alice.score, human2: bob.score };
-  const skipR10 = resolveTimeSkip(bob, { isCard10: true });
-  assert.equal(skipR10.refundedOnCard10, true);
-  assert.equal(skipR10.bonusPts, 120);
 
   room.phase = 'final';
   const sorted = [...room.players.values()].sort((a, b) => b.score - a.score);
@@ -221,7 +217,7 @@ test('Full 10-Card Match Simulation: Bots, Loans, Director, Breakdown, & Telemet
         avgAnswerMs: 4200,
         quitRound: null,
         quitAfterEffect: null,
-        perksTriggered: ['SWAP', 'TIME_SKIP'],
+        perksTriggered: ['SWAP'],
       })),
       leaderboard: sorted.map((p, idx) => ({ id: p.id, score: p.score, rank: idx + 1 })),
     },

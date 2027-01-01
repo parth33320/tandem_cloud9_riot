@@ -1049,7 +1049,6 @@ export const VOW_CATEGORY_MAP = Object.freeze({
   MARGIN_LEVERAGE: 'UTILITY',
   PARALLEL_FUTURE: 'UTILITY',
   BOOKMARK: 'UTILITY',
-  TIME_SKIP: 'UTILITY',
 });
 
 export const VOW_RULES = Object.freeze({
@@ -1064,7 +1063,6 @@ export const ALL_PERKS = Object.freeze({
   PARALLEL_FUTURE: 'PARALLEL_FUTURE',
   BOOKMARK: 'BOOKMARK',
   SWAP: 'SWAP',
-  TIME_SKIP: 'TIME_SKIP',
   SPIN_ALL: 'SPIN_ALL',
   RANDOM_SPIN_FATE: 'RANDOM_SPIN_FATE',
   PREDATORY_LENDER: 'PREDATORY_LENDER',
@@ -1098,18 +1096,21 @@ export function resolveAutoVow(player, currentRound) {
   return { awarded, honored, category: vow.category };
 }
 
-/** MOOD_FLIP: Converts next jumpscare or Ink Bomb into a harmless puff (+15% Lantern in Horror mode). */
+/** MOOD_FLIP: Converts next jumpscare, ink bomb or cursor hex hit into +30 pts (+15% Lantern in Horror mode). */
 export function interceptWithMoodFlip(player, room) {
   if (!player?.moodFlipActive) return { intercepted: false };
   player.moodFlipActive = false;
+  player.score = (player.score ?? 0) + 30;
   if (room?.horrorMode) {
-    room.lanternPct = Math.min(100, (room.lanternPct ?? 100) + 15);
+    const next = Math.min(100, (player.lanternPct ?? room.lanternPct ?? 100) + 15);
+    player.lanternPct = next;
+    room.lanternPct = next;
   }
-  return { intercepted: true, lanternPct: room?.lanternPct ?? null };
+  return { intercepted: true, pts: 30, lanternPct: room?.lanternPct ?? player.lanternPct ?? null };
 }
 
-/** SWAP: Transfers active negative status onto sticky Lock-On target before locking answer. */
-export function resolveSwapPerk(actor, target, now = Date.now()) {
+/** SWAP: Transfers active negative status (and any bomb in flight aimed at the actor) onto the target. */
+export function resolveSwapPerk(actor, target, now = Date.now(), room = null) {
   if (!actor || !target) return { swapped: false, reason: 'NO_TARGET' };
   if (actor.choice !== null && actor.choice !== undefined) {
     return { swapped: false, reason: 'ACTOR_ALREADY_ANSWERED' };
@@ -1136,6 +1137,16 @@ export function resolveSwapPerk(actor, target, now = Date.now()) {
     target.nextCardTimePenaltyMs = (target.nextCardTimePenaltyMs ?? 0) + actor.nextCardTimePenaltyMs;
     actor.nextCardTimePenaltyMs = 0;
     statuses.push('TIME_PENALTY');
+  }
+
+  // Plan 1: incoming bombs in flight aimed at the actor are redirected to the target.
+  if (Array.isArray(room?.bombs)) {
+    for (const b of room.bombs) {
+      if (b && b.targetId === actor.id && b.landAt > now) {
+        b.targetId = target.id;
+        statuses.push('BOMB');
+      }
+    }
   }
 
   return { swapped: statuses.length > 0, statuses };
@@ -1195,22 +1206,6 @@ export function resolveCursorHex({
     cursorHex,
     hexCooldownCard,
   };
-}
-
-/** TIME_SKIP: Clears active penalty time, or refunds on Card 10 as instant points + rematch credit. */
-export function resolveTimeSkip(player, { isCard10 = false } = {}) {
-  if (!player) return { applied: false };
-  if (isCard10) {
-    const bonusPts = 120;
-    player.score = (player.score ?? 0) + bonusPts;
-    player.rematchCredit = true;
-    return { applied: true, refundedOnCard10: true, bonusPts, rematchCredit: true };
-  }
-  player.nextCardTimePenaltyMs = 0;
-  player.personalDeadline = undefined;
-  player.inkUntil = 0;
-  player.cursorHex = null;
-  return { applied: true, refundedOnCard10: false };
 }
 
 /** Prompt 2: Recall Character Assembly builder for 2+ character words seen earlier in the match. */

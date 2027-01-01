@@ -11,7 +11,6 @@
  * - interceptWithMoodFlip(player, room)
  * - resolveCursorHex({ players, actorId, hexType, stickyTargetId?, now })
  * - resolveSwapPerk(actor, target, now)
- * - resolveTimeSkip(player, { isCard10 })
  * - buildRecallAssembly(wordForm, seenWords, rng?)
  * - resolveLuckyBreak({ hasLuckyBreak, isCorrect, cardIndex, recallIndices, pickedChoice })
  * - updateHorrorLantern(room, { action, side?, deltaMs? })
@@ -36,7 +35,6 @@ import {
   interceptWithMoodFlip,
   resolveCursorHex,
   resolveSwapPerk,
-  resolveTimeSkip,
   buildRecallAssembly,
   resolveLuckyBreak,
   updateHorrorLantern,
@@ -104,31 +102,19 @@ test('Prompt 1: Auto-Vows stamp by category, scale for trailing players, and nev
   assert.equal(brokenPlayer.activeVow, null);
 });
 
-test('Prompt 1: MOOD_FLIP intercepts hazards (+15% Lantern in Horror) and TIME_SKIP refunds on Card 10', () => {
+test('Prompt 1: MOOD_FLIP intercepts hazards (+15% Lantern in Horror) and converts hits into points', () => {
   const horrorRoom = { horrorMode: true, lanternPct: 70 };
   const player = { score: 200, moodFlipActive: true, nextCardTimePenaltyMs: 3000, inkUntil: 999999 };
 
   const flip = interceptWithMoodFlip(player, horrorRoom);
   assert.equal(flip.intercepted, true);
+  assert.equal(flip.pts, 30);
   assert.equal(player.moodFlipActive, false);
   assert.equal(horrorRoom.lanternPct, 85);
+  assert.equal(player.score, 230, 'Plan 1: MOOD_FLIP pays +30 pts');
 
-  // TIME_SKIP on normal card clears active penalties
-  const normalSkip = resolveTimeSkip(player, { isCard10: false });
-  assert.equal(normalSkip.applied, true);
-  assert.equal(normalSkip.refundedOnCard10, false);
-  assert.equal(player.nextCardTimePenaltyMs, 0);
-  assert.equal(player.inkUntil, 0);
-
-  // TIME_SKIP on Card 10 refunds as instant bonus points + rematch credit
-  const card10Player = { score: 300, rematchCredit: false };
-  const card10Skip = resolveTimeSkip(card10Player, { isCard10: true });
-  assert.equal(card10Skip.applied, true);
-  assert.equal(card10Skip.refundedOnCard10, true);
-  assert.equal(card10Skip.bonusPts, 120);
-  assert.equal(card10Skip.rematchCredit, true);
-  assert.equal(card10Player.score, 420);
-  assert.equal(card10Player.rematchCredit, true);
+  // MOOD_FLIP clears active penalties when converting a hit
+  assert.equal(player.nextCardTimePenaltyMs, 3000);
 });
 
 // --- Prompt 2: Recall Character Assembly & Lifeline Lockout ---

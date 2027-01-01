@@ -61,6 +61,9 @@ type L = {
 };
 const R = logic as unknown as L;
 
+/** Plan 1 BOOKMARK: perks that are never saved as the bookmarked perk (one-shot or self-referential). */
+const BOOKMARK_UNSAFE_PERKS = new Set<string>(['MARGIN_LEVERAGE', 'SHORT_BET', 'RANDOM_SPIN_FATE', 'BOOKMARK']);
+
 const READ_CAP_MS = 25000, TOTAL = 10, LEAD_MS = 1500; // TOTAL must match TOTAL_ROUNDS in src/client/lib/room.ts (daily challenges use DAILY_CARDS) // ROUND_MS comes from room-logic.js
 /** A seat counts as "at the table" if it sent a heartbeat this recently (seats beat every 4 s). */
 const ONLINE_MS = 15000;
@@ -127,12 +130,28 @@ type Seat = {
   breakdownRoundsLeft?: number | undefined;
   /** Prompt 5: MOOD_FLIP active flag. */
   moodFlipActive?: boolean | undefined;
-  /** Prompt 5: rematch credit granted via Card 10 TIME_SKIP. */
+  /** Plan 1: last safe perk this seat held (BOOKMARK saves it). */
+  lastSafePerk?: string | null;
+  /** Plan 1: MIND_PEEK anonymous per-option pick/hover counts [A,B,C,D] and expiry. */
+  mindPeekCounts?: number[] | null;
+  mindPeekUntil?: number | undefined;
+  /** rematch credit granted on Card 10. */
   rematchCredit?: boolean | undefined;
   /** Prompt 5: Let It Hit intercept prompt (steal bracket). */
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null;
   /** Prompt 6: Cursor Hex applied to this seat (HEAVY_CURSOR or INVERTED_CONTROLS). */
   cursorHex?: { type: 'HEAVY_CURSOR' | 'INVERTED_CONTROLS'; until: number } | null;
+  /** Plan 1: PARALLEL_FUTURE rewind window expiry (ms). */
+  parallelFutureUntil?: number | undefined;
+  /** Plan 1: snapshot taken when PARALLEL_FUTURE activated. */
+  parallelFutureSnapshot?: {
+    score: number;
+    lanternPct?: number | null;
+    inkUntil?: number | null;
+    cursorHex?: { type: string; until: number } | null;
+    streak?: number | null;
+    pendingScareAt?: number | null;
+  } | null;
   /** Prompt 2: assembled word submitted on a Recall card (set instead of an option index). */
   assembledWord?: string | null;
   /** Prompt 5: consecutive whiffing slot spins (resets each round). */
@@ -492,9 +511,17 @@ export function startRound(r: Room, round: number, lead: number, pool: Word[]) {
     p.answeredAt = undefined;
     p.personalDeadline = undefined;
     p.disabledChoices = []; p.mindPeekFlash = null; p.hoveredChoice = null;
+    p.mindPeekCounts = null; p.mindPeekUntil = undefined;
     p.shieldCooldownUntilCard = undefined; p.inkBombCooldownUntilCard = undefined;
     p.slotLockedCard = false; p.overclockHeat = 40; p.lastOverclockCoolAt = undefined; p.cursorHex = null; p.assembledWord = null; p.consecutiveSlotWhiffs = 0; p.hasVow2Active = false; p.hasVow3AllIn = false; p.horrorBonusCanceled = false; p.spinCountRound = 0; p.lastHesitationTickAt = undefined;
     if (p.role === 'spectator') p.role = 'player';
+    // Plan 1: PARALLEL_FUTURE window closes with the card; BOOKMARK refills activePerk on the next 2 Question rounds.
+    if (p.parallelFutureUntil && Date.now() >= p.parallelFutureUntil) { p.parallelFutureUntil = undefined; p.parallelFutureSnapshot = null; }
+    if ((p.bookmarkRoundsLeft ?? 0) > 0) {
+      if (p.bookmarkedPerk && !p.activePerk) p.activePerk = p.bookmarkedPerk;
+      p.bookmarkRoundsLeft = (p.bookmarkRoundsLeft ?? 0) - 1;
+      if (p.bookmarkRoundsLeft <= 0) p.bookmarkedPerk = null;
+    }
     if (r.horrorMode) {
       // Humans opt in automatically on Horror rooms; ~20% of bots join Horror pacing.
       if (p.hasHorrorVow === undefined) {
@@ -663,12 +690,6 @@ function endRound(r: Room, fx: Effect[]) {
       r.matchLedger.push({ round: r.round, playerId: p.id, playerName: p.name, label: `${vowRes.category} ${vowRes.honored ? 'honored' : 'broken'}`, delta: vowRes.awarded });
     }
 
-    // Prompt 1: bookmark countdown (runs for ALL players)
-    if ((p.bookmarkRoundsLeft ?? 0) > 0) {
-      p.bookmarkRoundsLeft = (p.bookmarkRoundsLeft ?? 0) - 1;
-      if (p.bookmarkRoundsLeft <= 0) p.bookmarkedPerk = null;
-    }
-
     // Prompt 5: breakdown countdown (runs for ALL players)
     if ((p.breakdownRoundsLeft ?? 0) > 0) {
       p.breakdownRoundsLeft = (p.breakdownRoundsLeft ?? 0) - 1;
@@ -789,9 +810,42 @@ const zOf = (r: Room, id: string): number => Number(getRoomBellCurve(r)?.byId?.[
 export function hzEvent(r: Room, p: Seat, event: string, now = Date.now(), extra: Record<string, unknown> = {}) {
   if (!r.horrorMode || !p.hasHorrorVow) return null;
   const res = (logic as any).applyHorrorEvent(p, { phase: r.phase, event, now, ...extra });
-  if (res?.blackoutTriggered) { p.hz ??= H.newHz(zOf(r, p.id), now, r.round); H.owe(p.hz, now, 'blackout'); }
+  if (res?.blackoutTriggered) {
+    // Plan 1 MOOD_FLIP: the blackout hit becomes +30 pts (+15% Lantern) instead of an owed jumpscare.
+    if (tryMoodFlip(r, p)) return res;
+    p.hz ??= H.newHz(zOf(r, p.id), now, r.round); H.owe(p.hz, now, 'blackout');
+  }
   if (res?.lanternPct !== undefined && !p.isBot) r.lanternPct = res.lanternPct;
   return res;
+}
+/** Plan 1 MOOD_FLIP: turns the next landed hit (ink bomb, cursor hex, jumpscare/blackout) into +30 pts (+15% Lantern in Horror). */
+export function tryMoodFlip(r: Room, p: Seat): boolean {
+  if (!p.moodFlipActive) return false;
+  p.moodFlipActive = false;
+  p.score = (p.score ?? 0) + 30;
+  if (r.horrorMode) {
+    p.lanternPct = Math.min(100, (p.lanternPct ?? 100) + 15);
+    r.lanternPct = p.lanternPct;
+  }
+  ledgerPush(r, p, 'Mood flip (+30)', 30);
+  return true;
+}
+/** Plan 1 PARALLEL_FUTURE: inside the 10s window, rewind the seat to the snapshot taken at activation. */
+export function rewindParallelFuture(r: Room, p: Seat, now = Date.now()): boolean {
+  if (!p.parallelFutureUntil || now >= p.parallelFutureUntil || !p.parallelFutureSnapshot) return false;
+  const snap = p.parallelFutureSnapshot;
+  p.score = snap.score;
+  if (r.horrorMode && snap.lanternPct !== undefined && snap.lanternPct !== null) {
+    p.lanternPct = snap.lanternPct;
+    r.lanternPct = snap.lanternPct;
+  }
+  p.inkUntil = snap.inkUntil ?? 0;
+  p.cursorHex = snap.cursorHex ? { type: snap.cursorHex.type as 'HEAVY_CURSOR' | 'INVERTED_CONTROLS', until: snap.cursorHex.until } : null;
+  if (snap.streak !== undefined && snap.streak !== null) p.streak = snap.streak;
+  if (p.hz) p.hz.pendingScareAt = snap.pendingScareAt ?? 0;
+  p.parallelFutureUntil = undefined;
+  p.parallelFutureSnapshot = null;
+  return true;
 }
 /** Widen one of this player's breaches (wrong guess, slot spin, paid lifeline). */
 export function hzWiden(r: Room, p: Seat) {
@@ -841,8 +895,11 @@ export function horrorCheck(r: Room, p: Seat, edge: H.Edge, now = Date.now(), sl
   p.hz ??= H.newHz(zOf(r, p.id), now, r.round);
   const live = r.phase === 'question' && !r.reading && (p.choice === null || p.choice === undefined);
   const res = H.check(p.hz, edge, now, live, Math.random, slot);
-  if (res === 'caught') { p.moodFlipActive = false; hzEvent(r, p, 'VALID_EDGE_TAP', now); }
-  else if (res === 'empty') hzEvent(r, p, 'EMPTY_EDGE_TAP', now);
+  if (res === 'caught') {
+    // Plan 1 MOOD_FLIP: the jumpscare is converted into +30 pts (+15% Lantern) and never fires.
+    if (tryMoodFlip(r, p)) return 'empty';
+    hzEvent(r, p, 'VALID_EDGE_TAP', now);
+  } else if (res === 'empty') hzEvent(r, p, 'EMPTY_EDGE_TAP', now);
   return res;
 }
 
@@ -1173,7 +1230,6 @@ export function executeSlotSpin(
     'PARALLEL_FUTURE',
     'BOOKMARK',
     'SWAP',
-    'TIME_SKIP',
     'SPIN_ALL',
     'RANDOM_SPIN_FATE',
     'INK_BOMB',
@@ -1318,6 +1374,9 @@ export function executeSlotSpin(
       const target = seatByIdOf(room, res.targetId);
       if (target && (botAi as any).chaosGuarded(target, now)) return { perk: rolled, ...res, applied: false, guarded: true };
       if (target && target.choice === null) {
+        // Plan 1 MOOD_FLIP / PARALLEL_FUTURE defend against the cursor hex hit.
+        if (tryMoodFlip(room as Room, target as Seat)) return { perk: rolled, ...res, applied: false, moodFlipped: true };
+        if (rewindParallelFuture(room as Room, target as Seat, now)) return { perk: rolled, ...res, applied: false, rewound: true };
         (botAi as any).noteChaosHit(target, player, room.round, now);
         target.cursorHex = res.cursorHex;
         if (res.hexCooldownCard >= 0) target.hexCooldownCard = res.hexCooldownCard;
@@ -1345,7 +1404,12 @@ export function executeSlotSpin(
         // skip ineligible targets
       }
     }
-    return { perk: rolled, spunCount: triggered.length };
+    // Plan 1: caster edge — cool Overclock heat by 25 (clears overheat risk), +10% Lantern oil in Horror.
+    const heat = Number(player.overclockHeat ?? 40);
+    player.overclockHeat = Math.max(0, heat - 25);
+    if (player.slotLockedCard) player.slotLockedCard = false;
+    if (room.horrorMode) player.lanternPct = Math.min(100, (player.lanternPct ?? 100) + 10);
+    return { perk: rolled, spunCount: triggered.length, cooledHeat: 25, lanternPct: room.horrorMode ? player.lanternPct : null };
   }
 
   // v2 RANDOM_SPIN_FATE: flag owner to assign a hidden guaranteed perk during Reveal
@@ -1354,36 +1418,36 @@ export function executeSlotSpin(
     return { perk: rolled, assignInReveal: true };
   }
 
-  // Prompt 1: MOOD_FLIP, PARALLEL_FUTURE, BOOKMARK, TIME_SKIP
+  // Prompt 1: MOOD_FLIP, PARALLEL_FUTURE, BOOKMARK
   if (rolled === 'MOOD_FLIP') {
     player.moodFlipActive = true;
     return { perk: rolled, active: true };
   }
-  if (rolled === 'TIME_SKIP') {
-    // Fixed: was calling non-existent resolveTimeSkipPerk
-    const res = (logic as any).resolveTimeSkip(player, { isCard10: isCard10Room(room) });
-    return { perk: rolled, ...res };
-  }
   if (rolled === 'BOOKMARK') {
-    const pin = player.activePerk || EXTENDED_PERKS.LUCKY_BREAK;
+    // Plan 1: save the last safe perk this seat held (or LUCKY_BREAK if none), refilled on the next 2 Question rounds.
+    const saved = player.lastSafePerk && player.lastSafePerk !== 'BOOKMARK' ? player.lastSafePerk : null;
+    const pin = saved ?? EXTENDED_PERKS.LUCKY_BREAK;
     player.bookmarkedPerk = pin;
     player.bookmarkRoundsLeft = 2;
     return { perk: rolled, bookmarkedPerk: pin, roundsLeft: 2 };
   }
   if (rolled === 'PARALLEL_FUTURE') {
-    const nextRound = (room.round ?? 1) + 1;
-    const isNextRecall = R.isRecallCard(nextRound - 1, room.recallIndices ?? []);
-    const preview = {
-      word: isNextRecall ? 'Recall Card Next' : `Round ${nextRound} Ready`,
-      isGuaranteedRecall: isNextRecall,
-      cue: room.horrorMode && room.mugshotState?.active ? `Hatch: ${room.mugshotState.side}` : undefined,
-      expiresAt: now + 3000,
+    // Plan 1: private 10s rewind window. Capture a snapshot; no extra clock time.
+    if (player.parallelFutureUntil && now >= player.parallelFutureUntil) { player.parallelFutureUntil = undefined; player.parallelFutureSnapshot = null; }
+    player.parallelFutureUntil = now + 10_000;
+    player.parallelFutureSnapshot = {
+      score: player.score ?? 0,
+      lanternPct: room.horrorMode ? (player.lanternPct ?? 100) : null,
+      inkUntil: player.inkUntil ?? 0,
+      cursorHex: player.cursorHex ?? null,
+      streak: player.streak ?? 0,
+      pendingScareAt: player.hz?.pendingScareAt ?? 0,
     };
-    room.parallelFuturePreview = preview;
-    return { perk: rolled, preview };
+    return { perk: rolled, rewindSec: 10, snapshot: true };
   }
 
   player.activePerk = rolled;
+  if (!BOOKMARK_UNSAFE_PERKS.has(rolled)) player.lastSafePerk = rolled;
   return { perk: rolled, storedInSlot: true };
 }
 
@@ -1421,7 +1485,7 @@ export function finalizeLiveRoundEconomy(
 }
 
 /** Fields other players must never receive: what someone is pressing, their held perk, their Peek result. */
-const PRIVATE_FIELDS = ['hoveredChoice', 'mindPeekFlash', 'activePerk', 'disabledChoices', 'letItHitPrompt', 'activeVow', 'bookmarkedPerk', 'hints'];
+const PRIVATE_FIELDS = ['hoveredChoice', 'mindPeekFlash', 'mindPeekCounts', 'mindPeekUntil', 'activePerk', 'disabledChoices', 'letItHitPrompt', 'activeVow', 'bookmarkedPerk', 'lastSafePerk', 'parallelFutureUntil', 'parallelFutureSnapshot', 'hints'];
 /** During a card, other players only show as answered or not (-1 = answered); spectators watch live picks as before. */
 export function redactForViewer(view: Record<string, any>, seatId: string, viewerId: string | null, viewerRole: string | null, phase: string) {
   if (seatId === viewerId) return view;
@@ -1501,6 +1565,14 @@ function guessLang(p: Seat): 'ja' | 'zh' { return p.dir === 'ja2zh' ? 'zh' : p.d
 /** The right option index on this seat's own card. */
 function correctFor(r: Room, p: Seat): number { return guessLang(p) === 'zh' ? (r.content?.zh?.correct ?? r.correct) : r.correct; }
 type PerkPlan = { perk: string; target: { id: string; name: string } | null; reason?: string };
+/** Plan 1 SWAP: does this seat hold a negative status worth handing off? */
+function swapHasStatus(r: Room, me: Seat, now: number): boolean {
+  return (!!me.cursorHex && me.cursorHex.until > now) || (me.inkUntil ?? 0) > now || (me.nextCardTimePenaltyMs ?? 0) > 0;
+}
+/** Plan 1 SWAP: is a bomb aimed at this seat still in flight (can be deflected)? */
+function swapHasIncomingBomb(r: Room, me: Seat, now: number): boolean {
+  return (r.bombs ?? []).some((b) => b.targetId === me.id && b.landAt > now);
+}
 /** Which player a Peek / Disarm / Swap would go to right now: a chosen lock-on wins, else the highest ranked player it works on. */
 export function perkPlan(r: Room, me: Seat): PerkPlan | null {
   const perk = me.activePerk;
@@ -1509,17 +1581,17 @@ export function perkPlan(r: Room, me: Seat): PerkPlan | null {
   const works = (t: Seat): boolean => {
     if (t.id === me.id || t.role !== 'player' || !B.here(t as any)) return false;
     if (perk === R.PERKS.DISARM) return !!t.shield || !!t.hasShield || (t.inkBombCount ?? 0) > 0 || (r.bombs ?? []).some((b) => b.throwerId === t.id && !b.returned);
-    if (perk === 'SWAP') return t.choice === null && ((!!me.cursorHex && me.cursorHex.until > now) || (me.inkUntil ?? 0) > now);
-    // Peek: same guess language needs their pick (or the answer they are pressing); another language removes a wrong answer from my own card.
-    if (guessLang(t) === guessLang(me)) return t.choice !== null || (t.hoveredChoice ?? null) !== null;
-    return me.choice === null;
+    if (perk === 'SWAP') return t.choice === null && (swapHasStatus(r, me, now) || swapHasIncomingBomb(r, me, now));
+    // Plan 1 MIND_PEEK: anonymous counts work with any rival's pick/hover; if nobody has picked, it removes one wrong answer on my own card.
+    if (me.choice === null) return true;
+    return (t.choice ?? null) !== null || (t.hoveredChoice ?? null) !== null;
   };
   const ranked = [...r.players.values()].sort((a, b) => b.score - a.score);
   const locked = r.stickyLockOn?.[me.id] ? r.players.get(r.stickyLockOn[me.id]!) : undefined;
   const target = locked && works(locked) ? locked : ranked.find(works);
   if (target) return { perk, target: { id: target.id, name: target.name } };
   const reason = perk === R.PERKS.DISARM ? 'Nobody holds a shield or a bomb'
-    : perk === 'SWAP' ? (((!!me.cursorHex && me.cursorHex.until > now) || (me.inkUntil ?? 0) > now) ? 'Nobody to swap with' : 'You have nothing to swap')
+    : perk === 'SWAP' ? ((swapHasStatus(r, me, now) || swapHasIncomingBomb(r, me, now)) ? 'Nobody to swap with' : 'You have nothing to swap')
     : 'Nobody has picked yet';
   return { perk, target: null, reason };
 }
@@ -1611,6 +1683,12 @@ export function resolveBombs(r: Room, fx: Effect[], now: number) {
       } else if (out === 'hit' && !hazard && (botAi as any).chaosGuarded(t, now)) {
         // Anti-cheese guard: after several chaos hits in a row the next bombs fizzle for a few seconds.
         fxPush(r, fx, 'guard-block', bomb.throwerId, t.id);
+      } else if (out === 'hit' && tryMoodFlip(r, t)) {
+        // Plan 1 MOOD_FLIP: the ink bomb hit becomes +30 pts (+15% Lantern in Horror) instead of ink.
+        fxPush(r, fx, 'mood-flip', bomb.throwerId, t.id, { pts: 30 });
+      } else if (out === 'hit' && rewindParallelFuture(r, t, now)) {
+        // Plan 1 PARALLEL_FUTURE: the hit is rewound to the snapshot taken at activation.
+        fxPush(r, fx, 'parallel-rewind', bomb.throwerId, t.id);
       } else if (out === 'hit') {
         t.inkUntil = now + logic.INK_DURATION_MS;
         t.bombHitRound = r.round;
@@ -1800,6 +1878,18 @@ rooms.post('/:code/answer', async (c) => {
     p.cursorHex = null;
     p.answeredAt = Date.now();
     if (p.dir === 'en' && !p.lang) p.lang = b['lang'] === 'zh' ? 'zh' : 'ja';
+    // Plan 1 PARALLEL_FUTURE: inside the 10s rewind window, a wrong tap cancels the pick,
+    // crosses out that option, and lets the player pick again.
+    if (p.parallelFutureUntil && Date.now() < p.parallelFutureUntil && p.choice !== null && p.choice !== -1 && !isRecallCard) {
+      const right = R.rightFor(r, p);
+      if (p.choice !== right) {
+        const tapped = p.choice;
+        p.choice = null;
+        p.answeredAt = undefined;
+        p.disabledChoices = [...(p.disabledChoices ?? []), tapped];
+        return true;
+      }
+    }
     // Phase 1 LUCKY_BREAK: on a wrong tap of a non-Recall card, the wrong choice is disabled and the player must repick.
     if (p.choice !== null && p.activePerk === R.PERKS.LUCKY_BREAK && !R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? [])) {
       const right = R.rightFor(r, p);
@@ -1987,7 +2077,8 @@ export function applyPerk(r: Room, fx: Effect[], id: string): boolean {
   const target = r.players.get(plan.target.id)!;
   const now = Date.now();
   if (plan.perk === 'SWAP') {
-    const swapRes = (logic as any).resolveSwapPerk(p, target, now);
+    // Plan 1: also deflects/redirects any bomb aimed at this seat in flight to the swap target.
+    const swapRes = (logic as any).resolveSwapPerk(p, target, now, r);
     if (!swapRes.swapped) return false;
     p.activePerk = null;
     fxPush(r, fx, 'swap', id, target.id);
@@ -2006,17 +2097,27 @@ export function applyPerk(r: Room, fx: Effect[], id: string): boolean {
     fxPush(r, fx, 'disarm', id, target.id);
     return true;
   }
-  // Peek. Same guess language: show what they picked (or are pressing). Another language: take one wrong answer off my own card.
-  if (guessLang(target) === guessLang(p)) {
-    const pick = target.choice ?? target.hoveredChoice ?? null;
-    if (pick === null) return false;
-    p.mindPeekFlash = { targetId: target.id, peekedChoice: pick, expiresAt: now + 2000 };
-  } else {
-    if (p.choice !== null) return false;
-    const right = correctFor(r, p);
-    const wrong = [0, 1, 2, 3].filter((i) => i !== right && !(p.disabledChoices ?? []).includes(i));
-    if (!wrong.length) return false;
-    p.disabledChoices = [...(p.disabledChoices ?? []), wrong[Math.floor(Math.random() * wrong.length)]!];
+  // Plan 1 MIND_PEEK: anonymous per-option pick/hover counts from every active rival this card (never names, never the right answer).
+  if (plan.perk === R.PERKS.MIND_PEEK) {
+    const counts = [0, 0, 0, 0];
+    for (const t of r.players.values()) {
+      if (t.id === p.id || t.role !== 'player' || !B.here(t as any)) continue;
+      const c = t.choice ?? t.hoveredChoice ?? null;
+      if (c !== null && c >= 0 && c <= 3) counts[c] = (counts[c] ?? 0) + 1;
+    }
+    if (counts.some((n) => n > 0)) {
+      p.mindPeekCounts = counts;
+      p.mindPeekUntil = now + 30_000;
+    } else {
+      // No rival picked or pressed an option yet: eliminate one wrong answer from this seat's own card instead.
+      if (p.choice !== null) return false;
+      const right = correctFor(r, p);
+      const wrong = [0, 1, 2, 3].filter((i) => i !== right && !(p.disabledChoices ?? []).includes(i));
+      if (!wrong.length) return false;
+      p.disabledChoices = [...(p.disabledChoices ?? []), wrong[Math.floor(Math.random() * wrong.length)]!];
+    }
+    p.activePerk = null;
+    return true;
   }
   p.activePerk = null;
   return true;
@@ -2196,7 +2297,7 @@ rooms.post('/:code/fate', async (c) => {
 
 /** Perks players can vote on in the Reveal. Must match PERK_INFO on the client. */
 // Every playable perk in the slot spin can be voted for (votes add extra chances of it in the next card's spin).
-const VOTE_PERKS = ['MICRO_STEAL', 'TIME_STEAL', 'SHORT_BET', 'GAMBLERS_LINK', 'DISARM', 'MIND_PEEK', 'SWAP', 'HEAVY_CURSOR', 'INVERTED_CONTROLS', 'CUMULATIVE_MULT', 'MARGIN_LEVERAGE', 'BODY_DOUBLE', 'LUCKY_BREAK', 'MOOD_FLIP', 'PARALLEL_FUTURE', 'BOOKMARK', 'TIME_SKIP', 'SPIN_ALL', 'RANDOM_SPIN_FATE', 'INK_BOMB', 'WIDE_CATCH', 'BOMB_MAGNET'];
+const VOTE_PERKS = ['MICRO_STEAL', 'TIME_STEAL', 'SHORT_BET', 'GAMBLERS_LINK', 'DISARM', 'MIND_PEEK', 'SWAP', 'HEAVY_CURSOR', 'INVERTED_CONTROLS', 'CUMULATIVE_MULT', 'MARGIN_LEVERAGE', 'BODY_DOUBLE', 'LUCKY_BREAK', 'MOOD_FLIP', 'PARALLEL_FUTURE', 'BOOKMARK', 'SPIN_ALL', 'RANDOM_SPIN_FATE', 'INK_BOMB', 'WIDE_CATCH', 'BOMB_MAGNET'];
 // Prompt 5: Reveal vote (POST /:code/reveal-vote).
 /** One Reveal vote (+1 or -1) within the seat's bell-curve budget. Humans and bots use the same rule. */
 export function castVote(r: Room, id: string, perk: string, delta: number): boolean {

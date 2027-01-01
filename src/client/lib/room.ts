@@ -48,7 +48,16 @@ export type Player = { id: string; name: string; /** Bots are always at the tabl
   cursorHex?: { type: "HEAVY_CURSOR" | "INVERTED_CONTROLS"; until: number } | null | undefined;
   /** Prompt 1: MOOD_FLIP active flag. */
   moodFlipActive?: boolean | undefined;
-  /** Prompt 5: rematch credit granted via Card 10 TIME_SKIP. */
+  /** Plan 1: last safe perk held (BOOKMARK saves it). */
+  lastSafePerk?: string | null | undefined;
+  /** Plan 1: MIND_PEEK anonymous per-option pick/hover counts [A,B,C,D] and expiry. */
+  mindPeekCounts?: number[] | null | undefined;
+  mindPeekUntil?: number | undefined;
+  /** Plan 1: PARALLEL_FUTURE 10s rewind window expiry. */
+  parallelFutureUntil?: number | undefined;
+  /** Plan 1: PARALLEL_FUTURE snapshot taken at activation. */
+  parallelFutureSnapshot?: { score: number; lanternPct?: number | null; inkUntil?: number | null; cursorHex?: { type: string; until: number } | null; streak?: number | null; pendingScareAt?: number | null } | null | undefined;
+  /** rematch credit granted on Card 10. */
   rematchCredit?: boolean | undefined;
   /** Prompt 5: Let It Hit intercept prompt (steal bracket). */
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;

@@ -14,7 +14,6 @@ import {
   settleRoundEconomy,
   resolveBombWave,
   resolveCursorHex,
-  resolveTimeSkip,
   getSpinAllTargets,
   buildRandomSpinFate,
   resolvePredatoryLender,
@@ -234,7 +233,7 @@ test('v2 Invariant 12: Bomb wave priority — HIT_CARDS beats PADDLE_PARRY', () 
   assert.equal(res.reboundBomb, null);
 });
 
-test('v2 Extras: SPIN_ALL, RANDOM_SPIN_FATE, PREDATORY_LENDER, resolveTimeSkip, and mugshotState codes', () => {
+test('v2 Extras: SPIN_ALL, RANDOM_SPIN_FATE, PREDATORY_LENDER, and mugshotState codes', () => {
   const players = [
     { id: 'actor', role: 'player', score: 200, choice: null },
     { id: 'r1', role: 'player', score: 150, choice: null },
@@ -252,11 +251,6 @@ test('v2 Extras: SPIN_ALL, RANDOM_SPIN_FATE, PREDATORY_LENDER, resolveTimeSkip, 
   const okLender = resolvePredatoryLender({ players: [{ id: 'actor', score: 200 }, { id: 'r1', score: 100 }], lenderId: 'actor', spread: 300 });
   assert.equal(okLender.applied, true);
   assert.equal(okLender.principal, 75);
-
-  const p10 = { score: 100 };
-  const skipRes = resolveTimeSkip(p10, { isCard10: true });
-  assert.equal(skipRes.refundedOnCard10, true);
-  assert.equal(p10.score, 220);
 
   assert.equal(computeMugshotStateCode({ activePeekSide: 'left' }), 1);
   assert.equal(computeMugshotStateCode({ activePeekSide: 'right' }), 2);
