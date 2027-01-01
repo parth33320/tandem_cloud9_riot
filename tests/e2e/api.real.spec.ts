@@ -68,6 +68,17 @@ test('a missing word is a clean 404 (no stack trace); a bad id is refused', asyn
   expect((await request.get('/api/words/1')).ok()).toBe(true);
 });
 
+test('/api/glyphs: Chinese/Japanese characters only (12 at most), cached by the browser, and a clean "missing" answer without a database', async ({ request }) => {
+  expect((await request.get('/api/glyphs')).status()).toBe(400);
+  expect((await request.get('/api/glyphs?chars=abc<script>')).status()).toBe(400);
+  expect((await request.get(`/api/glyphs?chars=${'字'.repeat(70)}`)).status()).toBe(400);
+  const res = await request.get(`/api/glyphs?chars=${encodeURIComponent('手紙x手')}`);
+  expect(res.status()).toBe(200);
+  expect(res.headers()['cache-control']).toMatch(/public, max-age=\d+/);
+  const j = await res.json();
+  expect([...Object.keys(j.glyphs), ...j.missing].sort()).toEqual(['手', '紙'].sort());
+});
+
 test('auth: /api/me needs a login, logout needs our own origin', async ({ request }) => {
   expect((await request.get('/api/me')).status()).toBe(401);
   expect((await request.post('/api/auth/logout', { headers: { origin: 'https://evil.example' } })).status()).toBe(403);

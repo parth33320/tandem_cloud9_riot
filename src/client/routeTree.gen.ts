@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DailyRouteImport } from './routes/daily'
 import { Route as HowToPlayRouteImport } from './routes/how-to-play'
+import { Route as JournalRouteImport } from './routes/journal'
 import { Route as LeaderboardRouteImport } from './routes/leaderboard'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MeRouteImport } from './routes/me'
@@ -33,6 +34,11 @@ const DailyRoute = DailyRouteImport.update({
 const HowToPlayRoute = HowToPlayRouteImport.update({
   id: '/how-to-play',
   path: '/how-to-play',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JournalRoute = JournalRouteImport.update({
+  id: '/journal',
+  path: '/journal',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LeaderboardRoute = LeaderboardRouteImport.update({
@@ -75,6 +81,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/daily': typeof DailyRoute
   '/how-to-play': typeof HowToPlayRoute
+  '/journal': typeof JournalRoute
   '/leaderboard': typeof LeaderboardRoute
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
@@ -87,6 +94,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/daily': typeof DailyRoute
   '/how-to-play': typeof HowToPlayRoute
+  '/journal': typeof JournalRoute
   '/leaderboard': typeof LeaderboardRoute
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
@@ -100,6 +108,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/daily': typeof DailyRoute
   '/how-to-play': typeof HowToPlayRoute
+  '/journal': typeof JournalRoute
   '/leaderboard': typeof LeaderboardRoute
   '/login': typeof LoginRoute
   '/me': typeof MeRoute
@@ -114,6 +123,7 @@ export interface FileRouteTypes {
     | '/'
     | '/daily'
     | '/how-to-play'
+    | '/journal'
     | '/leaderboard'
     | '/login'
     | '/me'
@@ -126,6 +136,7 @@ export interface FileRouteTypes {
     | '/'
     | '/daily'
     | '/how-to-play'
+    | '/journal'
     | '/leaderboard'
     | '/login'
     | '/me'
@@ -138,6 +149,7 @@ export interface FileRouteTypes {
     | '/'
     | '/daily'
     | '/how-to-play'
+    | '/journal'
     | '/leaderboard'
     | '/login'
     | '/me'
@@ -151,6 +163,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DailyRoute: typeof DailyRoute
   HowToPlayRoute: typeof HowToPlayRoute
+  JournalRoute: typeof JournalRoute
   LeaderboardRoute: typeof LeaderboardRoute
   LoginRoute: typeof LoginRoute
   MeRoute: typeof MeRoute
@@ -181,6 +194,13 @@ declare module '@tanstack/react-router' {
       path: '/how-to-play'
       fullPath: '/how-to-play'
       preLoaderRoute: typeof HowToPlayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/journal': {
+      id: '/journal'
+      path: '/journal'
+      fullPath: '/journal'
+      preLoaderRoute: typeof JournalRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/leaderboard': {
@@ -239,6 +259,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DailyRoute: DailyRoute,
   HowToPlayRoute: HowToPlayRoute,
+  JournalRoute: JournalRoute,
   LeaderboardRoute: LeaderboardRoute,
   LoginRoute: LoginRoute,
   MeRoute: MeRoute,

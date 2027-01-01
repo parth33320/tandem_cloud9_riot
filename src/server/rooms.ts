@@ -1840,7 +1840,8 @@ rooms.post('/:code/hint', async (c) => {
     const p = r.players.get(id);
     if (!p || r.phase !== 'question' || p.role !== 'player' || p.choice !== null || !Object.hasOwn(R.HINT_COST, kind) || p.hints.includes(kind)) return false;
     const isRecallCard = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
-    const isLifeline = kind === 'ai' || kind === 'hint' || kind === 'elim' || kind === 'eliminate';
+    // Observe shows how the word is written: on a Recall card that would give the answer away, so it is a lifeline too.
+    const isLifeline = kind === 'ai' || kind === 'hint' || kind === 'elim' || kind === 'eliminate' || kind === 'observe';
     if (isRecallCard && isLifeline && p.activeVow && p.activeVow.rule === 'NO_LIFELINE') p.activeVow.honored = false;
     if (isRecallCard && isLifeline) return false;
     const isAiHint = kind === 'ai' || kind === 'hint';

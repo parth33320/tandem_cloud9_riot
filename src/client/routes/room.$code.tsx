@@ -311,7 +311,6 @@ function useHostVoice(state: RoomState, meId: string, name: string, hostDone: (r
     if (reading.current) return; // the clue shows on screen; don't cut the host off mid-card
     const w = wordOf(state);
     if (last === "eliminate") say(L.hintEliminate);
-    if (last === "category") say(L.hintCategory(w.category));
   }, [usedKey, state.round]);
 
   useEffect(() => {

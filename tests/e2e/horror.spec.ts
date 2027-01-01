@@ -257,11 +257,11 @@ test('the Reveal at 0% oil: the room is dark, but the meanings, the note, the re
   await open(page, 's=reveal&oil=0&rs=8');
   await expect(page.getByTestId('hz-oil-veil')).toBeVisible();
   await expect(page.getByTestId('hz-darkroom')).toHaveCount(0);
-  for (const sel of ['.tbl-rel', '.tbl-reveal .tbl-meaning', '.tbl-note', '[data-testid="next-card"]', '[data-testid="votes-btn"]', '[data-testid="full-list-btn"]', '[data-testid="settings-btn"]', '[data-testid="mute-btn"]']) {
+  for (const sel of ['.tbl-rel', '.tbl-reveal .tbl-meaning', '[data-testid="note-btn"]', '[data-testid="next-card"]', '[data-testid="votes-btn"]', '[data-testid="full-list-btn"]', '[data-testid="settings-btn"]', '[data-testid="mute-btn"]']) {
     if (!(await page.locator(sel).count())) continue;
     expect(await onTop(page, sel), `${sel} is lit`).toBe(true);
   }
-  for (const sel of ['.tbl-rel', '.tbl-reveal .tbl-meaning', '.tbl-note']) if (await page.locator(sel).count()) expect(await filters(page, sel), `${sel} untinted`).toBe('');
+  for (const sel of ['.tbl-rel', '.tbl-reveal .tbl-meaning']) if (await page.locator(sel).count()) expect(await filters(page, sel), `${sel} untinted`).toBe('');
 });
 
 test('night vision only under 5% oil: the game UI turns green, the words stay untinted', async ({ page }) => {

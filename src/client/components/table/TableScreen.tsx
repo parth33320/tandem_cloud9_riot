@@ -706,7 +706,8 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
   const spinReason = answered ? "Already answered" : card10 ? "Not on the final card" : overtime ? "Time is up" : spinCool ? "Wait a second" : undefined;
   const ocLocked = answered || !!meP.slotLockedCard || broken;
   const ocReason = answered ? "Already answered" : broken ? `Broken for ${meP.breakdownRoundsLeft} cards` : meP.slotLockedCard ? "Overheated (100% Heat)" : undefined;
-  const ocBadge = meP.slotLockedCard ? "100% 🔥" : broken ? `${meP.breakdownRoundsLeft} ⚠️` : `${heat}%`;
+  // Plain words, no emoji: HOT when the slot overheated, BRK (broken) with the cards left.
+  const ocBadge = meP.slotLockedCard ? "100% HOT" : broken ? `${meP.breakdownRoundsLeft} BRK` : `${heat}%`;
   const activePerk = meP.activePerk ?? null;
   const plan = state.mine?.perkPlan ?? null;
   const usable = !!plan;
@@ -722,7 +723,7 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
         {!solo && state.bellCurve && <KitButton testId="ability-spin" description={"Spin the slot for a random perk (once every few seconds)"} icon="spin" name="Spin" size={44} disabled={!!spinReason} reason={spinReason} onClick={props.onSpin} />}
         {!solo && <KitButton testId="ability-overclock" description={"Spin fast for a perk; heat builds and can break your slot"} icon="overclock" name="Overclock" size={44} badge={ocBadge} disabled={ocLocked} reason={ocReason} onClick={props.onOverclockSpin} />}
         <KitButton testId="ability-eliminate" description={`Remove two wrong answers (-${HINT_COST.eliminate} points if right)`} icon="eliminate" name="Eliminate" size={44} badge={`-${HINT_COST.eliminate}`} on={used.includes("eliminate")} disabled={used.includes("eliminate") || !!hintReason} reason={used.includes("eliminate") ? "Already used" : hintReason} onClick={() => onHint("eliminate")} />
-        <KitButton testId="ability-category" description={`Show if it is a true, false or half friend (-${HINT_COST.category})`} icon="category" name="Category" size={44} badge={`-${HINT_COST.category}`} on={used.includes("category")} disabled={used.includes("category") || !!hintReason} reason={used.includes("category") ? "Already used" : hintReason} onClick={() => onHint("category")} />
+        <KitButton testId="ability-observe" description={`See how the word is written: its parts and strokes (-${HINT_COST.observe} if right)`} icon="observe" name="Observe" size={44} badge={`-${HINT_COST.observe}`} on={used.includes("observe")} disabled={used.includes("observe") || !!hintReason} reason={used.includes("observe") ? "Already used" : hintReason} onClick={() => onHint("observe")} />
         <KitButton testId="ability-ai" description={`A sentence with the meaning blanked out (-${HINT_COST.ai})`} icon="ai" name="Hint" size={44} badge={`-${HINT_COST.ai}`} on={used.includes("ai")} disabled={used.includes("ai") || !!hintReason} reason={used.includes("ai") ? "Already used" : hintReason} onClick={() => onHint("ai")} />
         {!solo && <KitButton testId="ability-bomb" description={leaderBombCost !== null ? `Throw an ink bomb at a rival (${bombCost} points, ${leaderBombCost} at #1 during the bounty)` : `Throw an ink bomb at a rival (${bombCost} points)`} icon="bomb" name="Bomb" size={44} badge={`-${bombCost}`} disabled={!!bombReason} reason={bombReason} onClick={() => open("bomb")} />}
         {!solo && <KitButton testId="ability-shield" description={`Block the next bomb aimed at you (${shieldCost} points)`} icon="shield" name="Shield" size={44} badge={`-${shieldCost}`} on={!!meP.shield} disabled={!!shieldReason} reason={shieldReason} onClick={props.onShield} />}
@@ -731,7 +732,8 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
       <div className="tbl-status" data-testid="status-row">
         <span className="tbl-info" title="Points if right"><Icon name="check" size={14} />{worth}</span>
         {(meP.streak ?? 0) >= 1 && <span className="tbl-info"><Icon name="overclock" size={14} />{meP.streak}</span>}
-        {tier && <span className="tbl-info"><Icon name="crown" size={14} />{String(tier.tier).replace(/_/g, " ").toLowerCase()}</span>}
+        {/* The tier only when it is not the usual "average" (a default chip says nothing). */}
+        {tier && String(tier.tier).toLowerCase() !== "average" && <span className="tbl-info"><Icon name="crown" size={14} />{String(tier.tier).replace(/_/g, " ").toLowerCase()}</span>}
         {typeof meP.roundMultiplier === "number" && meP.roundMultiplier > 1 && <span className="tbl-info">x{meP.roundMultiplier.toFixed(1)}</span>}
         {(meP.marginDebt ?? 0) > 0 && <span className="tbl-info"><Icon name="debt" size={14} />{meP.marginDebt}</span>}
         {(meP.cleanKnowledgeTotal ?? 0) > 0 && <span className="tbl-info"><Icon name="shield" size={14} />+{meP.cleanKnowledgeTotal}</span>}

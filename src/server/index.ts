@@ -8,6 +8,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { getServerPort, runWithUser, subscribeChannel } from './devvit-shim';
 import { api } from './api';
 import { rooms, Conflict } from './rooms';
+import { glyphs } from './glyphs';
 import { ai } from './ai';
 import { daily } from './daily';
 import { menu } from './routes/menu';
@@ -219,6 +220,7 @@ app.get('/api/realtime/:channel', (c) => {
 app.route('/api/rooms', rooms);
 app.route('/api/ai', ai);
 app.route('/api/daily', daily);
+app.route('/api/glyphs', glyphs);
 app.route('/api', api);
 
 const internal = new Hono();

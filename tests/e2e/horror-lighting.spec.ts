@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { PHONES, VIEWPORTS, drawnOnTop, expectControlRules, expectNoErrors, expectNoScroll, filters, onTop, watchErrors } from './helpers/ui';
+import { PHONES, VIEWPORTS, drawnOnTop, mockGlyphs, expectControlRules, expectNoErrors, expectNoScroll, filters, onTop, watchErrors } from './helpers/ui';
 
 /**
  * Horror Mode lighting on the real table screen (test harness, fixed state).
@@ -170,12 +170,12 @@ test('the Reveal at 12%, 4% and 0% oil: the room stays dark, everything to read 
     await open(page, `s=reveal-horror&oil=${oil}&rs=8`);
     await expect(page.getByTestId('hz-oil-veil')).toBeVisible();
     await expect(page.getByTestId('hz-darkroom')).toHaveCount(0);
-    for (const sel of ['.tbl-rel', '.tbl-forms', '.tbl-mean-two', '.tbl-note', '[data-testid="result-mine"]', '[data-testid="full-list-btn"]', '[data-testid="votes-btn"]',
+    for (const sel of ['.tbl-rel', '.tbl-forms', '.tbl-mean-two', '[data-testid="note-btn"]', '.obs', '[data-testid="result-mine"]', '[data-testid="full-list-btn"]', '[data-testid="votes-btn"]',
       '[data-testid="lock-btn"]', '[data-testid="fate-btn"]', '[data-testid="team-up"]', '[data-testid="next-card"]', '[data-testid="chat-btn"]', '[data-testid="mute-btn"]', '[data-testid="settings-btn"]']) {
       await expect(page.locator(sel).first(), `${sel} at ${oil}%`).toBeVisible();
       expect(await onTop(page, sel), `${sel} lit at ${oil}%`).toBe(true);
     }
-    for (const sel of ['.tbl-rel', '.tbl-forms', '.tbl-mean-two', '.tbl-note']) expect(await filters(page, sel), `${sel} untinted`).toBe('');
+    for (const sel of ['.tbl-rel', '.tbl-forms', '.tbl-mean-two', '.obs']) expect(await filters(page, sel), `${sel} untinted`).toBe('');
     await expectNoScroll(page);
     await expectControlRules(page);
   }
@@ -184,7 +184,7 @@ test('the Reveal at 12%, 4% and 0% oil: the room stays dark, everything to read 
   await expect(page.getByTestId('votes-sheet')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('votes-sheet')).toHaveCount(0);
-  await page.locator('.tbl-note').click();
+  await page.getByTestId('note-btn').click();
   await expect(page.getByRole('dialog', { name: 'Note' })).toBeVisible();
   expect(await onTop(page, '.tbl-note-full')).toBe(true);
   await page.keyboard.press('Escape');
@@ -224,7 +224,7 @@ test('night vision only under 5% oil; the words, Recall, the Reveal text, rims, 
   }
   await open(page, 's=reveal-horror&oil=0&rs=8');
   for (const sel of ['[data-testid="next-card"]', '[data-testid="votes-btn"]', '[data-testid="standings"]']) expect(await filters(page, sel), `${sel} green in the Reveal`).toContain('sepia');
-  for (const sel of ['.tbl-rel', '.tbl-note', '.tbl-mean-two']) expect(await filters(page, sel), `${sel} untinted in the Reveal`).toBe('');
+  for (const sel of ['.tbl-rel', '.obs', '.tbl-mean-two']) expect(await filters(page, sel), `${sel} untinted in the Reveal`).toBe('');
   await open(page, 's=bombs-zero-oil&oil=0');
   expect(await filters(page, '[data-testid="falling-bomb"]')).toContain('sepia');
 });
@@ -244,6 +244,17 @@ test('watchers and the host reading: the ring is there at once and moves, the ma
   await expect(page.getByTestId('answer-rows')).toContainText('Bob');
   await open(page, 'reading=1&oil=30');
   await expect(page.getByTestId('timer-reading')).toBeVisible();
+});
+
+test('Observe stays fully lit and untinted in low light, at 0% and in night vision, in the question and the Reveal', async ({ page }) => {
+  await mockGlyphs(page);
+  for (const q of ['s=observe&w=0&oil=12', 's=observe&w=0&oil=3', 's=observe&w=0&oil=0', 's=reveal-horror&w=0&oil=0&rs=8']) {
+    await open(page, `${q}&edges=1,1,1,1`);
+    const obs = page.getByTestId('observe');
+    await expect(obs, q).toBeVisible();
+    expect(await onTop(page, '[data-testid="observe"] [data-observe-item]'), `${q}: lit`).toBe(true);
+    expect(await filters(page, '[data-testid="observe"]'), `${q}: untinted`).toBe('');
+  }
 });
 
 for (const size of VIEWPORTS) {

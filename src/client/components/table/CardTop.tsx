@@ -6,6 +6,9 @@ import { useSettings } from "@/lib/settings";
 import { wordOf, type RoomState } from "@/lib/room";
 import { RELATION_LABEL, WORDS, type Word } from "@/lib/words";
 import { generateLanguageMnemonic, type AiResult } from "@/lib/ai";
+import { useGlyphs } from "@/lib/glyphs";
+import { recordJournal } from "@/lib/journal";
+import { ObserveWriting } from "./ObserveWriting";
 
 const REL_ICON: Record<string, IconName> = { true: "link", false: "eliminate", partial: "swap" };
 
@@ -35,6 +38,15 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
   const fact = w.facts[0] ?? "";
 
   useEffect(() => { setMnemonicOut(null); setAiBusy(false); setNoteOpen(false); }, [state.round]);
+  // Every word seen in a Reveal goes into this device's Word Journal (menu > Journal).
+  useEffect(() => { if (reveal && w.form) recordJournal(w); }, [reveal, w.id, w.form]);
+  // Observe: bought in the question (never on a Recall card), free in the Reveal. Calm = No flash or reduce motion.
+  const isRecall = (state.recallIndices ?? []).includes((state.round ?? 0) - 1);
+  const observeOn = !reveal && !isRecall && !!me?.hints?.includes("observe");
+  const reduced = typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const calm = s.noFlash || reduced;
+  const glyphText = reveal ? (showZh ? (w.zhForm || w.form) : w.form) : (showZh ? w.zhForm : w.form);
+  const glyphs = useGlyphs(glyphText, observeOn || reveal);
 
   // The Hint is a paid clue; show its sentence once it has been taken.
   const aiPaid = !reveal && (aiRound === state.round || !!me?.hints?.includes("ai"));
@@ -69,7 +81,7 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
       text.length === 3 ? "1.48rem" :
       text.length === 2 ? "2.0rem" : "2.4rem";
     return (
-      <div className="tbl-word">
+      <div className={`tbl-word ${observeOn ? "has-observe" : ""}`}>
         <div className={`tbl-qcard ${hasProse ? "has-prose" : ""}`} data-testid="question-card">
           <div className="tbl-word-main">
             <span lang={showZh ? "zh-Hans" : "ja"} className={`tbl-word-text ${showZh ? "f-zh" : "f-ja"}`} style={{ fontSize: wordSize }}>{text}</span>
@@ -86,6 +98,7 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
           )}
           {finalCard && <span className="tbl-final"><Icon name="crown" size={16} /> x2</span>}
         </div>
+        {observeOn && <ObserveWriting word={text} glyphs={glyphs} calm={calm} className="is-question" />}
       </div>
     );
   }
@@ -123,9 +136,11 @@ export function CardTop({ state, meId, meName, aiRound = 0 }: { state: RoomState
           </div>
         </>
       )}
-      <button type="button" className="tbl-note" onClick={() => setNoteOpen(true)} aria-label="Open the full note">
-        <span>{fact}</span>
-      </button>
+      {/* Free in the Reveal: how the word is written. The full note (fun fact) opens from the Note button and lives in the Journal. */}
+      <div className="tbl-reveal-tools">
+        <ObserveWriting word={headForm} glyphs={glyphs} calm={calm} className="is-reveal" />
+        <KitButton testId="note-btn" icon="note" name="Note" description="The story behind this word" size={44} onClick={() => setNoteOpen(true)} />
+      </div>
       <Sheet open={noteOpen} onClose={() => setNoteOpen(false)} title="Note">
         <p className="tbl-note-full">{fact}</p>
         {mnemonicOut ? (

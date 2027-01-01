@@ -60,12 +60,14 @@ test('CardTop Reveal: one shared meaning for a true friend, JP and ZH side by si
   const t = WORDS.find((w) => w.relation === 'true')!;
   const one = card({ phase: 'reveal', word: t });
   assert.ok(one.includes('tbl-mean-one') && !one.includes('tbl-mean-two'));
-  assert.ok(one.includes('tbl-note'));
+  assert.ok(!one.includes('class="tbl-note"'), 'no truncated note bar: the note opens from the Note button');
+  assert.ok(one.includes('data-testid="note-btn"') && one.includes('aria-label="Note"'));
+  assert.ok(one.includes('data-testid="observe-fallback"') || one.includes('data-testid="observe"'), 'Observe is free in the Reveal');
   const f = word();
   const two = card({ phase: 'reveal', word: f });
   assert.ok(two.includes('tbl-mean-two') && !two.includes('tbl-mean-one'));
   assert.ok(two.includes('>JP<') && two.includes('>ZH<'));
-  assert.ok(two.includes(f.facts[0]!.replace(/"/g, '&quot;').replace(/'/g, '&#x27;').slice(0, 20)) || two.includes(f.facts[0]!.slice(0, 20)));
+  assert.ok(!two.includes(f.facts[0]!.slice(0, 20)), 'the note is not on the card any more: it opens from the Note button and lives in the Journal');
   assert.ok(card({ phase: 'reveal', word: { ...f, by: 'kumo' } }).includes('by @kumo'));
 });
 

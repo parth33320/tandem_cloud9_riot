@@ -131,7 +131,7 @@ test('guard, daily and hint helpers', () => {
   assert.equal(percent(1, 0), null);
   assert.equal(pointsFor([]), BASE_POINTS);
   assert.equal(pointsFor(['ai', 'ai']), BASE_POINTS - HINT_COST.ai, 'a clue is paid once');
-  assert.equal(pointsFor(['ai', 'category', 'eliminate']), 0, 'never negative');
+  assert.equal(pointsFor(['ai', 'observe', 'eliminate']), 0, 'never negative (20 + 30 + 60 >= 100)');
   assert.deepEqual([1, 2, 3, 4, 10].map(streakBonus), [0, 20, 40, 60, 60]);
   for (let c = 0; c < 4; c++) {
     const e = eliminated('ROOM', 3, c);

@@ -9,6 +9,12 @@ const PATHS = {
   shield: '<path d="M12 3l7 3v6c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z"/><path d="M9 12l2.2 2.2L15.2 10"/>',
   eliminate: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/>',
   category: '<path d="M3.5 12.5V4.5h8l9 9-8 8z"/><circle class="dot" cx="8" cy="9" r="1.4"/>',
+  // Observe: a writing brush over a stroke.
+  observe: '<path d="M4 20c3 0 5-1 6.5-2.5"/><path d="M10.5 17.5l-2-2 9-9a1.4 1.4 0 0 1 2 2z"/><path d="M15 9l2 2"/>',
+  // Note: a folded page with lines.
+  note: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 12h7M9 16h7"/>',
+  // Journal: a closed book with a ribbon.
+  journal: '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v16H6.5A1.5 1.5 0 0 0 5 20.5z"/><path d="M5 20.5A1.5 1.5 0 0 0 6.5 22H19v-3"/><path d="M14 3v7l2-1.5 2 1.5V3"/>',
   ai: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2.2h5.2c0-1 .4-1.7 1-2.2A6 6 0 0 0 12 3z"/><path d="M12 7.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z"/>',
   spin: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 3.5V8h-4.5"/><circle class="dot" cx="12" cy="12" r="1.4"/>',
   overclock: '<path d="M13.5 2.5L5 13.5h6l-1 8 8.5-11.5h-6z"/>',

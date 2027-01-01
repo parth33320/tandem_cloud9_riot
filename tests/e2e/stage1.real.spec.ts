@@ -101,7 +101,7 @@ for (const size of SIZES) {
           await noScroll(p);
           await expect(p.getByTestId('card-top')).toBeVisible();
           await expect(p.getByTestId('rank-strip')).toBeVisible();
-          for (const id of ['spin', 'overclock', 'eliminate', 'category', 'ai', 'bomb', 'shield']) {
+          for (const id of ['spin', 'overclock', 'eliminate', 'observe', 'ai', 'bomb', 'shield']) {
             const el = p.getByTestId(`ability-${id}`);
             await expect(el, `ability ${id}`).toBeInViewport();
           }

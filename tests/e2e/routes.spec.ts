@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { PHONES, expectControlRules, expectNoErrors, expectNoScroll, watchErrors } from './helpers/ui';
+import { PHONES, expectControlRules, expectNoErrors, expectNoScroll, mockGlyphs, watchErrors } from './helpers/ui';
 /**
  * The pages outside the table: Words (with Add a word and a word's page), Ranks, Rules, Log in and the Daily.
  * The app keeps its URL in memory (Reddit owns the page address), so every page is reached the way a player does:
@@ -107,6 +107,54 @@ test('Daily: play all five cards from the menu to the summary (the table layout 
   await expect(page.locator('[aria-label*="right"], [aria-label*="wrong"]').first()).toBeVisible({ timeout: 60_000 });
   expect(dialogs).toBe(0);
   expectNoErrors(errors);
+});
+
+for (const skin of ['parlor', 'horror'] as const) {
+  test(`Journal (${skin}): opens from the menu, lists the words seen with the full note and Observe, searches and filters`, async ({ page }) => {
+    await mockGlyphs(page);
+    await page.setViewportSize(PHONES[1]);
+    const errors = watchErrors(page);
+    await page.addInitScript((horror) => {
+      if (horror) localStorage.setItem('tandem-settings', JSON.stringify({ horrorMode: true }));
+      const w = (form: string, zhForm: string, relation: string, ja: string, zh: string, fact: string) => ({ id: form.length, form, zhForm, reading: 'tegami', pinyin: 'shouzhi', ja, zh, relation, fact, clues: ['She kept every _____ in a box.', 'We need another roll of _____.'], seenAt: 2, count: 2 });
+      localStorage.setItem('tandem-journal', JSON.stringify([
+        w('手紙', '手纸', 'false', 'letter', 'toilet paper', 'In ancient China, shouzhi referred to scrap paper for drafting notes, which later came to mean toilet paper.'),
+        { ...w('大学', '大学', 'true', 'university', 'university', 'Both languages use it for a university.'), reading: 'daigaku', pinyin: 'daxue' },
+      ]));
+    }, skin === 'horror');
+    await page.goto('/');
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Journal', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Word Journal' })).toBeVisible();
+    if (skin === 'horror') await expect(page.locator('html')).toHaveAttribute('data-skin', 'horror');
+    await expect(page.getByTestId('journal-entry')).toHaveCount(2);
+    await page.getByTestId('journal-entry').filter({ hasText: '手紙' }).getByRole('button').first().click();
+    const body = page.getByTestId('journal-body');
+    await expect(body).toContainText('scrap paper for drafting notes, which later came to mean toilet paper.', { useInnerText: true });
+    await expect(body).toContainText('She kept every _____ in a box.');
+    await expect(body.getByTestId('observe')).toBeVisible();
+    await expect(body.getByTestId('observe')).toContainText('thread');
+    await page.getByRole('button', { name: 'True friends' }).click();
+    await expect(page.getByTestId('journal-entry')).toHaveCount(1);
+    await expect(page.getByTestId('journal-entry')).toContainText('大学');
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Search the journal' }).fill('toilet');
+    await expect(page.getByTestId('journal-entry')).toHaveCount(1);
+    await page.getByRole('textbox', { name: 'Search the journal' }).fill('daigaku');
+    await expect(page.getByTestId('journal-entry')).toContainText('大学');
+    await expectControlRules(page);
+    expectNoErrors(errors);
+  });
+}
+
+test('Journal: empty on a new device, and a Reveal adds the word', async ({ page }) => {
+  await page.goto('/test-harness/table.html?s=reveal&w=0&rs=8');
+  await expect(page.getByTestId('note-btn')).toBeVisible();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tandem-journal') ?? '[]'));
+  expect(saved.map((e: { form: string }) => e.form)).toContain('手紙');
+  await page.evaluate(() => localStorage.clear());
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Journal', exact: true }).click();
+  await expect(page.getByTestId('journal-empty')).toBeVisible();
 });
 
 test('Rules: every section shows, and Back returns to the menu', async ({ page }) => {

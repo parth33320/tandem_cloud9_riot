@@ -172,6 +172,14 @@ their Shinjitai / Traditional / Simplified equivalents (手紙 = 手纸, 新聞 
 * The relation of a lexicon word (true, half or false friend) starts as a comparison of the two dictionaries' English
   meanings and is corrected by the hint step when the meanings turn out to be the same.
 
+* **Observe lifeline and glyphs:** `npx tsx scripts/import-glyphs.ts --dry-run --limit=50` to check, then without `--dry-run`.
+  It stores the parts and stroke order of every character the words use in the `glyphs` table (well under 1 MB for the
+  curated words), from KanjiVG and Make Me a Hanzi downloaded into `.cache/glyphs/`. Clients read it from
+  `GET /api/glyphs?chars=...` (12 characters at most, cached for a day). Without a database the panel shows a plain
+  character split.
+* **Word Journal** (menu > Journal): every word seen in a Reveal is kept on the device with both meanings, the full note,
+  the hint sentences and how it is written.
+
 Keep `DATABASE_URL` and `GEMINI_API_KEY` in the environment or `.env` only; never commit `.env` or `.cache/`.
 
 ---
@@ -188,5 +196,6 @@ Keep `DATABASE_URL` and `GEMINI_API_KEY` in the environment or `.env` only; neve
 Copyright (c) 2026 The Tandem authors. All rights reserved.
 
 The shared-word lexicon data comes from JMdict (the Electronic Dictionary Research and Development Group, EDRDG) and
-CC-CEDICT (MDBG), both under the Creative Commons Attribution-ShareAlike 4.0 licence. See `NOTICE`. The game code is not
+CC-CEDICT (MDBG), both under the Creative Commons Attribution-ShareAlike 4.0 licence. The glyph data comes from KanjiVG
+(Ulrich Apel, CC BY-SA 3.0) and Make Me a Hanzi (Shaunak Kishore; Arphic Public License and LGPL). See `NOTICE`. The game code is not
 covered by that licence; the imported word data in the database is.

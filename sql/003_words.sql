@@ -22,6 +22,15 @@ CREATE TABLE IF NOT EXISTS words (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (kanji, zh_form)
 );
+-- How each character is written, for the Observe lifeline and the Word Journal (scripts/import-glyphs.ts).
+-- components_json: { "label": "paper", "parts": [{ "ch": "糸", "label": "thread", "icon": "thread" }, ...] }
+-- strokes_json:    { "v": "0 0 109 109", "w": 3.2, "p": ["M..", ...] }  (one centerline path per stroke, in order)
+-- Only characters used by the words (and the 340 curated words) are stored: a few MB at most.
+CREATE TABLE IF NOT EXISTS glyphs (
+  ch              TEXT PRIMARY KEY,
+  components_json JSONB NOT NULL,
+  strokes_json    JSONB NOT NULL
+);
 -- Resumable hint enrichment: the next batch of false / half friends without sentences.
 CREATE INDEX IF NOT EXISTS idx_words_clues_todo
   ON words (relation, id)

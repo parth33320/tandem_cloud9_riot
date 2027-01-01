@@ -11,7 +11,7 @@
 The repository contains two codebases:
 
 1. **Primary App (`src/`, `sql/`, `scripts/`, `data/`, `tests/`)** — Hono server + React 19 / TanStack Router client with Devvit compatibility shim (`src/server/devvit-shim.ts`), Neon Postgres DAOs, deterministic rules engine, and Playwright E2E suite.
-2. **Legacy / Companion Web Stack (`web/`)** — Separate standalone `web/client/` and `web/server/` directory (including `web/server/speech.js` & `speech-policy.js`), not wired to the root `package.json` scripts.
+2. **Legacy / Companion Web Stack (`web/`)** — Removed. It was a separate standalone `web/client/` and `web/server/` copy that no script, config or `src/` file used (it is still in git history).
 
 ```text
 tandem_cloud9_riot-main/
@@ -136,7 +136,7 @@ Status legend: **Built** (implemented & wired end-to-end) · **Partial** (core l
 
 ### Phase E — Optional Polish (Cached Host Stingers & Legacy `web/` Cleanup)
 
-⬜ **PENDING:** Pre-generate short static MP3/OGG stingers (e.g., Card 10 outro, Blind Round whisper intro) if Edge TTS stays disabled inside Devvit. Archive or document the legacy `web/` folder.
+⬜ **PENDING:** Pre-generate short static MP3/OGG stingers (e.g., Card 10 outro, Blind Round whisper intro) if Edge TTS stays disabled inside Devvit. The legacy `web/` folder and the unused `public/assets/aistudio/` uploads have been removed.
 
 ---
 

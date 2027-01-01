@@ -54,6 +54,7 @@ const me: Record<string, Partial<Player>> = {
   heavy: { cursorHex: { type: "HEAVY_CURSOR", until: now + 60000 } },
   hint: { hints: ["ai"] },
   "hint-active": { hints: ["ai"] },
+  observe: { hints: ["observe"] },
   chosen: { choice: 1 },
   "dir-en": { dir: "en" },
   "reveal-horror": { choice: 1, gain: 0, streak: 0, fatePendingOwner: true },

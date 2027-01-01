@@ -1,4 +1,13 @@
 import { expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+/** Serve /api/glyphs from a small fixture (real KanjiVG / Make Me a Hanzi data for the first words): the tests have no database. */
+const GLYPHS = JSON.parse(readFileSync(new URL('../fixtures/glyphs.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+export async function mockGlyphs(page: Page) {
+  await page.route('**/api/glyphs**', (r) => {
+    const chars = [...(new URL(r.request().url()).searchParams.get('chars') ?? '')];
+    return r.fulfill({ json: { glyphs: Object.fromEntries(chars.filter((c) => GLYPHS[c]).map((c) => [c, GLYPHS[c]])), missing: chars.filter((c) => !GLYPHS[c]) } });
+  });
+}
 /** Shared UI rules for every Playwright UI spec (see AGENTS.md "Standing invariants"). */
 export const PHONES = [{ width: 390, height: 740 }, { width: 390, height: 660 }] as const;
 export const VIEWPORTS = [...PHONES, { width: 844, height: 390 }, { width: 1440, height: 900 }] as const;

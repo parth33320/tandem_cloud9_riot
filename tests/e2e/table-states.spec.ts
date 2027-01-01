@@ -1,3 +1,4 @@
+import { mockGlyphs } from './helpers/ui';
 import { test, expect, type Page } from '@playwright/test';
 
 /**
@@ -24,7 +25,7 @@ test('Recall: word tiles replace the rows in two rows, lifelines are greyed with
   const ys = new Set<number>();
   for (let i = 0; i < 10; i++) ys.add(Math.round((await tiles.nth(i).boundingBox())!.y));
   expect(ys.size, 'tiles sit in at most two rows').toBeLessThanOrEqual(2);
-  for (const id of ['eliminate', 'category', 'ai']) await expect(page.getByTestId(`ability-${id}`)).toHaveAttribute('aria-disabled', 'true');
+  for (const id of ['eliminate', 'observe', 'ai']) await expect(page.getByTestId(`ability-${id}`)).toHaveAttribute('aria-disabled', 'true');
   await page.getByTestId('ability-eliminate').click({ force: true }); // a greyed button still explains itself when tapped
   await expect(page.locator('.kb-tip')).toContainText('Not on recall cards');
   await expect(page.getByRole('button', { name: 'Double down' })).toBeVisible();
@@ -289,6 +290,84 @@ test('Game Director: BOUNTY tag on #1 and a KNOWLEDGE badge, in words, with no s
     for (const el of await page.locator('button').all()) { const b = await el.boundingBox(); if (b) expect(b.height).toBeGreaterThanOrEqual(43.5); }
   }
 });
+test('Observe replaces Category: bought, it opens one row beside the card that never covers the card, the answers or bombs, and never scrolls', async ({ page }) => {
+  await mockGlyphs(page);
+  for (const h of [740, 660]) {
+    await page.setViewportSize({ width: 390, height: h });
+    await open(page, 'normal', '&w=0');
+    await expect(page.getByTestId('ability-category')).toHaveCount(0);
+    const buy = page.getByTestId('ability-observe');
+    await expect(buy).toHaveAttribute('aria-label', 'Observe');
+    await expect(buy).toContainText('-30');
+    await buy.click();
+    expect((await page.evaluate(() => (window as any).__calls)).some((c: unknown[]) => c[0] === 'hint' && c[1] === 'observe')).toBe(true);
+    await open(page, 'observe', '&w=0');
+    const obs = page.getByTestId('observe');
+    await expect(obs).toBeVisible();
+    await expect(obs.locator('[data-observe-item]')).toHaveCount(4);
+    await expect(obs).toContainText('thread');
+    const card = (await page.getByTestId('question-card').boundingBox())!, panel = (await obs.boundingBox())!, top = (await page.getByTestId('card-top').boundingBox())!, rows = (await page.getByTestId('answer-rows').boundingBox())!;
+    expect(panel.x >= card.x + card.width - 1 || panel.y >= card.y + card.height - 1, 'beside the card, not over it').toBe(true);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(top.x + top.width + 1);
+    expect(panel.y + panel.height, 'above the answers').toBeLessThanOrEqual(rows.y + 1);
+    expect(panel.x).toBeGreaterThanOrEqual(top.x - 1);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+    for (const el of await obs.locator('button').all()) { const b = (await el.boundingBox())!; expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(43.5); }
+  }
+  // not on a Recall card
+  await open(page, 'recall-choice', '&w=0');
+  await expect(page.getByTestId('observe')).toHaveCount(0);
+});
+test('Observe cycles through the characters and parts, a tap stops on one and a second tap goes on, in the question and the Reveal', async ({ page }) => {
+  await mockGlyphs(page);
+  for (const scene of ['observe', 'reveal']) {
+    await open(page, scene, '&w=0&rs=8');
+    const items = page.getByTestId('observe').locator('[data-observe-item]');
+    await expect(items.first()).toHaveAttribute('data-active', 'true');
+    await expect(items.nth(1), `${scene}: the highlight moves on`).toHaveAttribute('data-active', 'true', { timeout: 2500 });
+    await items.nth(2).click();
+    await expect(items.nth(2)).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForTimeout(1600);
+    await expect(items.nth(2), `${scene}: paused`).toHaveAttribute('data-active', 'true');
+    await items.nth(2).click();
+    await expect(items.nth(2)).toHaveAttribute('aria-pressed', 'false');
+    await expect(items.nth(3), `${scene}: goes on`).toHaveAttribute('data-active', 'true', { timeout: 2500 });
+  }
+});
+test('No flash or reduce motion: Observe stands still with a border on one tile and finished strokes', async ({ page }) => {
+  await mockGlyphs(page);
+  await page.addInitScript(() => localStorage.setItem('tandem-settings', JSON.stringify({ noFlash: true })));
+  await open(page, 'observe', '&w=0');
+  const obs = page.getByTestId('observe');
+  await expect(obs).toHaveClass(/is-calm/);
+  await page.waitForTimeout(1600);
+  await expect(obs.locator('[data-observe-item]').first()).toHaveAttribute('data-active', 'true');
+  expect(await obs.locator('.obs-item').first().evaluate((e) => getComputedStyle(e).animationName)).toBe('none');
+  expect(await obs.locator('.obs-stroke').first().evaluate((e) => getComputedStyle(e).strokeDashoffset)).toBe('0px');
+});
+test('The Reveal: no truncated note bar, a Note button opens the full note, Observe is free; the Overclock badge has no emoji', async ({ page }) => {
+  await mockGlyphs(page);
+  for (const h of [740, 660]) {
+    await page.setViewportSize({ width: 390, height: h });
+    await open(page, 'reveal', '&w=0&rs=8');
+    await expect(page.locator('.tbl-note')).toHaveCount(0);
+    await expect(page.getByTestId('observe')).toBeVisible();
+    await page.getByTestId('note-btn').click();
+    await expect(page.getByRole('dialog', { name: 'Note' })).toContainText(/ancient China.{40,}/);
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+    // the meanings are not cut to two lines
+    expect(await page.locator('.tbl-reveal .tbl-meaning').first().evaluate((e) => getComputedStyle(e).webkitLineClamp)).toMatch(/none|unset/);
+  }
+  await open(page, 'normal');
+  await page.evaluate(() => (window as any).__patch((s: any) => ({ players: s.players.map((p: any) => (p.id === 'me' ? { ...p, slotLockedCard: true } : p)) })));
+  await expect(page.getByTestId('ability-overclock')).toContainText('100% HOT');
+  await page.evaluate(() => (window as any).__patch((s: any) => ({ players: s.players.map((p: any) => (p.id === 'me' ? { ...p, slotLockedCard: false, breakdownRoundsLeft: 2 } : p)) })));
+  await expect(page.getByTestId('ability-overclock')).toContainText('2 BRK');
+  expect(/\p{Extended_Pictographic}/u.test(await page.getByTestId('ability-rail').innerText())).toBe(false);
+  // the status row drops the default "average" chip
+  await expect(page.getByTestId('status-row')).not.toContainText('average');
+});
 test('the Hint reads its sentence from the word pool: the Japanese meaning for a Japanese card, the Chinese one for a Chinese card', async ({ page }) => {
   await page.route(/generativelanguage|\/api\/ai\//, (r) => { throw new Error('the Hint must not call an AI service: ' + r.request().url()); });
   await open(page, 'hint', '&w=0');
@@ -344,9 +423,9 @@ test('every button explains itself on hover and keyboard focus; top bar tips ope
   await page.mouse.move(5, 600);
   await expect(page.locator('.kb-tip')).toHaveCount(0);
   // keyboard focus
-  await page.getByTestId('ability-category').focus();
+  await page.getByTestId('ability-observe').focus();
   await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
-  await expect(page.locator('.kb-tip')).toContainText('Category');
+  await expect(page.locator('.kb-tip')).toContainText('Observe');
   // answer rows show their own text and no hover tip (blur first: keyboard focus keeps its tip)
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.getByTestId('answer-row-0').hover();

@@ -20,3 +20,22 @@ and each pair was labelled as a true, half or false friend. The derived word dat
 included in this repository.
 
 License text: https://creativecommons.org/licenses/by-sa/4.0/
+
+The character glyph data (parts and stroke order) that scripts/import-glyphs.ts builds in the Neon `glyphs` table,
+shown by the Observe lifeline and the Word Journal, is derived from:
+
+3. KanjiVG
+   Copyright (C) 2009-2026 Ulrich Apel and the KanjiVG contributors.
+   Licensed under the Creative Commons Attribution-ShareAlike 3.0 Unported License (CC BY-SA 3.0).
+   https://kanjivg.tagaini.net  —  https://creativecommons.org/licenses/by-sa/3.0/
+
+4. Make Me a Hanzi
+   Copyright (C) 2016 Shaunak Kishore.
+   graphics.txt: derived from fonts by Arphic Technology, under the Arphic Public License.
+   dictionary.txt: GNU Lesser General Public License (LGPL).
+   https://github.com/skishore/makemeahanzi
+
+Changes made: only characters used by the game's words are kept; stroke paths (KanjiVG) and stroke medians
+(Make Me a Hanzi, converted to screen coordinates) are stored per character with its top-level parts and a short
+English label taken from the Make Me a Hanzi dictionary. The source files are downloaded at import time into
+.cache/glyphs/ and are not included in this repository.

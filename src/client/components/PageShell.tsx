@@ -10,6 +10,7 @@ const LINKS = [
   { to: "/words", label: "Words" },
   { to: "/leaderboard", label: "Ranks" },
   { to: "/how-to-play", label: "Rules" },
+  { to: "/journal", label: "Journal" },
 ] as const;
 
 /** Minimal three-zone top navigation bar shared by every page except an active room. */
