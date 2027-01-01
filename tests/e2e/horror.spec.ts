@@ -83,21 +83,31 @@ test('layers: the breaches (45) are above the card, the lantern ring (50) is abo
   const z = (sel: string) => page.locator(sel).first().evaluate((e) => Number(getComputedStyle(e).zIndex));
   expect(await z('.hz-edges')).toBe(45);
   expect(await z('[data-testid="catch-ring"]')).toBe(50);
-  await hz(page, { scareKey: 3, scareInMs: 0 });
-  await expect(page.getByTestId('hz-scare')).toBeVisible();
-  expect(await z('[data-testid="hz-scare"]')).toBe(95);
-  // the photo fills the whole screen (check layout box height since the rush-at-camera transform starts scaled back)
-  const img = page.locator('.hz-scare-face');
-  await expect(img).toHaveCSS('object-fit', 'cover');
-  const h = await img.evaluate((e) => (e as HTMLElement).offsetHeight);
-  const vp = page.viewportSize()!;
-  expect(h).toBeGreaterThanOrEqual(vp.height - 1);
-  expect(await img.evaluate((e) => e.getAttribute('data-art'))).toBe('monster-jumpscare');
-  // it is in front of the word, and taps still pass through to the answers
   const word = (await page.locator('.tbl-word-text').boundingBox())!;
-  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.className ?? '', [word.x + word.width / 2, word.y + word.height / 2]);
-  expect(String(hit)).not.toContain('hz-scare');
-  await expect(page.getByTestId('hz-scare')).toHaveCSS('pointer-events', 'none');
+  // one snapshot while the scare is on screen (it is short, so separate checks can miss it on a busy machine)
+  await hz(page, { scareKey: 3, scareInMs: 0 });
+  const snap = await (await page.waitForFunction(([x, y]) => {
+    const s = document.querySelector('[data-testid="hz-scare"]') as HTMLElement | null;
+    if (!s) return null;
+    const face = s.querySelector('.hz-scare-face') as HTMLElement | null;
+    const img = s.querySelector('img[data-art="monster-jumpscare"]') as HTMLElement | null;
+    return {
+      z: Number(getComputedStyle(s).zIndex), pe: getComputedStyle(s).pointerEvents,
+      faceH: face?.offsetHeight ?? 0, vh: innerHeight,
+      fit: img ? getComputedStyle(img).objectFit : null, filter: img ? getComputedStyle(img).filter : '',
+      hit: String(document.elementFromPoint(x!, y!)?.className ?? ''),
+    };
+  }, [word.x + word.width / 2, word.y + word.height / 2], { timeout: 5000, polling: 'raf' })).jsonValue();
+  expect(snap.z).toBe(95);
+  // the stage fills the whole screen (layout box, since the rush-at-camera transform starts scaled back)
+  expect(snap.faceH).toBeGreaterThanOrEqual(snap.vh - 1);
+  // the monster is a backgroundless photo cutout (no square box), never blurred
+  expect(snap.fit).toBe('contain');
+  expect(snap.filter).toContain('hz-cutout');
+  expect(snap.filter).not.toContain('blur');
+  // it is in front of the word, and taps still pass through to the answers
+  expect(snap.hit).not.toContain('hz-scare');
+  expect(snap.pe).toBe('none');
 });
 
 test('the lantern is a drawn object and its light circle shrinks as the oil drops', async ({ page }) => {
@@ -244,7 +254,8 @@ test('a lunge bursts out of its breach and the face flinches; its jumpscare is o
   await expect(page.getByTestId('hz-corner').locator('svg')).toHaveAttribute('data-mood', 'flinch');
   await expect(page.getByTestId('hz-scare'), 'the scare is not instant').toHaveCount(0);
   await expect.poll(() => counter(page, '__tandemEscalations'), { timeout: 3000 }).toBeGreaterThanOrEqual(1);
-  await expect(page.getByTestId('hz-scare')).toBeVisible({ timeout: 3000 });
+  // the scare is on screen for about half a second, so poll every frame instead of the default back-off
+  await page.waitForFunction(() => !!document.querySelector('[data-testid="hz-scare"]'), undefined, { timeout: 6000, polling: 'raf' });
   expect(await counter(page, '__tandemJumpscares')).toBeGreaterThanOrEqual(1);
   await expect(page.getByTestId('hz-scare')).toHaveCount(0, { timeout: 4000 });
 });

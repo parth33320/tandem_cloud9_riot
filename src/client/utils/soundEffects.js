@@ -428,24 +428,40 @@ export function playHorrorThunder(intensity = 1) {
   hiss(a, panned(a, 0.75, null, 0.7), t + 0.32, 3.6, { type: "lowpass", from: 230, to: 36, gain: 0.48 * k, attack: 0.28, color: "brown" });
   osc(a, getHorrorBus(a).dry, t + 0.1, 2.2, 46, { gain: 0.26 * k, to: 26, attack: 0.15 });
 }
-/** A serious, chilling distant predator howl with dark sub-octave resonance and cold wind decay. */
+/**
+ * A distant, hollow, wind-torn predator call. Nothing here is a pitched oscillator (no vibrato, no cartoon wolf):
+ * it is breath and wind. Pink noise passes through three moving vowel formants that rise and fall like a throat,
+ * a brown-noise breath wobbles under it, a thin tear of high wind rides on top and a room-sized low resonance rings
+ * out after. Length, pitch drift and the fall-off differ every time.
+ */
 function wolfHowl(a, dest, t) {
-  const f = a.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 480; f.Q.value = 5.5; f.connect(dest);
-  const o = a.createOscillator(); const o2 = a.createOscillator(); const sub = a.createOscillator();
-  const vib = a.createOscillator(); const vg = a.createGain();
-  const g = a.createGain(); const sg = a.createGain();
-  o.type = "sawtooth"; o2.type = "sine"; o2.detune.value = 7; sub.type = "sine";
-  vib.frequency.value = 4.6; vg.gain.value = 11;
-  vib.connect(vg); vg.connect(o.frequency); vg.connect(o2.frequency);
-  o.frequency.setValueAtTime(195, t); o.frequency.exponentialRampToValueAtTime(340, t + 1.0); o.frequency.exponentialRampToValueAtTime(270, t + 2.4); o.frequency.exponentialRampToValueAtTime(155, t + 3.6);
-  o2.frequency.setValueAtTime(199, t); o2.frequency.exponentialRampToValueAtTime(346, t + 1.0); o2.frequency.exponentialRampToValueAtTime(275, t + 2.4); o2.frequency.exponentialRampToValueAtTime(159, t + 3.6);
-  sub.frequency.setValueAtTime(98, t); sub.frequency.exponentialRampToValueAtTime(170, t + 1.0); sub.frequency.exponentialRampToValueAtTime(135, t + 2.4); sub.frequency.exponentialRampToValueAtTime(78, t + 3.6);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.085, t + 0.55); g.gain.setValueAtTime(0.075, t + 2.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 3.7);
-  sg.gain.setValueAtTime(0.0001, t); sg.gain.exponentialRampToValueAtTime(0.06, t + 0.65); sg.gain.exponentialRampToValueAtTime(0.0001, t + 3.7);
-  o.connect(g); o2.connect(g); g.connect(f); sub.connect(sg).connect(f);
-  hiss(a, f, t, 3.7, { type: "bandpass", from: 260, to: 820, q: 7.5, gain: 0.14, attack: 0.4, color: "brown" });
-  o.start(t); o2.start(t); sub.start(t); vib.start(t);
-  o.stop(t + 3.8); o2.stop(t + 3.8); sub.stop(t + 3.8); vib.stop(t + 3.8);
+  const dur = 3.4 + Math.random() * 1.8;
+  const drift = 0.84 + Math.random() * 0.36;
+  const out = a.createBiquadFilter(); out.type = "lowpass"; out.frequency.value = 2100; out.Q.value = 0.8; out.connect(dest);
+  const rise = 0.5 + Math.random() * 0.12;
+  // three vowel formants: low "oo", mid "aw", upper "ee" air. Each glides up through the call, then falls away.
+  [[300, 470, 330, 3.5, 0.15], [680, 960, 640, 5.5, 0.12], [1450, 1850, 1250, 7.5, 0.06]].forEach(([f0, f1, f2, q, g], i) => {
+    const wob = 1 + (Math.random() - 0.5) * 0.14;
+    hiss(a, out, t, dur * rise, { type: "bandpass", from: f0 * drift * wob, to: f1 * drift * wob, q, gain: g, attack: 0.55 + i * 0.05, color: "pink" });
+    hiss(a, out, t + dur * rise - 0.05, dur * (1 - rise) + 0.05, { type: "bandpass", from: f1 * drift * wob, to: f2 * drift * wob, q, gain: g * 0.9, attack: 0.05, color: "pink" });
+  });
+  // the breath: brown noise whose level wobbles slowly (a throat, not a synth)
+  const breath = a.createBufferSource(); breath.buffer = noiseBuffer(a, dur + 0.1, "brown");
+  const bf = a.createBiquadFilter(); bf.type = "lowpass"; bf.frequency.value = 340; bf.Q.value = 2.2;
+  const bg = a.createGain(); bg.gain.setValueAtTime(0.0001, t);
+  for (let k = 0; k <= 8; k++) bg.gain.linearRampToValueAtTime(0.0001 + (0.13 + Math.random() * 0.1) * Math.sin(Math.PI * (k / 8)), t + (dur * k) / 8);
+  breath.connect(bf).connect(bg).connect(out); breath.start(t); breath.stop(t + dur + 0.1);
+  // thin tears of cold wind high up
+  hiss(a, out, t + dur * 0.15, dur * 0.7, { type: "bandpass", from: 2600 * drift, to: 1500 * drift, q: 11, gain: 0.025, attack: 0.9, color: "white" });
+  // the room: a low resonance that rings after the call is gone
+  hiss(a, out, t + dur * 0.3, dur + 1.2, { type: "lowpass", from: 150 * drift, to: 55, q: 9, gain: 0.12, attack: 1.0, color: "brown" });
+}
+/** One distant howl on its own, panned (-1 left to 1 right). The ambience calls it now and then. */
+export function playHorrorHowl(pan = 0) {
+  const ctx = audio();
+  if (!ctx || muted) return;
+  count("__tandemHowls");
+  wolfHowl(ctx, panned(ctx, pan, null, 0.7), ctx.currentTime);
 }
 /** Whispers: airy pink-noise vowel bursts right beside one ear. */
 function whispers(a, dest, t, rnd) {
@@ -622,23 +638,24 @@ export function playHorrorEscalation(variant = -1, level = 1) {
     osc(a, out, t, 2.05, 987, { type: "sine", gain: 0.045, to: 1850, attack: 1.65 });
   }
 }
-/**
- * Cinema horror jumpscare (NO 8-bit square waves!):
- * brief inhale + chest-punch sub drop + saturated dissonant brass cluster + dual-formant vocal/metal shriek + hall reverb slam.
- * Subtle per-scare pitch/timbre drift keeps repeated scares unsettling instead of identical.
- */
-export function playJumpscare() {
-  const a = audio();
-  if (!a || muted) return;
-  count("__tandemJumpscares");
-  const bus = getHorrorBus(a);
-  const t = a.currentTime;
-  const shift = 0.92 + Math.random() * 0.18;
-  const hit = a.createGain(); hit.gain.value = 1.0;
-  hit.connect(bus.dry);
-  const send = a.createGain(); send.gain.value = 0.92;
-  hit.connect(send).connect(bus.wet);
-
+/** The five jumpscare archetypes. Each builds one hit into `hit` (a gain feeding the dry bus and the hall reverb). */
+const SCARE_COUNT = 5;
+/** Which archetype plays next: random, but never the same one twice in a row. */
+export function pickScareVariant(last = -1, rng = Math.random) {
+  let v = Math.floor(rng() * SCARE_COUNT);
+  if (v === last) v = (v + 1 + Math.floor(rng() * (SCARE_COUNT - 1))) % SCARE_COUNT;
+  return v;
+}
+const rr = (min, max) => min + Math.random() * (max - min);
+function saturate(a, bus, dest, lpFrom = 4400, lpTo = 320, lpDur = 1.2, t = a.currentTime) {
+  const shaper = a.createWaveShaper(); shaper.curve = bus.curve; shaper.oversample = "2x";
+  const lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 4.4;
+  lp.frequency.setValueAtTime(lpFrom, t); lp.frequency.exponentialRampToValueAtTime(lpTo, t + lpDur);
+  shaper.connect(lp).connect(dest);
+  return shaper;
+}
+// 0: sub-bass slam + tearing shriek (the original cinema hit)
+function scareSlamShriek(a, bus, hit, t, shift) {
   // 0) Micro-gasp / reverse-like air pull right into the impact
   hiss(a, hit, t, 0.09, { type: "bandpass", from: 420 * shift, to: 1850 * shift, q: 3.0, gain: 0.28, attack: 0.075, color: "pink" });
 
@@ -683,6 +700,100 @@ export function playJumpscare() {
     osc(a, dest, t + offset, 0.18, 92 - idx * 6, { gain: vol, to: 28, attack: 0.004 });
     hiss(a, dest, t + offset, 0.09, { type: "bandpass", from: 260, to: 90, q: 1.8, gain: vol * 0.55, attack: 0.003, color: "brown" });
   });
+
+}
+// 1: dissonant bowed brass stab + a gasp
+function scareBrassGasp(a, bus, hit, t, shift) {
+  const root = rr(104, 150) * shift;
+  hiss(a, hit, t, 0.28, { type: "bandpass", from: 380, to: 1500, q: 3.4, gain: 0.34, attack: 0.24, color: "pink" }); // the gasp
+  const sh = saturate(a, bus, hit, rr(3000, 5200), rr(280, 520), rr(1.1, 1.7), t + 0.22);
+  // a cluster of minor seconds and a tritone, bowed in hard and bending down
+  [1, 1.0595, 1.4142, 1.4983, 2.0, 2.1189, 2.8284].forEach((r, i) => {
+    osc(a, sh, t + 0.22, 1.5, root * r, { type: "sawtooth", gain: 0.11, to: root * r * rr(0.93, 0.99), attack: 0.03, detune: rr(-16, 16) });
+    if (i % 2) osc(a, sh, t + 0.22, 1.3, root * r * 2.003, { type: "sawtooth", gain: 0.04, attack: 0.05, detune: rr(-12, 12) });
+  });
+  osc(a, hit, t + 0.22, 0.5, 78 * shift, { gain: 0.62, to: 28, attack: 0.004 });
+  hiss(a, hit, t + 0.22, 0.2, { type: "bandpass", from: 3200, to: 900, q: 2, gain: 0.2, attack: 0.002, color: "white" });
+}
+// 2: reversed inhale rushing in, then a rattling metallic crunch
+function scareMetalCrunch(a, bus, hit, t, shift) {
+  hiss(a, hit, t, 0.42, { type: "bandpass", from: 1900 * shift, to: 520 * shift, q: 3.8, gain: 0.4, attack: 0.4, color: "pink" }); // the inhale, backwards
+  const at = t + 0.4;
+  osc(a, hit, at, 0.6, rr(88, 118) * shift, { gain: 0.78, to: 24, attack: 0.002 });
+  // grains of metal: fast clinks at random pitches and pans
+  for (let i = 0; i < 12; i++) {
+    const d = panned(a, rr(-0.8, 0.8), hit, 0.45);
+    fmMetal(a, d, at + i * rr(0.018, 0.05), rr(0.08, 0.3), rr(520, 2400) * shift, { ratio: rr(2.4, 3.9), index: rr(300, 900), gain: rr(0.07, 0.17) });
+    hiss(a, d, at + i * 0.03, 0.05, { type: "highpass", from: 3200, to: 2000, gain: 0.16, attack: 0.001, color: "white" });
+  }
+  fmMetal(a, hit, at, 1.4, 360 * shift, { ratio: 2.76, index: 640, gain: 0.2 });
+}
+// 3: a cluster of screaming voices (moving formants) over a racing heartbeat
+function scareScreamHeart(a, bus, hit, t, shift) {
+  const sh = saturate(a, bus, hit, 5200, 1500, 1.0, t);
+  for (let v = 0; v < 5; v++) {
+    const pitch = rr(0.8, 1.35) * shift, st = t + v * rr(0.01, 0.05);
+    const src = a.createBufferSource(); src.buffer = noiseBuffer(a, 1.2, "white");
+    const g = a.createGain(); g.gain.setValueAtTime(0.0001, st); g.gain.exponentialRampToValueAtTime(rr(0.22, 0.34), st + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, st + rr(0.8, 1.1));
+    // "aaah" to "eeee": the first two formants slide as the scream tightens
+    [[720, 1250, 8], [1220, 2350, 9], [2700, 3300, 10]].forEach(([f0, f1, q]) => {
+      const f = a.createBiquadFilter(); f.type = "bandpass"; f.Q.value = q;
+      f.frequency.setValueAtTime(f0 * pitch, st); f.frequency.exponentialRampToValueAtTime(f1 * pitch, st + 0.35); f.frequency.exponentialRampToValueAtTime(f0 * pitch * 0.9, st + 1.0);
+      src.connect(f).connect(g);
+    });
+    g.connect(panned(a, rr(-0.7, 0.7), sh, 0.3));
+    src.start(st); src.stop(st + 1.25);
+  }
+  osc(a, hit, t, 0.5, 96 * shift, { gain: 0.7, to: 26, attack: 0.003 });
+  // the heartbeat races and then stops dead
+  let at = t + 0.2, gap = 0.2;
+  for (let i = 0; i < 9; i++) {
+    osc(a, hit, at, 0.12, 64, { gain: 0.46, to: 32, attack: 0.004 });
+    osc(a, hit, at + gap * 0.42, 0.1, 52, { gain: 0.32, to: 28, attack: 0.004 });
+    at += gap; gap = Math.max(0.1, gap * 0.9);
+  }
+}
+// 4: a low industrial horn dropping, with a burst of crackling static
+function scareHornStatic(a, bus, hit, t, shift) {
+  const sh = saturate(a, bus, hit, 1500, 240, 1.4, t);
+  [[1, -9], [1.012, 8], [2.004, -5], [0.5, 4]].forEach(([r, d]) => {
+    osc(a, sh, t, 1.5, 82 * r * shift, { type: "sawtooth", gain: 0.2, to: 38 * r * shift, attack: 0.03, detune: d });
+  });
+  osc(a, hit, t, 0.7, 70 * shift, { gain: 0.8, to: 22, attack: 0.003 });
+  // static: white noise whose level is re-rolled every 12 ms (crackle), pan flickering side to side
+  const n = a.createBufferSource(); n.buffer = noiseBuffer(a, 0.8, "white");
+  const bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = rr(1800, 3200); bp.Q.value = 0.9;
+  const cg = a.createGain(); cg.gain.setValueAtTime(0.0001, t);
+  for (let k = 0; k < 60; k++) cg.gain.setValueAtTime(Math.random() < 0.28 ? 0.0001 : rr(0.1, 0.5), t + 0.04 + k * 0.012);
+  cg.gain.setValueAtTime(0.0001, t + 0.8);
+  n.connect(bp).connect(cg).connect(panned(a, rr(-0.8, 0.8), hit, 0.3));
+  n.start(t); n.stop(t + 0.82);
+  osc(a, hit, t + 0.05, 0.6, rr(2400, 3600), { type: "sine", gain: 0.05, to: 1500, attack: 0.02 }); // a thin whine
+}
+const SCARES = [scareSlamShriek, scareBrassGasp, scareMetalCrunch, scareScreamHeart, scareHornStatic];
+let lastScare = -1;
+
+/**
+ * Cinema horror jumpscare (no 8-bit square waves). Five different archetypes (a slam and a shriek, a brass stab and a
+ * gasp, a reversed inhale and a metal crunch, screaming voices over a racing heartbeat, an industrial horn and static),
+ * never the same one twice in a row, each with its own random pitch shift, timing, filter sweep and stereo pan.
+ * Every scare ends in the same Alien: Isolation style tension tail. `variant` forces one (tests only).
+ */
+export function playJumpscare(variant = -1) {
+  const a = audio();
+  if (!a || muted) return;
+  count("__tandemJumpscares");
+  const bus = getHorrorBus(a);
+  const t = a.currentTime + rr(0, 0.04);
+  const shift = 0.92 + Math.random() * 0.18;
+  const v = variant >= 0 ? variant % SCARE_COUNT : pickScareVariant(lastScare);
+  lastScare = v;
+  if (typeof window !== "undefined") { window.__tandemScareVariant = v; (window.__tandemScareVariants = window.__tandemScareVariants || []).push(v); }
+  const hit = a.createGain(); hit.gain.value = 1.0;
+  hit.connect(bus.dry);
+  const send = a.createGain(); send.gain.value = 0.92;
+  hit.connect(send).connect(bus.wet);
+  SCARES[v](a, bus, hit, t, shift);
 
   // 6) Alien: Isolation–style lingering tension aftermath (~6.8 s):
   //    low -> false-alarm secondary swell ("is another one coming?") -> slow anxious die-down

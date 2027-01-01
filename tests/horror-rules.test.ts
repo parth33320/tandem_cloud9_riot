@@ -221,7 +221,7 @@ test('balance: ignoring the monster always hurts more than an empty check, and s
   assert.ok(strong!.blackoutsPerGame < average!.blackoutsPerGame);
 });
 
-test('lantern resets to 100 baseline only when the next card starts, and assembly Recall scores via assembledWord', () => {
+test('the next card keeps the lantern oil (no reset) and clears the blackout; assembly Recall scores via assembledWord', () => {
   const a = seat('a', { lanternPct: 18, horrorBlackoutUntil: Date.now() + 1000 });
   const r = room([a], { lanternPct: 18, round: 1, queue: {}, seenIds: [], revealVotes: {}, recallIndices: [0], recallKind: 'assembly' });
   r.content = { word: { form: '手紙' } };
@@ -229,7 +229,34 @@ test('lantern resets to 100 baseline only when the next card starts, and assembl
   a.choice = -1;
   assert.equal(isAnswerRight(r, a), true);
   startRound(r, 2, 0, [...WORDS]);
-  assert.equal(a.lanternPct, 100);
+  assert.equal(a.lanternPct, 18, 'the oil carries over');
   assert.equal(a.horrorBlackoutUntil, undefined);
+  assert.equal(r.lanternPct, 18);
+});
+
+test('persistent oil: it starts at 100 on Round 1 only, then carries from card to card (and through the Reveal) until a catch gives 15 back', () => {
+  const a = seat('a', { lanternPct: undefined });
+  const r = room([a], { phase: 'reveal', round: 0, queue: {}, seenIds: [], recallIndices: [], total: 10, revealVotes: {}, bombs: [] });
+  startRound(r, 1, 0, WORDS);
+  assert.equal(a.lanternPct, 100, 'a new game starts full');
   assert.equal(r.lanternPct, 100);
+  hzEvent(r, a, 'EMPTY_EDGE_TAP');
+  hzEvent(r, a, 'LUNGE');
+  assert.equal(a.lanternPct, 75, 'a miss (-5) and a lunge (-20)');
+  r.phase = 'reveal';
+  horrorTick(r);
+  assert.equal(a.lanternPct, 75, 'the Reveal changes nothing');
+  startRound(r, 2, 0, WORDS);
+  assert.equal(a.lanternPct, 75, 'card 2 carries the oil over');
+  assert.equal(r.lanternPct, 75);
+  r.reading = false; // the host has finished reading: the clock is running
+  a.hz.monster = { edge: 'left', slot: 0, at: Date.now(), linger: 8000 };
+  a.hz.edges.left = 1;
+  assert.equal(horrorCheck(r, a, 'left', Date.now(), 0), 'caught');
+  assert.equal(a.lanternPct, 90, 'a catch gives 15 back');
+  startRound(r, 3, 0, WORDS);
+  assert.equal(a.lanternPct, 90);
+  // a rematch begins again at Round 1: full oil
+  startRound(r, 1, 0, WORDS);
+  assert.equal(a.lanternPct, 100);
 });

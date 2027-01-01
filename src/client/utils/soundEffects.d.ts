@@ -19,7 +19,8 @@ export declare function playHeartbeat(): void;
 export declare function startHorrorAmbience(seed?: number, getOil?: () => number): void;
 export declare function stopHorrorAmbience(): void;
 export declare function playHorrorRise(): void;
-export declare function playJumpscare(): void;
+export declare function playJumpscare(variant?: number): void;
+export declare function pickScareVariant(last?: number, rng?: () => number): number;
 export declare function playHorrorBanished(edge?: HorrorEdge): void;
 export declare function playHorrorCaught(): void;
 export declare function playHorrorSpotted(): void;
@@ -32,3 +33,4 @@ export declare function playHostGlitchPop(pan?: number): void;
 export declare function playOverheatSizzle(): void;
 
 
+export declare function playHorrorHowl(pan?: number): void;

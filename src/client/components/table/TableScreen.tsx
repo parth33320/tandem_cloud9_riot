@@ -121,6 +121,7 @@ export function TableScreen(props: TableProps) {
           </div>
         </header>
 
+        {state.killer?.active && <KillerBanner killer={state.killer} meId={meId} players={state.players} calm={h.calm} />}
         <RankStrip state={state} meId={meId} ranked={ranked} onOpen={() => setSheet("full")} reveal={reveal} fx={props.fx} />
 
         <div className="tbl-main">
@@ -170,6 +171,27 @@ function TimerPlate({ left, reveal, reading, flash }: { left: number; reveal: bo
   );
 }
 
+/**
+ * The Killer Bot, in words: who it is hunting, what it is holding and how far Team Up has got. Slim (one line), so
+ * nothing scrolls on a phone. When I am the one hunted it turns darker and pulses (not with reduce motion or No flash),
+ * and when it locks onto somebody new the line announces it (a new key restarts the pulse).
+ */
+function KillerBanner({ killer, meId, players, calm }: { killer: NonNullable<RoomState["killer"]>; meId: string; players: Player[]; calm: boolean }) {
+  const mine = killer.huntedId === meId;
+  const name = mine ? "YOU" : (killer.huntedName ?? players.find((p) => p.id === killer.huntedId)?.name ?? "nobody");
+  const joined = killer.helpers.includes(meId);
+  return (
+    <div key={killer.huntedId ?? "none"} className={`tbl-killer ${mine ? "is-me" : ""} ${calm ? "is-calm" : ""}`} role="status" aria-live="polite" data-testid="killer-banner" data-hunted={killer.huntedId ?? ""}>
+      <Icon name="boss" size={14} />
+      <span className="tbl-tag">BOSS</span>
+      <span className="tbl-killer-text">Killer hunting <b className="tbl-killer-name">{name}</b></span>
+      <span className="tbl-killer-meta" title="Points the Killer Bot holds">Pool {killer.pool}</span>
+      <span className="tbl-killer-meta" title="Team Up helpers: three beat it" data-testid="killer-hits">{killer.hits}/{killer.need}</span>
+      {!joined && !mine ? <span className="tbl-killer-cue">Tap Team Up</span> : joined ? <span className="tbl-killer-cue">You joined</span> : null}
+    </div>
+  );
+}
+
 /** Top players plus me, one chip each. The whole strip opens the full list. */
 function RankStrip({ state, meId, ranked, onOpen, reveal, fx }: { state: RoomState; meId: string; ranked: Player[]; onOpen: () => void; reveal: boolean; fx: Fx[] }) {
   if (reveal) return null; // the Reveal shows its own list
@@ -190,7 +212,8 @@ function RankStrip({ state, meId, ranked, onOpen, reveal, fx }: { state: RoomSta
   const bossChip = killer ? (
     <span key="killer" data-testid="killer-chip" className="tbl-chip is-boss" title="Killer Bot: it hunts the player just above it" aria-label={`Killer Bot, holding ${killer.pool} points`}>
       <Icon name="boss" size={14} />
-      <span className="tbl-chip-name">Killer Bot</span>
+      <span className="tbl-tag">BOSS</span>
+      <span className="tbl-chip-name">Killer</span>
       <b>{killer.pool}</b>
       <FxMarks fx={fx} id="killer" players={state.players} />
     </span>
@@ -205,7 +228,7 @@ function RankStrip({ state, meId, ranked, onOpen, reveal, fx }: { state: RoomSta
         <span className="tbl-chip-rank">{rank === 1 ? <Icon name="crown" size={14} /> : rank}</span>
         <span className="tbl-chip-name">{p.name}</span>
         <b>{p.scoreHidden && p.id !== meId ? "?" : p.score}</b>
-        {isHunted && <span className="tbl-hunt" title="Hunted by the Killer Bot"><Icon name="boss" size={12} /></span>}
+        {isHunted && <span className="tbl-hunt" title="Hunted by the Killer Bot"><Icon name="boss" size={12} /><span className="tbl-tag is-hunt">HUNTED</span></span>}
         {p.choice !== null && state.phase === "question" && <Icon name="check" size={12} />}
         {p.shield && <Icon name="shield" size={12} />}
         {p.cursorHex && Date.now() < p.cursorHex.until && <Icon name="cursor" size={12} />}
@@ -225,14 +248,28 @@ function RankStrip({ state, meId, ranked, onOpen, reveal, fx }: { state: RoomSta
 function StandList({ state, meId, ranked, limit, fx = [] }: { state: RoomState; meId: string; ranked: Player[]; limit?: number; fx?: Fx[] }) {
   const hidden = ranked.some((p) => p.scoreHidden);
   const list = limit ? topPlusMe(ranked, meId, limit) : ranked;
+  const killer = state.killer?.active ? state.killer : null;
+  // the Killer Bot ranks above everyone whose score is lower than its own
+  const bossAt = killer ? (list.findIndex((p) => p.score < killer.score) === -1 ? list.length : list.findIndex((p) => p.score < killer.score)) : -1;
+  const bossRow = killer ? (
+    <li key="killer" className="tbl-stand-row is-boss" data-testid="killer-row">
+      <span className="tbl-chip-rank"><Icon name="boss" size={16} /></span>
+      <span className="tbl-stand-name">Killer Bot</span>
+      <span className="tbl-tag">BOSS</span>
+      <span className="tbl-small">hunting {killer.huntedName ?? "nobody"}</span>
+      <b title="Points it holds">{killer.pool}</b>
+    </li>
+  ) : null;
   return (
     <ol className="tbl-stand" data-testid="standings">
-      {list.map((p) => {
+      {list.flatMap((p, i) => {
         const rank = ranked.indexOf(p) + 1;
-        return (
-          <li key={p.id} className={`tbl-stand-row ${p.id === meId ? "is-me" : ""} ${p.online === false ? "is-off" : ""}`}>
+        const huntedRow = !!killer && killer.huntedId === p.id;
+        const row = (
+          <li key={p.id} className={`tbl-stand-row ${p.id === meId ? "is-me" : ""} ${p.online === false ? "is-off" : ""} ${huntedRow ? "is-hunted" : ""}`}>
             <span className="tbl-chip-rank">{rank === 1 ? <Icon name="crown" size={16} /> : rank}</span>
             <span className="tbl-stand-name">{p.name}</span>
+            {huntedRow && <span className="tbl-tag is-hunt" title="Hunted by the Killer Bot"><Icon name="boss" size={11} />HUNTED</span>}
             {(p.streak ?? 0) >= 2 && <span className="tbl-streak"><Icon name="overclock" size={14} />{p.streak}</span>}
             {p.shield && <Icon name="shield" size={14} />}
             {(p.gain ?? 0) > 0 && <span className="tbl-gain">+{p.gain}</span>}
@@ -241,7 +278,9 @@ function StandList({ state, meId, ranked, limit, fx = [] }: { state: RoomState; 
             <FxMarks fx={fx} id={p.id} players={state.players} />
           </li>
         );
+        return i === bossAt ? [bossRow, row] : [row];
       })}
+      {killer && bossAt === list.length ? bossRow : null}
     </ol>
   );
 }

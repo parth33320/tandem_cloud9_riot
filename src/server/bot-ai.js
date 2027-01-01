@@ -130,6 +130,7 @@ export function tickBotsQuestion(room, now = Date.now(), rightForFn, rng = Math.
   if (room.phase !== 'question' || room.reading || !room.baseDeadline) return;
   const roundStart = room.baseDeadline - 20000;
   const elapsed = now - roundStart;
+  const ds = directorState([...room.players.values()], room.leadStreak);
 
   for (const p of room.players.values()) {
     if (!p.isBot || p.role !== 'player' || p.choice !== null) continue;
@@ -140,7 +141,9 @@ export function tickBotsQuestion(room, now = Date.now(), rightForFn, rng = Math.
     const right = rightForFn(room, p);
     // A bot only knows what a person would: under inverted controls the rows flip, so it may tap the wrong one.
     const flipped = (p.botSwapMiss ?? 0) > 0 && rng() < p.botSwapMiss;
-    const hit = !flipped && rng() < Math.max(0.05, (p.botAccuracy ?? 0.6) - (p.botInkMiss ?? 0));
+    // A bot that is running away with the game gets a little less sure of itself (up to 12 points of accuracy).
+    const runaway = p.id === ds.leaderId ? 0.12 * ds.pressure : 0;
+    const hit = !flipped && rng() < Math.max(0.05, (p.botAccuracy ?? 0.6) - (p.botInkMiss ?? 0) - runaway);
     if (hit && typeof right === 'number' && right >= 0) {
       p.choice = right;
     } else {
@@ -190,6 +193,56 @@ export function botPickEdge(rightEdge, open = [], z = 0, rng = Math.random) {
   const others = open.filter((e) => e !== rightEdge);
   return others[Math.floor(rng() * others.length)] ?? rightEdge;
 }
+/**
+ * The Game Director's read on the table: is somebody running away with it?
+ * pressure 0..1 = how far the leader is ahead of the middle of the pack and of second place, plus how many cards in a
+ * row the same player has led. Everything the director changes is driven by this one number, is decided on the
+ * server, and applies the same way to humans and bots.
+ */
+export function directorState(players, streak = null) {
+  const list = (players ?? []).filter((p) => p.role === 'player' && (p.online !== false || p.isBot));
+  const none = { leaderId: null, pressure: 0, gap: 0, median: 0, streak: 0, count: list.length, rankOf: {} };
+  if (list.length < 3) return none;
+  const sorted = [...list].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  const scores = sorted.map((p) => p.score ?? 0);
+  const rankOf = {};
+  sorted.forEach((p, i) => { rankOf[p.id] = i; });
+  const median = scores[Math.floor(scores.length / 2)];
+  const gapSecond = scores[0] - scores[1];
+  const gapMedian = scores[0] - median;
+  const n = streak && streak.id === sorted[0].id ? streak.n : 0;
+  const base = Math.max(250, median * 0.6);
+  let pressure = Math.min(1, (gapMedian / base) * 0.55 + Math.min(1, Math.max(0, gapSecond) / base) * 0.25 + Math.min(4, Math.max(0, n - 1)) * 0.07);
+  if (!(gapSecond > 0)) pressure = 0;
+  return { leaderId: sorted[0].id, pressure: Number(pressure.toFixed(3)), gap: gapMedian, median, streak: n, count: list.length, rankOf };
+}
+/** After a card: remember who leads and for how many cards in a row. */
+export function updateLeadStreak(room) {
+  const list = [...room.players.values()].filter((p) => p.role === 'player');
+  if (list.length < 2) return;
+  const top = [...list].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
+  room.leadStreak = room.leadStreak && room.leadStreak.id === top.id ? { id: top.id, n: room.leadStreak.n + 1 } : { id: top.id, n: 1 };
+}
+/** Reveal vote power: trailing players get one more vote and a higher per-perk cap; a runaway leader gets none. */
+export function directorVoteBudget(base, perPerk, ds, id) {
+  const rank = ds.rankOf?.[id];
+  if (rank === undefined || ds.count < 3) return { budget: base, perPerk };
+  if (id === ds.leaderId && ds.pressure >= 0.35) return { budget: 0, perPerk: 0 };
+  if (rank >= Math.ceil(ds.count * 0.6)) return { budget: Math.min(7, base + 1 + (ds.pressure >= 0.5 ? 1 : 0)), perPerk: Math.min(4, perPerk + 1) };
+  return { budget: base, perPerk };
+}
+/** A bomb aimed at a runaway leader falls faster (less time to catch it). Never under 1.6 s. */
+export function directorFallSec(base, ds, targetId) {
+  if (targetId !== ds.leaderId || !(ds.pressure > 0)) return base;
+  return Math.max(1.6, Number((base * (1 - 0.45 * ds.pressure)).toFixed(2)));
+}
+/** Points a bomb hit takes from a runaway leader (never from the unstealable Clean-Knowledge total). */
+export function leaderStealAmount(score, cleanTotal, ds, targetId) {
+  if (targetId !== ds.leaderId || ds.pressure < 0.25) return 0;
+  const stealable = Math.max(0, (score ?? 0) - (cleanTotal ?? 0));
+  return Math.min(stealable, Math.round(Math.min(90, (score ?? 0) * 0.06 * (1 + ds.pressure))));
+}
+
 /** How long a bot takes to check the edge the monster is on: ~1.0s for elite (z 2.5), ~3.4s for the weakest. */
 export function botEdgeCheckDelayMs(z = 0, rng = Math.random) {
   const base = 2200 - Math.max(-2.5, Math.min(2.5, z)) * 480;
@@ -212,11 +265,14 @@ export function planBotTurn(bot, ctx, rng = Math.random) {
   const z = Math.max(-2.5, Math.min(2.5, ctx.z ?? 0));
   if (bot.botPlanRound !== ctx.round) {
     bot.botPlanRound = ctx.round;
-    const spinP = Math.max(0.1, Math.min(0.6, 0.32 - z * 0.1));
-    const bombP = Math.max(0.03, Math.min(0.12, 0.07 + z * 0.02));
+    // Everyone plays the slot a lot (trailing bots most). Bombs follow the table: the more a leader runs away, the more
+    // the bots throw (a leader's own bots throw less).
+    const pressure = ctx.pressure ?? 0;
+    const spinP = Math.max(0.35, Math.min(0.9, 0.55 - z * 0.08 + (ctx.trailing ? 0.15 : 0)));
+    const bombP = Math.max(0.12, Math.min(0.6, 0.28 + pressure * 0.35 - (ctx.isLeader ? 0.12 : 0)));
     bot.botSpinAt = rng() < spinP ? 1500 + Math.floor(rng() * 5000) : null;
     bot.botBombAt = rng() < bombP ? 2500 + Math.floor(rng() * 6000) : null;
-    bot.botShieldP = Math.max(0.2, Math.min(0.85, 0.5 + z * 0.12));
+    bot.botShieldP = Math.max(0.2, Math.min(0.6, 0.4 + z * 0.08));
     bot.botShieldDecided = false;
     bot.botPerkAt = null;
   }
@@ -278,6 +334,8 @@ export function tickBotsBombs(room, now = Date.now(), enqueueFn, rng = Math.rand
 
   const bots = [...room.players.values()].filter((p) => p.isBot && p.role === 'player');
   if (bots.length === 0) return false;
+  // The more a leader runs away, the more often bombs fall (down to 55 percent of the usual gap).
+  const rhythm = 1 - 0.45 * directorState([...room.players.values()], room.leadStreak).pressure;
 
   const thrower = bots[Math.floor(rng() * bots.length)];
   const lanePct = 10 + Math.floor(rng() * 81);
@@ -291,7 +349,7 @@ export function tickBotsBombs(room, now = Date.now(), enqueueFn, rng = Math.rand
   });
   thrower.itemsUsed = (thrower.itemsUsed ?? 0) + 1;
   // Next bomb in 3.2s – 5.2s.
-  room.nextBotBombAt = now + 3200 + Math.floor(rng() * 2000);
+  room.nextBotBombAt = now + Math.round((3200 + Math.floor(rng() * 2000)) * rhythm);
   return true;
 }
 

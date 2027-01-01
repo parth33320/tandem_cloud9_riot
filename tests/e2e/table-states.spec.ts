@@ -217,7 +217,7 @@ test('Killer Bot: one Team Up button only while it is there, no dropdown, one ta
   await open(page, 'boss');
   const chip = page.getByTestId('killer-chip');
   await expect(chip).toBeVisible();
-  await expect(chip).toContainText('Killer Bot');
+  await expect(chip).toContainText('Killer');
   await expect(chip).toContainText('14');
   await expect(page.getByTestId('team-up')).toHaveCount(1);
   await expect(page.getByTestId('team-up')).toContainText('1/3');
@@ -226,7 +226,7 @@ test('Killer Bot: one Team Up button only while it is there, no dropdown, one ta
   expect((await calls(page)).filter((c) => c[0] === 'killer').length, 'one tap joins').toBe(1);
   // the bot sits just below the player it hunts and above the players beneath it
   const names = await page.getByTestId('rank-strip').locator('.tbl-chip-name').allInnerTexts();
-  expect(names.indexOf('Killer Bot')).toBe(names.indexOf('Tanuki') + 1);
+  expect(names.indexOf('Killer')).toBe(names.indexOf('Tanuki') + 1);
   await open(page, 'boss-joined');
   await expect(page.getByTestId('team-up')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByTestId('team-up')).toContainText('2/3');
@@ -255,6 +255,20 @@ test('Killer Bot: chips and buttons still fit with the bot on the table', async 
   const r = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, ih: innerHeight }));
   expect(r.sh).toBeLessThanOrEqual(r.ih);
   for (const el of await page.locator('button').all()) { const b = await el.boundingBox(); if (b) { expect(b.height).toBeGreaterThanOrEqual(43.5); } }
+});
+test('Killer Bot: slim banner names the hunted player, tags show BOSS and HUNTED, no scroll at 390x740 and 390x660', async ({ page }) => {
+  for (const h of [740, 660]) {
+    await page.setViewportSize({ width: 390, height: h });
+    await open(page, 'boss');
+    const banner = page.getByTestId('killer-banner');
+    await expect(banner).toContainText('Killer hunting Tanuki');
+    await expect(page.getByTestId('killer-hits')).toContainText('/3');
+    await expect(page.locator('.tbl-tag', { hasText: 'BOSS' }).first()).toBeVisible();
+    await expect(page.locator('.tbl-tag.is-hunt').first()).toContainText('HUNTED');
+    await open(page, 'boss-hunted');
+    await expect(page.getByTestId('killer-banner')).toHaveAttribute('data-hunted', /.+/);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+  }
 });
 test('the Hint reads its sentence from the word pool: the Japanese meaning for a Japanese card, the Chinese one for a Chinese card', async ({ page }) => {
   await page.route(/generativelanguage|\/api\/ai\//, (r) => { throw new Error('the Hint must not call an AI service: ' + r.request().url()); });

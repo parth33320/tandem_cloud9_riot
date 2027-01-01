@@ -214,6 +214,8 @@ type Stored = {
   monsterSpawnedAt?: number | undefined;
   wrongPeekCharged?: boolean | undefined;
   nextBotBombAt?: number | undefined;
+  /** Who has led after each card, and for how many cards in a row (the Game Director reads it). */
+  leadStreak?: { id: string; n: number } | undefined;
   parallelFuturePreview?: { word: string; isGuaranteedRecall?: boolean; cue?: string | undefined; expiresAt: number } | null | undefined;
   /** Prompt 6: Reveal chaos vote per seat (0-5). */
   /** Reveal votes: playerId -> perk -> votes. Each player only ever receives their own. */
@@ -468,8 +470,9 @@ export function startRound(r: Room, round: number, lead: number, pool: Word[]) {
       if (p.hasHorrorVow === undefined) {
         p.hasHorrorVow = p.isBot ? Math.random() < 0.2 : true;
       }
-      // Reset lantern oil to baseline when the next card starts (never during Reveal).
-      p.lanternPct = 100;
+      // The oil starts at 100 only when a new game starts (Round 1). After that it carries over from card to card and
+      // through every Reveal; it only rises again by catching the monster (+15) and falls by misses, lunges and hits.
+      if (round === 1 || p.lanternPct === undefined) p.lanternPct = 100;
       p.horrorBlackoutUntil = undefined;
       p.activePeekSide = 'none';
       p.mugshotStateCode = 0;
@@ -480,7 +483,7 @@ export function startRound(r: Room, round: number, lead: number, pool: Word[]) {
     if (p.dir === 'en') p.lang = (r.daily ? hash(`${n}-lang`) % 2 === 0 : Math.random() < 0.5) ? 'ja' : 'zh';
   }
   if (r.horrorMode) {
-    r.lanternPct = 100;
+    if (round === 1 || r.lanternPct === undefined) r.lanternPct = 100;
     r.activePeekSide = null;
     r.mugshotState = null;
     r.nextMonsterAt = undefined;
@@ -629,7 +632,8 @@ function endRound(r: Room, fx: Effect[]) {
 
   // Stage 3: the Killer Bot takes its share from the player it hunts, then moves above them.
   if (r.killer?.active) killerAtReveal(r, fx);
-  // AI Game Director: steer upcoming cards.
+  // AI Game Director: remember who leads, and steer upcoming cards.
+  botAi.updateLeadStreak(r);
   botAi.evaluateGameDirector(r, [...WORDS]);
 }
 function finish(r: Room, fx: Effect[]) {
@@ -809,7 +813,7 @@ function catchUp(r: Room, fx: Effect[]) {
     botAi.tickBotsQuestion(r, now, R.rightFor);
     botAi.tickBotsBombs(r, now, (bomb: Record<string, unknown>) => {
       const b = launchBomb(r, now, { throwerId: String(bomb['throwerId']), source: 'bot' });
-      if (b) r.nextBotBombAt = now + 4500 + Math.floor(Math.random() * 3500);
+      if (b) r.nextBotBombAt = now + Math.round((4500 + Math.floor(Math.random() * 3500)) * (1 - 0.45 * (botAi as any).directorState([...r.players.values()], r.leadStreak).pressure));
     });
     if (r.killer?.active) for (const id of K.botsReadyToJoin(r.killer, now)) killerJoin(r, fx, id);
     const isRecallNow = R.isRecallCard((r.round ?? 1) - 1, r.recallIndices ?? []);
@@ -931,7 +935,14 @@ type BellCurveData = {
 export function getRoomBellCurve(room: Record<string, any>): BellCurveData | null {
   if (room.isDaily || (room.isSolo && !room.practiceFor)) return null;
   const list = seatListOf(room);
-  return computeLobbyBellCurve(list as Array<{ id: string; score: number }>) as unknown as BellCurveData;
+  const curve = computeLobbyBellCurve(list as Array<{ id: string; score: number }>) as unknown as BellCurveData;
+  // The Game Director shifts Reveal vote power: trailing players get more, a runaway leader gets none.
+  const ds = (botAi as any).directorState(list, room.leadStreak);
+  for (const [id, tier] of Object.entries(curve.byId)) {
+    const v = (botAi as any).directorVoteBudget(Number((tier as any).revealVotes ?? 0), Number((tier as any).revealVoteMaxPerk ?? 0), ds, id);
+    (tier as any).revealVotes = v.budget; (tier as any).revealVoteMaxPerk = v.perPerk;
+  }
+  return curve;
 }
 
 export function getPlayerItemCost(room: Record<string, any>, playerId: string, basePrice: number) {
@@ -1064,6 +1075,8 @@ export function executeSlotSpin(
     'WIDE_CATCH',
     'BOMB_MAGNET',
   ];
+  // A runaway leader makes attack perks more common in everyone's spin (same pool for all).
+  if ((botAi as any).directorState(seatListOf(room), room.leadStreak).pressure >= 0.5) pool.push('MICRO_STEAL', 'TIME_STEAL', 'SHORT_BET', 'MICRO_STEAL');
   // Reveal votes add extra entries for the voted perks (small, public, same rule for everyone).
   for (const [perk, n] of Object.entries((room.revealTally ?? {}) as Record<string, number>)) { if (pool.includes(perk)) for (let i = 0; i < n; i++) pool.push(perk); }
   // Prompt 5: 3-miss pity guarantee for last place in slot spins.
@@ -1397,7 +1410,8 @@ export function launchBomb(r: Room, now: number, o: { throwerId: string; targetI
   const target = o.targetId ? r.players.get(o.targetId) : B.defaultTarget(seats as any[], o.throwerId, r.round);
   if (!target || B.whyNotTargetable(target as any, o.throwerId)) return null;
   const curve = getRoomBellCurve(r);
-  const fallSec = curve?.byId?.[target.id]?.bombFallSec ?? 2.4;
+  // A runaway leader gets bombs that fall faster (the Game Director).
+  const fallSec = (botAi as any).directorFallSec(curve?.byId?.[target.id]?.bombFallSec ?? 2.4, (botAi as any).directorState(seatListOf(r), r.leadStreak), target.id) as number;
   const bomb = B.spawnBomb({ id: `bomb_${now}_${Math.floor(Math.random() * 1e6)}`, throwerId: o.throwerId, targetId: target.id, source: o.source, now, fallSec });
   (r.bombs ??= []).push(bomb);
   return bomb;
@@ -1448,6 +1462,15 @@ export function resolveBombs(r: Room, fx: Effect[], now: number) {
       } else if (out === 'hit') {
         t.inkUntil = now + logic.INK_DURATION_MS;
         t.bombHitRound = r.round;
+        // A bomb that hits a runaway leader also takes points, which go to whoever threw it (same rule for everyone).
+        const taken = hazard ? 0 : (botAi as any).leaderStealAmount(t.score ?? 0, t.cleanKnowledgeTotal ?? 0, (botAi as any).directorState(seatListOf(r), r.leadStreak), t.id) as number;
+        if (taken > 0) {
+          t.score -= taken;
+          if (thrower && thrower.role === 'player') thrower.score += taken;
+          fxPush(r, fx, 'stealpts', bomb.throwerId, t.id, { amount: taken });
+          ledgerPush(r, t, 'Leader hit by a bomb', -taken);
+          if (thrower) ledgerPush(r, thrower, 'Bomb hit the leader', taken);
+        }
         hzEvent(r, t, 'BOMB_HIT', now);
         if (hazard) {
           const bd = (logic as any).triggerStage2Breakdown(t, now);
@@ -2047,6 +2070,7 @@ export function tickBotsHuman(r: Room, fx: Effect[], now = Date.now(), rng = Mat
   const bots = [...r.players.values()].filter((p) => p.isBot && p.role === 'player');
   if (!bots.length) return 0;
   const curve = getRoomBellCurve(r);
+  const ds = (botAi as any).directorState([...r.players.values()], r.leadStreak);
   let acted = 0;
   if (r.phase === 'question' && !r.reading && r.baseDeadline) {
     const elapsed = now - (r.baseDeadline - ROUND_MS);
@@ -2056,6 +2080,7 @@ export function tickBotsHuman(r: Room, fx: Effect[], now = Date.now(), rng = Mat
       const plan = perkPlan(r, p);
       const intent = (botAi as any).planBotTurn(p, {
         now, elapsed, round: r.round, z: curve?.byId?.[p.id]?.zScore ?? p.botZ ?? 0, score: p.score,
+        pressure: ds.pressure, isLeader: ds.leaderId === p.id, trailing: (ds.rankOf[p.id] ?? 0) >= Math.ceil(ds.count * 0.6),
         shieldCost: getPlayerItemCost(r, p.id, R.ITEM_COST.shield), bombCost: getPlayerItemCost(r, p.id, R.ITEM_COST.bomb),
         hasShield: !!(p.shield || p.hasShield), incoming, activePerk: p.activePerk ?? null, perkReady: !!plan?.target,
         answered: p.choice !== null, canSpin: !p.lastSpinAt || now - p.lastSpinAt >= SLOT_COOLDOWN_MS,

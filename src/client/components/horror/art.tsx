@@ -1,5 +1,13 @@
 import type { CSSProperties, MutableRefObject } from "react";
 import type { ScareVariant } from "./scareDirector";
+import runLunge from "../../../assets/images/monster_run_lunge_1798541356903.jpg";
+import charge from "../../../assets/images/monster_jumpscare_charge_1798540541629.jpg";
+import upright from "../../../assets/images/monster_jumpscare_upright_1798539972146.jpg";
+import crawl from "../../../assets/images/monster_scare_crawl_1798541947295.jpg";
+import headToss from "../../../assets/images/monster_scare_head_1798541947837.jpg";
+import fullBody from "../../../assets/images/monster_fullbody_jumpscare_1798534399195.jpg";
+import clawPhoto from "../../../assets/images/monster_scare_claw_1798541948619.jpg";
+import edgeEyes from "../../../assets/images/monster_edge_eyes_1798534399871.jpg";
 
 export type ScareRigParts = {
   head: SVGGElement | null;
@@ -532,380 +540,81 @@ export function HoleRim({ edge, slot = 0, seed = 0, sealed = false, className = 
   );
 }
 
-/** Vector assets are inline and instantaneous; kept as a no-op for caller compatibility. */
+/**
+ * The monsters are photographs on pure black, cut out in the browser: one SVG filter turns brightness into real
+ * transparency (black becomes see-through, the edges feather smoothly, the colours are untouched). There is no
+ * square behind them, no blend mode, and never a blur: they stay sharp at any zoom. The scare director moves them
+ * (zoom, lunge, roll, shake) and the glowing eyes and fingers come with the photo.
+ */
+const CUTOUT = "url(#hz-cutout)";
+export function CutoutDefs() {
+  return (
+    <svg width="0" height="0" style={{ position: "absolute", pointerEvents: "none" }} aria-hidden="true" focusable="false" data-art="cutout-defs">
+      <filter id="hz-cutout" colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
+        {/* alpha = 3.4 x brightness - 0.14: nothing below 4 percent, fully solid above 33 percent */}
+        <feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  1.02 2.0 0.37 0 -0.14" />
+      </filter>
+    </svg>
+  );
+}
+const SCARE_PHOTO: Record<ScareVariant, string> = {
+  "sprint-sides": runLunge,
+  "sprint-twist": charge,
+  "ceiling-drop": upright,
+  "wall-crawl": crawl,
+  "head-toss": headToss,
+};
+const ALL_PHOTOS = [runLunge, charge, upright, crawl, headToss, fullBody, clawPhoto, edgeEyes];
+
+/** Decode the photos ahead of time so a scare never waits for them. */
 export function preloadJumpscareFrames() {
-  /* no-op: backgroundless vector horror models render immediately at any zoom */
+  if (typeof Image === "undefined") return;
+  for (const src of ALL_PHOTOS) { const i = new Image(); i.decoding = "async"; i.src = src; }
 }
 
-/**
- * Razor-sharp, backgroundless peeking horror creature for the edge rifts.
- * High-contrast skeletal brow, glaring crimson-veined pale eyes with darting pinpoint pupils,
- * pinched bony nose, bleeding stitched gash, snarling fanged jaw, and two flexing clawed hands
- * gripping the edge of the rift.
- */
+/** The creature peering out of a rift: its eyes and gripping fingers, shown only when the lantern lights its hole. */
 export function MonsterRiftPeek({ className = "", style }: { className?: string; style?: CSSProperties }) {
   return (
-    <svg
-      viewBox="0 0 180 140"
-      className={className}
-      style={style}
-      aria-hidden="true"
-      data-art="monster-rift-peek"
-      overflow="visible"
-    >
-      <defs>
-        <radialGradient id="mrp-skin" cx="50%" cy="44%" r="58%">
-          <stop offset="0%" stopColor="#efeadd" />
-          <stop offset="58%" stopColor="#bcb8aa" />
-          <stop offset="100%" stopColor="#5e5c54" />
-        </radialGradient>
-        <radialGradient id="mrp-socket" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#050203" />
-          <stop offset="70%" stopColor="#160a0d" />
-          <stop offset="100%" stopColor="rgba(22,10,13,0)" />
-        </radialGradient>
-        <radialGradient id="mrp-eye" cx="50%" cy="48%" r="52%">
-          <stop offset="0%" stopColor="#fff7e6" />
-          <stop offset="48%" stopColor="#ff9a6a" />
-          <stop offset="82%" stopColor="#c92026" />
-          <stop offset="100%" stopColor="#3d0408" />
-        </radialGradient>
-        <linearGradient id="mrp-tooth" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#f3e6be" />
-          <stop offset="70%" stopColor="#b99c58" />
-          <stop offset="100%" stopColor="#5c471b" />
-        </linearGradient>
-      </defs>
-
-      {/* Peeking head group (bobs & tilts menacingly) */}
-      <g className="hz-rift-head" style={{ transformOrigin: "90px 104px" }}>
-        {/* Whipping matted hair strands (no background fill) */}
-        <g className="hz-rift-hair" stroke="#16100d" strokeLinecap="round" fill="none">
-          <path d="M40 72C26 52 24 32 32 16" strokeWidth="5.5" />
-          <path d="M48 56C36 38 42 20 52 8" strokeWidth="4.2" />
-          <path d="M140 72C154 52 156 32 148 16" strokeWidth="5.5" />
-          <path d="M132 56C144 38 138 20 128 8" strokeWidth="4.2" />
-          <path d="M62 34C58 20 66 8 78 6" strokeWidth="3.2" />
-          <path d="M118 34C122 20 114 8 102 6" strokeWidth="3.2" />
-          <path d="M44 68C48 22 66 10 90 10C114 10 132 22 136 68L130 98H50Z" fill="#181210" stroke="none" />
-        </g>
-
-        {/* Cracked gaunt skull */}
-        <path
-          d="M90 16C118 16 135 36 134 65C133 84 123 102 106 112C99 116 81 116 74 112C57 102 47 84 46 65C45 36 62 16 90 16Z"
-          fill="url(#mrp-skin)"
-          stroke="#181312"
-          strokeWidth="2.2"
-        />
-        {/* Hollow cheekbone shadows */}
-        <path d="M51 74C57 88 64 94 72 95L62 80Z" fill="#3a3330" opacity=".68" />
-        <path d="M129 74C123 88 116 94 108 95L118 80Z" fill="#3a3330" opacity=".68" />
-        {/* Deep dark brow creases & cheek cracks */}
-        <path d="M56 36L78 64M124 38L104 64M62 82L70 98M118 82L110 98" stroke="#2c1816" strokeWidth="1.5" strokeLinecap="round" opacity=".82" />
-
-        {/* Bleeding stitched gash on forehead */}
-        <path d="M102 25L124 36L119 42L98 31Z" fill="#7d1014" />
-        <path d="M103 27L121 36" stroke="#ff6b6b" strokeWidth=".9" opacity=".75" />
-        <g stroke="#1b0908" strokeWidth="1.4">
-          <path d="M105 24L107 34" /><path d="M111 27L113 37" /><path d="M117 30L119 40" />
-        </g>
-
-        {/* Deep pitch-dark eye sockets */}
-        <ellipse cx="70" cy="58" rx="19" ry="14" fill="url(#mrp-socket)" />
-        <ellipse cx="110" cy="58" rx="19" ry="14" fill="url(#mrp-socket)" />
-
-        {/* Glaring glowing eyes with darting pupils */}
-        <g className="hz-rift-eyes">
-          <path d="M54 57Q70 46 84 58Q70 68 54 57Z" fill="url(#mrp-eye)" stroke="#140708" strokeWidth="1.6" />
-          <path d="M126 57Q110 46 96 58Q110 68 126 57Z" fill="url(#mrp-eye)" stroke="#140708" strokeWidth="1.6" />
-          <g className="hz-rift-pupil">
-            <circle cx="70" cy="57" r="4.1" fill="#1a0204" />
-            <circle cx="110" cy="57" r="4.1" fill="#1a0204" />
-            <circle cx="71.2" cy="55.6" r="1.4" fill="#fff6ea" />
-            <circle cx="111.2" cy="55.6" r="1.4" fill="#fff6ea" />
-          </g>
-        </g>
-        {/* Sharp angry brow ridge */}
-        <path d="M52 49C62 46 74 49 84 54M128 49C118 46 106 49 96 54" stroke="#130d0c" strokeWidth="3.2" strokeLinecap="round" fill="none" />
-
-        {/* Pinched skeletal nose & nostrils */}
-        <path d="M88 60L84 74L90 77L96 74L92 60" fill="#9a9588" stroke="#302b28" strokeWidth="1.2" strokeLinejoin="round" />
-        <ellipse cx="86.5" cy="74.5" rx="2.1" ry="1.4" fill="#150809" />
-        <ellipse cx="93.5" cy="74.5" rx="2.1" ry="1.4" fill="#150809" />
-
-        {/* Upper lip + teeth + articulated lower jaw */}
-        <path d="M68 86Q90 78 112 86L109 94Q90 88 71 94Z" fill="#2d0407" stroke="#180506" strokeWidth="1.4" />
-        <g fill="url(#mrp-tooth)" stroke="#3d2d0c" strokeWidth=".6">
-          <path d="M72 86L77 95L80 85Z" /><path d="M80 85L84 96L88 84Z" /><path d="M88 84L90 95L93 84Z" />
-          <path d="M93 84L96 96L100 85Z" /><path d="M100 85L103 95L108 86Z" />
-        </g>
-        <g className="hz-rift-jaw" style={{ transformOrigin: "90px 92px" }}>
-          <path d="M69 91C75 110 105 110 111 91C103 102 77 102 69 91Z" fill="#1c0204" stroke="#5c1317" strokeWidth="1.5" />
-          <g fill="url(#mrp-tooth)" stroke="#3d2d0c" strokeWidth=".6">
-            <path d="M74 98L78 89L82 99Z" /><path d="M85 101L90 90L94 101Z" /><path d="M98 99L102 89L106 98Z" />
-          </g>
-        </g>
-      </g>
-
-      {/* Left & Right pale gaunt clawed hands gripping and crawling over the rift rim */}
-      <g className="hz-rift-hand-l" style={{ transformOrigin: "30px 128px" }}>
-        <path d="M4 134C6 116 14 106 28 104L56 105L54 134Z" fill="#bdb9aa" stroke="#1a1614" strokeWidth="1.8" />
-        {[0, 1, 2, 3].map((i) => {
-          const fx = 14 + i * 10;
-          return (
-            <g key={i}>
-              <path d={`M${fx} 106C${fx - 2} 92 ${fx + 2} 84 ${fx + 6} 88C${fx + 8} 92 ${fx + 7} 102 ${fx + 7} 107Z`} fill="#dcd7c8" stroke="#1f1a18" strokeWidth="1.3" />
-              <path d={`M${fx + 1} 88L${fx + 3} 79L${fx + 5.5} 88Z`} fill="#3b3228" stroke="#15100d" strokeWidth=".8" />
-            </g>
-          );
-        })}
-      </g>
-      <g className="hz-rift-hand-r" style={{ transformOrigin: "150px 128px" }}>
-        <path d="M176 134C174 116 166 106 152 104L124 105L126 134Z" fill="#bdb9aa" stroke="#1a1614" strokeWidth="1.8" />
-        {[0, 1, 2, 3].map((i) => {
-          const fx = 128 + i * 10;
-          return (
-            <g key={i}>
-              <path d={`M${fx} 107C${fx} 98 ${fx - 1} 90 ${fx + 2} 87C${fx + 6} 84 ${fx + 10} 92 ${fx + 7} 106Z`} fill="#dcd7c8" stroke="#1f1a18" strokeWidth="1.3" />
-              <path d={`M${fx + 2} 88L${fx + 4.5} 79L${fx + 6.5} 88Z`} fill="#3b3228" stroke="#15100d" strokeWidth=".8" />
-            </g>
-          );
-        })}
-      </g>
-    </svg>
+    <>
+      <CutoutDefs />
+      <img src={edgeEyes} alt="" aria-hidden="true" draggable={false} className={className} data-art="monster-rift-peek"
+        style={{ objectFit: "contain", ...style, filter: CUTOUT }} />
+    </>
   );
 }
 
 /**
- * Full-screen backgroundless articulated horror monster rig for jumpscares.
- * Zero background square; every bone (hair, jaw, arms, legs, pupils) animates smoothly on RAF at 60fps
- * and stays razor-sharp even at extreme close-up zoom.
+ * The jumpscare monster: a different photograph for each attack variant (a sprint, a charge, a ceiling drop,
+ * a wall crawl, a hurled head), cut out with no background. The director's transform does the rest.
+ * partsRef is kept for callers: a photograph has no bones, so nothing is registered in it.
  */
 export function MonsterScareRig({
   variant,
-  partsRef,
   className = "",
   style,
 }: {
   variant: ScareVariant;
-  partsRef: MutableRefObject<ScareRigParts>;
+  partsRef?: MutableRefObject<ScareRigParts>;
   className?: string;
   style?: CSSProperties;
 }) {
-  const headOnly = variant === "head-toss";
-  const crawling = variant === "ceiling-drop" || variant === "wall-crawl";
   return (
-    <svg
-      viewBox={headOnly ? "60 10 300 320" : "0 0 420 580"}
-      preserveAspectRatio="xMidYMid meet"
-      className={className}
-      style={style}
-      aria-hidden="true"
-      data-art="monster-jumpscare"
-      overflow="visible"
-    >
-      <defs>
-        <radialGradient id="msr-skin" cx="50%" cy="40%" r="60%">
-          <stop offset="0%" stopColor="#ebe6d8" />
-          <stop offset="55%" stopColor="#aba79a" />
-          <stop offset="100%" stopColor="#46433e" />
-        </radialGradient>
-        <linearGradient id="msr-limb" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#d9d4c6" />
-          <stop offset="60%" stopColor="#827e74" />
-          <stop offset="100%" stopColor="#2c2926" />
-        </linearGradient>
-        <radialGradient id="msr-socket" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#040102" />
-          <stop offset="72%" stopColor="#1c080b" />
-          <stop offset="100%" stopColor="rgba(28,8,11,0)" />
-        </radialGradient>
-        <radialGradient id="msr-eye" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#fff8ea" />
-          <stop offset="45%" stopColor="#ff8858" />
-          <stop offset="85%" stopColor="#d41c24" />
-          <stop offset="100%" stopColor="#3c0206" />
-        </radialGradient>
-        <linearGradient id="msr-tooth" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#f5e6ba" />
-          <stop offset="72%" stopColor="#b89850" />
-          <stop offset="100%" stopColor="#4a3814" />
-        </linearGradient>
-        <linearGradient id="msr-rag" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#251d1e" />
-          <stop offset="100%" stopColor="#0d090a" />
-        </linearGradient>
-      </defs>
-
-      {!headOnly && (
-        <g transform={crawling ? "translate(0 28) scale(1.06 0.9)" : undefined}>
-          {/* Sprinting gaunt legs behind torso */}
-          <g ref={(el) => { partsRef.current.legL = el; }} style={{ transformOrigin: "176px 340px" }}>
-            <path d="M168 338L142 435L156 530L178 528L174 440L192 346Z" fill="url(#msr-limb)" stroke="#120f0e" strokeWidth="2.4" strokeLinejoin="round" />
-            <path d="M148 528L134 554L146 558L154 542L160 562L170 558L172 540L184 552L186 528Z" fill="#9c978a" stroke="#14100f" strokeWidth="2" />
-            <path d="M150 412L172 426M156 472L172 486" stroke="#362825" strokeWidth="1.8" />
-          </g>
-          <g ref={(el) => { partsRef.current.legR = el; }} style={{ transformOrigin: "244px 340px" }}>
-            <path d="M228 346L246 440L242 528L264 530L278 435L252 338Z" fill="url(#msr-limb)" stroke="#120f0e" strokeWidth="2.4" strokeLinejoin="round" />
-            <path d="M234 528L236 552L248 540L250 558L260 562L266 542L274 558L286 554L272 528Z" fill="#9c978a" stroke="#14100f" strokeWidth="2" />
-            <path d="M248 426L270 412M248 486L264 472" stroke="#362825" strokeWidth="1.8" />
-          </g>
-
-          {/* Emaciated torso, collarbones, ribs, and shredded dark rags */}
-          <path d="M148 188C164 176 256 176 272 188L262 316L252 356L168 356L158 316Z" fill="url(#msr-limb)" stroke="#14100f" strokeWidth="2.6" />
-          {/* Collarbones & ribs */}
-          <g stroke="#4a443e" strokeWidth="2.4" fill="none" strokeLinecap="round" opacity=".82">
-            <path d="M158 198Q184 208 206 202M262 198Q236 208 214 202" />
-            <path d="M170 232Q194 242 206 236M250 232Q226 242 214 236" />
-            <path d="M172 252Q194 260 206 255M248 252Q226 260 214 255" />
-            <path d="M176 272Q196 278 206 274M244 272Q224 278 214 274" />
-          </g>
-          {/* Tattered cloth shreds */}
-          <path d="M154 210L178 242L166 294L198 282L212 318L234 282L262 300L252 240L268 208L244 196L210 214L176 196Z" fill="url(#msr-rag)" stroke="#070505" strokeWidth="2" />
-          <path d="M164 318L256 318L270 388L244 368L228 396L210 364L190 398L176 370L150 388Z" fill="url(#msr-rag)" stroke="#070505" strokeWidth="2" />
-
-          {/* Articulated Left & Right clawed arms reaching forward */}
-          <g ref={(el) => { partsRef.current.armL = el; }} style={{ transformOrigin: "152px 202px" }}>
-            <path d="M156 194L108 232L64 294L84 310L128 252L166 218Z" fill="url(#msr-limb)" stroke="#120e0d" strokeWidth="2.5" strokeLinejoin="round" />
-            {/* Bloody cloth forearm wrap */}
-            <path d="M88 262L108 278L94 298L74 282Z" fill="#46372c" stroke="#18110e" strokeWidth="1.6" />
-            <path d="M82 276L100 286" stroke="#6c1416" strokeWidth="2" opacity=".75" />
-            {/* 5 splayed sharp-clawed foreground fingers */}
-            <g>
-              <path d="M62 292L38 308L22 332L32 336L48 316L68 304Z" fill="#dcd7c8" stroke="#14100f" strokeWidth="1.8" />
-              <path d="M68 298L48 324L38 354L49 356L58 328L76 306Z" fill="#dcd7c8" stroke="#14100f" strokeWidth="1.8" />
-              <path d="M74 302L62 334L60 364L70 363L74 334L84 308Z" fill="#e5dfd0" stroke="#14100f" strokeWidth="1.8" />
-              <path d="M80 304L78 336L82 362L92 358L89 332L88 306Z" fill="#dcd7c8" stroke="#14100f" strokeWidth="1.8" />
-              <path d="M85 300L96 322L108 338L114 330L100 312L88 296Z" fill="#ccc7b8" stroke="#14100f" strokeWidth="1.6" />
-              {/* Talon tips */}
-              <path d="M22 332L14 344L29 336ZM38 354L33 368L48 356ZM60 364L59 378L69 364ZM82 362L86 376L91 359Z" fill="#2e241d" />
-            </g>
-          </g>
-          <g ref={(el) => { partsRef.current.armR = el; }} style={{ transformOrigin: "268px 202px" }}>
-            <path d="M264 194L312 232L356 294L336 310L292 252L254 218Z" fill="url(#msr-limb)" stroke="#120e0d" strokeWidth="2.5" strokeLinejoin="round" />
-            <path d="M332 262L312 278L326 298L346 282Z" fill="#46372c" stroke="#18110e" strokeWidth="1.6" />
-            <path d="M338 276L320 286" stroke="#6c1416" strokeWidth="2" opacity=".75" />
-            <g>
-              <path d="M358 292L382 308L398 332L388 336L372 316L352 304Z" fill="#dcd7c8" stroke="#14100f" strokeWidth="1.8" />
-              <path d="M352 298L372 324L382 354L371 356L362 328L344 306Z" fill="#dcd7c8" stroke="#14100f" strokeWidth="1.8" />
-              <path d="M346 302L358 334L360 364L350 363L346 334L336 308Z" fill="#e5dfd0" stroke="#14100f" strokeWidth="1.8" />
-              <path d="M340 304L342 336L338 362L328 358L331 332L332 306Z" fill="#dcd7c8" stroke="#14100f" strokeWidth="1.8" />
-              <path d="M335 300L324 322L312 338L306 330L320 312L332 296Z" fill="#ccc7b8" stroke="#14100f" strokeWidth="1.6" />
-              <path d="M398 332L406 344L391 336ZM382 354L387 368L372 356ZM360 364L361 378L351 364ZM338 362L334 376L329 359Z" fill="#2e241d" />
-            </g>
-          </g>
-        </g>
-      )}
-
-      {/* Severed neck sinews when thrown as detached head */}
-      {headOnly && (
-        <path d="M168 238L158 292L176 268L188 308L204 274L218 312L232 272L248 298L252 238Z" fill="#4f0b10" stroke="#160305" strokeWidth="2.4" />
-      )}
-
-      {/* Articulated screaming head + whipping hair + hinged jaw */}
-      <g ref={(el) => { partsRef.current.head = el; }} style={{ transformOrigin: "210px 140px" }}>
-        {/* Left & right whipping hair clusters */}
-        <g ref={(el) => { partsRef.current.hairL = el; }} style={{ transformOrigin: "170px 90px" }} fill="none" stroke="#15100d" strokeLinecap="round">
-          <path d="M156 122C118 112 88 94 64 62" strokeWidth="7" />
-          <path d="M152 140C106 138 78 124 46 100" strokeWidth="5.5" />
-          <path d="M158 158C118 166 94 166 64 152" strokeWidth="4.8" />
-          <path d="M166 86C136 62 114 42 98 18" strokeWidth="5.5" />
-          <path d="M178 74C162 46 154 28 150 10" strokeWidth="4" />
-        </g>
-        <g ref={(el) => { partsRef.current.hairR = el; }} style={{ transformOrigin: "250px 90px" }} fill="none" stroke="#15100d" strokeLinecap="round">
-          <path d="M264 122C302 112 332 94 356 62" strokeWidth="7" />
-          <path d="M268 140C314 138 342 124 374 100" strokeWidth="5.5" />
-          <path d="M262 158C302 166 326 166 356 152" strokeWidth="4.8" />
-          <path d="M254 86C284 62 306 42 322 18" strokeWidth="5.5" />
-          <path d="M242 74C258 46 266 28 270 10" strokeWidth="4" />
-        </g>
-
-        {/* Scalp & upper cranium */}
-        <path
-          d="M210 52C248 52 272 80 270 124C268 154 256 178 238 194H182C164 178 152 154 150 124C148 80 172 52 210 52Z"
-          fill="url(#msr-skin)"
-          stroke="#140f0e"
-          strokeWidth="2.8"
-        />
-        {/* Gaunt sunken cheeks & temporal veins */}
-        <path d="M156 138C164 158 176 168 188 172L174 146Z" fill="#3a3330" opacity=".68" />
-        <path d="M264 138C256 158 244 168 232 172L246 146Z" fill="#3a3330" opacity=".68" />
-        <path d="M164 84L188 118M256 86L234 118M170 68L182 94M250 70L238 96" stroke="#2d1c19" strokeWidth="2" strokeLinecap="round" opacity=".82" />
-
-        {/* Bleeding stitched forehead gash */}
-        <path d="M222 66L252 80L246 88L216 74Z" fill="#821015" />
-        <path d="M223 69L248 81" stroke="#ff6e6e" strokeWidth="1.2" opacity=".75" />
-        <g stroke="#1c0807" strokeWidth="1.9">
-          <path d="M226 64L229 78" /><path d="M234 68L237 82" /><path d="M242 72L245 86" />
-        </g>
-
-        {/* Deep sockets & glaring fiery-crimson bloodshot eyes */}
-        <ellipse cx="182" cy="116" rx="26" ry="19" fill="url(#msr-socket)" />
-        <ellipse cx="238" cy="116" rx="26" ry="19" fill="url(#msr-socket)" />
-        <path d="M160 115Q182 100 202 117Q182 130 160 115Z" fill="url(#msr-eye)" stroke="#140708" strokeWidth="2" />
-        <path d="M260 115Q238 100 218 117Q238 130 260 115Z" fill="url(#msr-eye)" stroke="#140708" strokeWidth="2" />
-        <g ref={(el) => { partsRef.current.pupils = el; }} style={{ transformOrigin: "210px 116px" }}>
-          <circle cx="182" cy="115" r="5.6" fill="#170103" />
-          <circle cx="238" cy="115" r="5.6" fill="#170103" />
-          <circle cx="183.6" cy="113" r="1.9" fill="#fff7ec" />
-          <circle cx="239.6" cy="113" r="1.9" fill="#fff7ec" />
-        </g>
-        <path d="M158 104C170 98 188 102 202 110M262 104C250 98 232 102 218 110" stroke="#130c0b" strokeWidth="4.2" strokeLinecap="round" fill="none" />
-
-        {/* Skeletal pinched nose */}
-        <path d="M207 118L201 140L210 144L219 140L213 118" fill="#a29d90" stroke="#2c2724" strokeWidth="1.6" strokeLinejoin="round" />
-        <ellipse cx="205" cy="141" rx="3" ry="2.2" fill="#160607" />
-        <ellipse cx="215" cy="141" rx="3" ry="2.2" fill="#160607" />
-
-        {/* Deep gaping crimson throat cavity + upper fangs */}
-        <path d="M174 156C184 146 236 146 246 156C250 184 236 226 210 228C184 226 170 184 174 156Z" fill="#2a0206" stroke="#160405" strokeWidth="2.4" />
-        <path d="M188 184Q210 198 232 184Q224 214 210 216Q196 214 188 184Z" fill="#700d15" />
-        <g fill="url(#msr-tooth)" stroke="#402f0d" strokeWidth=".9">
-          <path d="M178 156L184 174L189 154Z" /><path d="M190 154L195 171L200 152Z" />
-          <path d="M201 152L206 168L210 152Z" /><path d="M210 152L214 168L219 152Z" />
-          <path d="M220 152L225 171L230 154Z" /><path d="M231 154L236 174L242 156Z" />
-        </g>
-
-        {/* Articulated lower jaw (snaps open on approach!) */}
-        <g ref={(el) => { partsRef.current.jaw = el; }} style={{ transformOrigin: "210px 168px" }}>
-          <path d="M172 178C178 216 194 242 210 244C226 242 242 216 248 178L238 192C230 220 190 220 182 192Z" fill="url(#msr-skin)" stroke="#160f0e" strokeWidth="2.4" />
-          <path d="M182 192C190 220 230 220 238 192" fill="none" stroke="#5d0e13" strokeWidth="4" />
-          <g fill="url(#msr-tooth)" stroke="#402f0d" strokeWidth=".9">
-            <path d="M183 196L188 179L193 198Z" /><path d="M195 201L200 185L205 203Z" />
-            <path d="M206 203L210 187L214 203Z" /><path d="M215 203L220 185L225 201Z" />
-            <path d="M227 198L232 179L237 196Z" />
-          </g>
-        </g>
-      </g>
-    </svg>
+    <>
+      <CutoutDefs />
+      <img src={SCARE_PHOTO[variant]} alt="" aria-hidden="true" draggable={false} className={className} data-art="monster-jumpscare" data-photo={variant}
+        style={{ objectFit: "contain", ...style, filter: CUTOUT }} />
+    </>
   );
 }
 
-/** Backgroundless gripping monster claw clamping onto a screen border during jumpscares. */
+/** A clawed hand reaching in from the edge of the screen (the photo reaches in from the left; the stage mirrors it). */
 export function MonsterGrabClaw({ className = "", style }: { className?: string; style?: CSSProperties }) {
   return (
-    <svg viewBox="0 0 180 140" className={className} style={style} aria-hidden="true" overflow="visible">
-      <defs>
-        <linearGradient id="mgc-arm" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#35322d" />
-          <stop offset="55%" stopColor="#aba799" />
-          <stop offset="100%" stopColor="#e2ddd0" />
-        </linearGradient>
-      </defs>
-      {/* Gaunt forearm & dirty cloth wrap */}
-      <path d="M-12 52L62 48L86 64L82 94L52 98L-12 94Z" fill="url(#mgc-arm)" stroke="#14100f" strokeWidth="2.4" />
-      <path d="M14 48L34 49L28 97L8 96Z" fill="#46362b" stroke="#18110e" strokeWidth="1.6" />
-      <path d="M18 68L32 76" stroke="#751518" strokeWidth="2" opacity=".75" />
-      {/* 5 flexed hooked fingers + dark claws */}
-      <g>
-        <path d="M68 50L106 24L138 18L134 28L106 36L78 58Z" fill="#dcd7c8" stroke="#14100f" strokeWidth="1.8" />
-        <path d="M78 58L124 44L160 46L154 56L122 56L84 68Z" fill="#e5dfd0" stroke="#14100f" strokeWidth="1.8" />
-        <path d="M82 70L132 68L166 78L158 88L126 80L82 80Z" fill="#dcd7c8" stroke="#14100f" strokeWidth="1.8" />
-        <path d="M78 82L122 92L150 110L140 116L114 102L72 90Z" fill="#ccc7b8" stroke="#14100f" strokeWidth="1.8" />
-        <path d="M56 92L88 112L108 132L96 134L78 118L48 96Z" fill="#bbb6a8" stroke="#14100f" strokeWidth="1.6" />
-        <path d="M138 18L152 14L135 28ZM160 46L176 48L154 56ZM166 78L180 86L158 88ZM150 110L162 122L140 116ZM108 132L116 142L96 134Z" fill="#2c221b" />
-      </g>
-    </svg>
+    <>
+      <CutoutDefs />
+      <img src={clawPhoto} alt="" aria-hidden="true" draggable={false} className={className} data-art="monster-claw"
+        style={{ objectFit: "contain", objectPosition: "left center", ...style, filter: CUTOUT }} />
+    </>
   );
 }
 

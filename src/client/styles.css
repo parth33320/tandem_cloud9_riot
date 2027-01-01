@@ -965,3 +965,30 @@
 [data-skin="horror"]::-webkit-scrollbar-corner,
 [data-skin="horror"] ::-webkit-scrollbar-corner { background: #0b0505; }
 
+
+/* The lit hole shows the creature's eyes and fingers as a cutout photo: big enough to read, pushed inward from its
+   edge so the face is on screen and the fingers grip the edge. Taps pass through (it is only a picture). */
+.hz-hole .hz-hole-eyes { inset: auto; left: calc(50% - 80px); top: calc(50% - 80px); width: 160px; height: 160px; max-width: none; max-height: none; object-fit: contain; }
+.hz-edge-left .hz-hole-eyes { translate: 46px 0; }
+.hz-edge-right .hz-hole-eyes { translate: -46px 0; }
+.hz-edge-top .hz-hole-eyes { translate: 0 46px; }
+.hz-edge-bottom .hz-hole-eyes { translate: 0 -46px; }
+
+/* Killer Bot: a slim banner, text tags (colour is never the only sign), and a pulse only when I am the one hunted */
+.tbl-tag { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 1px 4px; font-size: 9px; line-height: 1.2; font-weight: 800; letter-spacing: .1em; background: #8a1f24; color: #fff; }
+.tbl-tag.is-hunt { background: #5c0d12; box-shadow: inset 0 0 0 1px #ff6b6b; }
+.tbl-killer { display: flex; align-items: center; gap: 6px; min-height: 28px; max-height: 28px; padding: 0 8px; overflow: hidden; white-space: nowrap; background: #1b1209; color: #f4ead0; box-shadow: inset 0 0 0 2px #8a1f24; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.tbl-killer-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tbl-killer-name { color: #ffb4a8; }
+.tbl-killer-meta { flex: none; padding: 0 5px; background: #00000066; }
+.tbl-killer-cue { flex: none; font-size: 10px; opacity: .85; }
+.tbl-killer.is-me { background: #3a0a0e; box-shadow: inset 0 0 0 2px #ff3a3a; }
+.tbl-killer.is-me:not(.is-calm) { animation: tbl-killer-pulse 1.2s ease-in-out infinite; }
+@keyframes tbl-killer-pulse { 0%, 100% { box-shadow: inset 0 0 0 2px #ff3a3a; } 50% { box-shadow: inset 0 0 0 2px #ff3a3a, 0 0 14px 2px rgba(255,58,58,.55); } }
+@media (prefers-reduced-motion: reduce) { .tbl-killer.is-me { animation: none !important; } }
+.tbl-hunt { display: inline-flex; align-items: center; gap: 2px; }
+.tbl-chip .tbl-tag { padding: 0 3px; font-size: 8px; }
+.tbl-stand-row.is-boss { background: #1b1209; color: #f4ead0; box-shadow: inset 0 0 0 2px #8a1f24; }
+.tbl-stand-row.is-hunted { box-shadow: inset 0 0 0 2px #8a1f24; }
+[data-skin="horror"] .tbl-killer { background: #120505; box-shadow: inset 0 0 0 2px #c4151c; }
+[data-skin="horror"] .tbl-tag { background: #c4151c; }

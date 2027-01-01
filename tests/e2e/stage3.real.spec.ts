@@ -53,7 +53,7 @@ test('the Killer Bot appears on card 3 only, with one Team Up button, and three 
       await expect(p.getByTestId('timer')).toBeVisible({ timeout: 60_000 });
       await expect(p.getByTestId('team-up')).toHaveCount(1);
       expect(await p.locator('select').count(), 'no dropdown').toBe(0);
-      await expect(p.getByTestId('killer-chip')).toContainText('Killer Bot');
+      await expect(p.getByTestId('killer-chip')).toContainText('Killer');
       expect(await p.locator('.tbl-chip.is-hunted').count(), 'somebody is hunted and marked').toBeGreaterThanOrEqual(0);
       const noScroll = await p.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
       expect(noScroll).toBe(true);

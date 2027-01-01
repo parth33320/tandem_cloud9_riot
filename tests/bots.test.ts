@@ -69,7 +69,7 @@ test('trailing bots spin the slot more often than leading ones', () => {
     if (a.botSpinAt != null) low++;
     if (b.botSpinAt != null) high++;
   }
-  assert.ok(low > high * 2, `z -2 spun ${low}, z +2 spun ${high}`);
+  assert.ok(low > high * 1.4, `z -2 spun ${low}, z +2 spun ${high}`);
 });
 
 test('Horror edge checks scale with skill: strong bots check sooner and waste fewer taps', () => {

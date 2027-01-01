@@ -167,9 +167,9 @@ test('horror doorway: the figure drops in and sways; with No flash it hangs lowe
   await page.setViewportSize(PHONE);
   await page.addInitScript(() => localStorage.setItem('tandem-settings', JSON.stringify({ horrorMode: true })));
   await page.goto('/');
-  const drop = page.locator('.home-door .door-drop');
+  const drop = page.locator('.home-door .door-drop').first();
   await expect(drop).toHaveCSS('animation-name', 'door-drop');
-  await expect(page.locator('.home-door .door-sway')).toHaveCSS('animation-name', 'door-sway');
+  await expect(page.locator('.home-door .door-sway').first()).toHaveCSS('animation-name', 'door-sway');
   await page.addInitScript(() => localStorage.setItem('tandem-settings', JSON.stringify({ horrorMode: true, noFlash: true })));
   await page.reload();
   await expect(page.locator('.home-art')).toHaveClass(/is-calm/);
