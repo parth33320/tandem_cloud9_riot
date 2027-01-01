@@ -60,10 +60,13 @@ export type Horror = {
   lightningAt: number;
   /** No flashes and no flicker (the player's switch, or the phone's reduce motion setting). */
   calm: boolean;
-  /** This card is a Dark-Room Recall: the answers stay in shadow unless the lantern ring lights them. */
+  /** A normal (non-Recall) question card: the English answers sit in shadow except inside the lantern ring. Never on Recall cards or in the Reveal. */
   darkRoom: boolean;
-  /** Non-recall question dimming veil (0 at 100% oil -> ~0.91 at 6% -> 1.0 pitch black at 0% oil). */
+  /** Room darkness in the question and the Reveal (0 at 100% oil -> ~0.91 at 6% -> 1.0 pitch black at 0% oil or in a blackout).
+   * It darkens the room background, the card backing and (on normal cards) the answer mask, never the text or the game buttons. */
   veilOpacity: number;
+  /** Under 5 percent oil (0 included): green night vision on the game UI; the card's words stay untinted. */
+  nightVision: boolean;
 };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -134,12 +137,11 @@ export function useHorror(state: RoomState, noFlash: boolean): Horror {
   const relief = caughtSeen.current.local > 0 && now - caughtSeen.current.local < 1200;
   const mood: Mood = flinch ? "flinch" : relief ? "relief" : threat || owed ? "agitated" : oil < 40 ? "strained" : "calm";
 
-  const isAssembly = !!state.recallAssembly?.enabled || state.recallKind === "assembly";
-  const isDarkRoomRecall = isRecall && !isAssembly;
 
-  // Progressive darkness over game area & multiple-choice options (pitch black at 0% oil; preserved through Reveal until next card; recall stays unchanged).
+  // Progressive room darkness (pitch black at 0% oil or in a blackout), kept through the Reveal until the next card.
+  // Every Recall kind (assembly, choice, cjkChoice) keeps its content lit: only the room behind it darkens.
   const isLightPhase = state.phase === "question" || state.phase === "reveal";
-  const veilOpacity = !on || !isLightPhase || isRecall
+  const veilOpacity = !on || !isLightPhase
     ? 0
     : oil <= 0 || blackout
       ? 1
@@ -153,12 +155,13 @@ export function useHorror(state: RoomState, noFlash: boolean): Horror {
     threatSlot: threat ? (hz?.threatSlot ?? 0) : null,
     graceLeftMs: threat ? (hz?.graceLeftMs ?? null) : null,
     scurriedAt: hz?.scurriedAt ?? 0,
-    dark: on && (oil < 40 || blackout || isDarkRoomRecall),
+    dark: on && (oil < 40 || blackout),
     rise,
     glance: threat ? hz?.glance ?? null : null,
     scareAt, scaring, lungeAt: hz?.lungeAt ?? 0, lungeEdge: hz?.lungeEdge ?? null, lunging,
     caughtAt: hz?.caughtAt ?? 0, emptyAt: hz?.emptyAt ?? 0, owed, escalateAt, mood,
     lightning: on && !calm && lightningAt > 0 && now - lightningAt < FLASH_MS, lightningAt,
-    calm, darkRoom: on && state.phase === "question" && isDarkRoomRecall, veilOpacity,
+    calm, darkRoom: on && state.phase === "question" && !isRecall, veilOpacity,
+    nightVision: on && isLightPhase && oil < 5,
   };
 }

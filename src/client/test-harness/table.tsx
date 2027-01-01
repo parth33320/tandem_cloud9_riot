@@ -102,13 +102,13 @@ const state = {
 /** Tests change the state while the page is open: window.__patch({ lanternPct: 20 }). */
 function Harness() {
   const [st, setSt] = useState<RoomState>(state);
-  (window as unknown as { __patch: (p: Partial<RoomState>) => void }).__patch = (p) => setSt((s) => ({ ...s, ...p }));
+  (window as unknown as { __patch: (p: Partial<RoomState> | ((s: RoomState) => Partial<RoomState>)) => void }).__patch = (p) => setSt((s) => ({ ...s, ...(typeof p === "function" ? p(s) : p) }));
   (window as unknown as { __hz: (p: Record<string, unknown>) => void }).__hz = (p) => setSt((s) => ({ ...s, mine: { ...s.mine!, hz: { ...s.mine!.hz!, ...p } } }));
   return (
     <main data-skin={horror ? "horror" : "parlor"} style={{ height: "100dvh", background: horror ? "#000" : "#143022" }}>
       <KitDefs />
       <TableScreen
-        state={st} meId="me" ink={scene === "ink" ? { by: "Bob", bounced: false, key: 1 } : null}
+        state={st} meId="me" spectator={q.get("spec") === "1"} ink={scene === "ink" ? { by: "Bob", bounced: false, key: 1 } : null}
         used={scene === "eliminate" ? ["eliminate"] : []} gone={scene === "eliminate" ? [0, 2] : []} reactions={[]}
         cardTop={<CardTop state={st} meId="me" meName="Alice" />}
         onChoose={rec("choose")} onHint={rec("hint")} onBomb={rec("bomb")} onShield={rec("shield")} onSpin={rec("spin")}

@@ -89,9 +89,13 @@ export function TableScreen(props: TableProps) {
     return () => clearInterval(id);
   }, [hunted]);
   const hex: Hex = state.phase === "question" && meP?.choice === null && meP.cursorHex && now < meP.cursorHex.until ? meP.cursorHex.type : null;
+  // Horror: on normal cards the lantern ring is there from the start (also while the host reads, and for watchers).
+  const ringOn = ringShown(state, h, !!spectator);
+  // Room darkness for the card backing and the answer mask (never the flicker: that stays on the room background).
+  const shellStyle = h.on ? ({ "--hz-dim": String(h.veilOpacity), "--hz-mask": String(h.veilOpacity) } as React.CSSProperties) : undefined;
 
   return (
-    <div className="tbl-shell" data-testid="table-screen">
+    <div className={`tbl-shell ${h.nightVision ? "hz-nv" : ""}`} data-testid="table-screen" data-night-vision={h.nightVision || undefined} style={shellStyle}>
       {h.on && <HorrorLayer h={h} muted={s.muted} seed={seedOf(state.code, state.daily ?? 1)} />}
       {/* Horror: the four edge breaches at the table's real edges (above the card, under the ring and the scare). */}
       {h.on && !reveal && !spectator && (
@@ -99,7 +103,7 @@ export function TableScreen(props: TableProps) {
           onCheck={(e, slot) => { if (props.onCheck) props.onCheck(e, slot); else if (e === "left" || e === "right") props.onPeek?.(e); }} />
       )}
       {/* One ring for the whole card: above the line it catches bombs, below it is the lantern spotlight. Taps pass through it. */}
-      {!reveal && !spectator && state.phase === "question" && !state.reading && (
+      {ringOn && (
         <div ref={ringRef} data-testid="catch-ring" aria-hidden="true" className={`tbl-ring ${state.mine?.wide ? "is-wide" : ""}`} />
       )}
       <aside className="tbl-side tbl-side-l" aria-label="Table chat">
@@ -167,6 +171,15 @@ export function TableScreen(props: TableProps) {
       )}
     </div>
   );
+}
+
+/** Is the lantern / catch ring on screen? Players: whenever the clock runs. Horror normal cards: also while the host
+ * reads and for watchers, so everyone can peek at the answers in the dark. */
+function ringShown(state: RoomState, h: Horror, spectator: boolean): boolean {
+  if (state.phase !== "question") return false;
+  const recall = (state.recallIndices ?? []).includes((state.round ?? 0) - 1);
+  if (h.on && !recall) return true;
+  return !spectator && !state.reading;
 }
 
 function TimerPlate({ left, reveal, reading, flash }: { left: number; reveal: boolean; reading: boolean; flash: boolean }) {
@@ -334,7 +347,10 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
   const radius = ringRadius(tier?.paddleWidthPct ?? 30, !!state.mine?.wide);
   const radiusRef = useRef(radius);
   radiusRef.current = radius;
-  const live = state.phase === "question" && !state.reading;
+  const live = ringShown(state, props.h, !!spectator);
+  // Only a seated player with the clock running tells the server where the ring is (watchers and the reading stay local).
+  const reportRef = useRef(false);
+  reportRef.current = !spectator && !state.reading;
 
   // The finger or mouse sets where the ring wants to be. The ring follows at most one card width per half second, in any direction.
   useEffect(() => {
@@ -404,7 +420,7 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
             if (el) { el.classList.remove("is-catch"); void el.offsetWidth; el.classList.add("is-catch"); }
             // Flush the catch ring position to the server immediately (even if hovering steady without further pointer movement).
             sent.current = { t: t0, x: sx, y: sy };
-            moveRef.current(Math.round(sx * 1000) / 1000, Math.round(sy * 1000) / 1000, Math.round(g.k * 1000) / 1000);
+            if (reportRef.current) moveRef.current(Math.round(sx * 1000) / 1000, Math.round(sy * 1000) / 1000, Math.round(g.k * 1000) / 1000);
           }
         }
         // The Horror spotlight and the Dark-Room mask read these.
@@ -417,7 +433,7 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
         const moved = Math.hypot(sx - sent.current.x, (sy - sent.current.y) * g.k);
         // While a bomb is falling the ring reports twice as often.
         const every = bombsRef.current.length ? 50 : 100;
-        if (t - sent.current.t >= every && moved >= 0.008) {
+        if (reportRef.current && t - sent.current.t >= every && moved >= 0.008) {
           sent.current = { t, x: sx, y: sy };
           moveRef.current(Math.round(sx * 1000) / 1000, Math.round(sy * 1000) / 1000, Math.round(g.k * 1000) / 1000);
         }
@@ -478,8 +494,9 @@ function Card(props: TableProps & { hex: Hex; meP: Player | undefined; posRef: R
         {reveal ? <ResultRows state={state} meP={meP} /> : spectator ? <SpectatorPicks state={state} /> : <Answers {...props} drag={drag} />}
         {/* Ink lands on the answers themselves (taps pass straight through, gone after 4 s) */}
         {ink && !reveal && <InkSplat ink={ink} />}
-        {/* Dark-Room Recall: the answers sit in shadow except where the lantern ring lights them. Taps still pass through. */}
-        {props.h.darkRoom && !spectator && <div aria-hidden="true" data-testid="hz-darkroom" className="hz-darkroom" />}
+        {/* Horror normal cards: the English answers sit in the dark except inside the lantern ring (also for watchers).
+            Never on Recall cards or in the Reveal. Taps pass straight through; the ink and my locked-in row sit above it. */}
+        {props.h.darkRoom && !reveal && <div aria-hidden="true" data-testid="hz-darkroom" className="hz-darkroom" />}
       </div>
     </section>
   );
@@ -562,7 +579,7 @@ function Answers(props: TableProps & { hex: Hex; meP: Player | undefined; drag: 
         return (
           <div
             key={`${state.round}-${i}`}
-            className="tbl-rowwrap"
+            className={`tbl-rowwrap ${mine === i ? "is-mine" : ""}`}
             onPointerDown={() => {
               if (!heavy || mine !== null || out) return;
               setHold(i);

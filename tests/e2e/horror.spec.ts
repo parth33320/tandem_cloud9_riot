@@ -139,31 +139,47 @@ test('below 40 percent the light flickers (at most 3 flashes a second); the No f
   await expect(page.getByTestId('hz-dark')).not.toHaveClass(/is-flicker/);
 });
 
-test('below 25 percent: green tint and the word Low (not colour alone); above it, neither', async ({ page }) => {
+/** Is the element the top thing where it is drawn (nothing dark in front of it)? */
+const onTop = (page: Page, sel: string) => page.locator(sel).first().evaluate((el) => {
+  const r = el.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return !!hit && (el === hit || el.contains(hit));
+});
+/** The filters on the element and every ancestor (night vision shows up here). */
+const filters = (page: Page, sel: string) => page.locator(sel).first().evaluate((el) => {
+  const out: string[] = [];
+  for (let e: Element | null = el; e; e = e.parentElement) { const f = getComputedStyle(e).filter; if (f && f !== 'none') out.push(f); }
+  return out.join(' ');
+});
+/** Is this answer row drawn above the answer mask (the mask is click-through, so compare the layers, not a hit test)? */
+const aboveMask = (page: Page, i: number) => page.evaluate((idx) => {
+  const mask = document.querySelector('[data-testid="hz-darkroom"]');
+  const wrap = document.querySelector(`[data-testid="answer-row-${idx}"]`)?.closest('.tbl-rowwrap');
+  if (!mask || !wrap) return true;
+  const z = (e: Element) => { const v = getComputedStyle(e).zIndex; return v === 'auto' ? 0 : Number(v); };
+  return z(wrap) > z(mask);
+}, i);
+const setMyChoice = (page: Page, choice: number | null) => page.evaluate((c) => (window as unknown as W).__patch((s: any) => ({ players: s.players.map((p: any) => (p.id === 'me' ? { ...p, choice: c } : p)) })), choice);
+
+test('the word Low shows under 25 percent (not colour alone); there is no faint green tint any more', async ({ page }) => {
   await open(page, 'oil=30');
-  await expect(page.getByTestId('hz-tint')).toHaveCount(0);
   await expect(page.getByTestId('hz-low')).toHaveCount(0);
   await patch(page, { lanternPct: 24 });
-  await expect(page.getByTestId('hz-tint')).toBeVisible();
   await expect(page.getByTestId('hz-low')).toHaveText('Low');
+  await expect(page.getByTestId('hz-tint')).toHaveCount(0);
+  await expect(page.getByTestId('table-screen')).not.toHaveAttribute('data-night-vision', /.*/);
 });
 
-test('normal Horror cards: the word and all four answers stay lit; the breaches never cover them', async ({ page }) => {
+test('normal Horror card at 12% oil: the room darkens behind the table, only the English answers are masked, tightly cut at the ring', async ({ page }) => {
   await open(page, 'oil=12&edges=3,3,3,3');
-  await expect(page.getByTestId('hz-darkroom')).toHaveCount(0);
-  expect(await coverers(page)).toEqual([]);
-  await page.getByTestId('answer-row-1').click();
-  expect((await calls(page)).some((c) => c[0] === 'choose' && c[1] === 1)).toBe(true);
-});
-
-test('Recall assembly stays lit (no dark room or oil veil); Dark-Room Recall keeps choice rows in shadow except where the lantern ring is', async ({ page }) => {
-  await open(page, 's=recall&oil=20&edges=1,1,1,1');
-  await expect(page.getByTestId('recall-tiles')).toBeVisible();
-  await expect(page.getByTestId('hz-darkroom')).toHaveCount(0);
-  await expect(page.getByTestId('hz-oil-veil')).toHaveCount(0);
-  await page.locator('.tbl-tiles').getByRole('button').first().click();
-
-  await open(page, 's=recall-choice&oil=70&edges=1,1,1,1');
+  // the room darkness is behind the table, not over it
+  const veil = page.getByTestId('hz-oil-veil');
+  await expect(veil).toHaveCSS('z-index', '0');
+  await expect(veil).toHaveCSS('pointer-events', 'none');
+  // the card backing darkens with the room
+  expect(Number(await page.getByTestId('table-screen').evaluate((e) => (e as HTMLElement).style.getPropertyValue('--hz-dim')))).toBeGreaterThan(0.7);
+  expect(await page.getByTestId('question-card').evaluate((e) => getComputedStyle(e).backgroundImage)).toMatch(/^linear-gradient\(rgba\(0, 0, 0, 0\.8/);
+  // the answer mask covers the rows (click-through) and nothing else
   const mask = page.getByTestId('hz-darkroom');
   await expect(mask).toBeVisible();
   await expect(mask).toHaveCSS('pointer-events', 'none');
@@ -171,22 +187,128 @@ test('Recall assembly stays lit (no dark room or oil veil); Dark-Room Recall kee
   const m = (await mask.boundingBox())!;
   expect(m.y).toBeLessThanOrEqual(rows.y + 1);
   expect(m.y + m.height).toBeGreaterThanOrEqual(rows.y + rows.height - 1);
-  // the word is not under the mask, and the breaches are reachable
-  const word = (await page.locator('.tbl-word-text').boundingBox())!;
-  expect(word.y + word.height).toBeLessThan(m.y);
+  // the cut-out hugs the drawn ring radius (no wide bleed)
+  await page.mouse.move(rows.x + rows.width / 2, rows.y + rows.height * 0.8);
+  await page.waitForTimeout(700);
+  const cut = await page.locator('.tbl-card').evaluate((card) => {
+    const r = parseFloat((card as HTMLElement).style.getPropertyValue('--ring-r'));
+    const bg = getComputedStyle(card.querySelector('[data-testid="hz-darkroom"]')!).backgroundImage;
+    return { r, bg };
+  });
+  const stops = [...cut.bg.matchAll(/(-?[\d.]+)px/g)].map((x) => Number(x[1]));
+  expect(cut.r).toBeGreaterThan(10);
+  expect(stops.some((s) => Math.abs(s - (cut.r - 1)) < 0.6), cut.bg).toBe(true);
+  expect(stops.some((s) => Math.abs(s - (cut.r + 1)) < 0.6), cut.bg).toBe(true);
+  // the word, the reading, the top bar, the rank strip and the rail stay lit and untinted
+  for (const sel of ['.tbl-word-text', '.tbl-reading', '[data-testid="settings-btn"]', '[data-testid="mute-btn"]', '[data-testid="rank-strip"]', '[data-testid="ability-spin"]', '[data-testid="hz-lantern"]']) {
+    expect(await onTop(page, sel), `${sel} is lit`).toBe(true);
+  }
+  expect(await filters(page, '.tbl-word-text')).toBe('');
+  // the answers themselves are under the mask, but taps still reach them
+  expect(await aboveMask(page, 3)).toBe(false);
+  await page.getByTestId('answer-row-1').click();
+  expect((await calls(page)).some((c) => c[0] === 'choose' && c[1] === 1)).toBe(true);
+  // the breaches stay on top and clickable
   for (const e of ['left', 'right', 'top', 'bottom']) {
     const b = (await page.getByTestId(`hole-${e}-0`).boundingBox())!;
     const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-testid^="hole-"]')?.getAttribute('data-testid'), [b.x + b.width / 2, b.y + b.height / 2]);
     expect(hit, `${e} hole is on top`).toBe(`hole-${e}-0`);
   }
-  // in the dark the hole frames fade; only the red rims, the props and the word stay
   await expect(page.getByTestId('hz-edges')).toHaveClass(/is-dark/);
-  await expect(page.locator('.hz-hole-frame').first()).toHaveCSS('filter', /brightness\(0\.12\)/);
   await expect(page.locator('.hz-hole-rim').first()).toBeVisible();
-  // moving the ring down over the answer rows moves the lit spot there
-  const ringY = () => page.locator('.tbl-card').evaluate((el) => parseFloat((el as HTMLElement).style.getPropertyValue('--ring-ry')));
+  // locking in lights up only my row; the other three stay in the dark until the Reveal
+  await setMyChoice(page, 2);
+  expect(await aboveMask(page, 2)).toBe(true);
+  expect(await aboveMask(page, 0)).toBe(false);
+  expect(await aboveMask(page, 3)).toBe(false);
+});
+
+test('at 0% oil the mask is pitch black outside the ring; bombs and ink stay above the dark', async ({ page }) => {
+  await open(page, 's=bombs&oil=0&edges=1,1,1,1');
+  expect(await page.getByTestId('table-screen').evaluate((e) => (e as HTMLElement).style.getPropertyValue('--hz-mask'))).toBe('1');
+  await expect(page.getByTestId('hz-oil-veil')).toHaveCSS('z-index', '0');
+  await expect(page.getByTestId('falling-bomb').first()).toBeVisible();
+  expect(await filters(page, '[data-testid="falling-bomb"]')).toContain('sepia');
+  await open(page, 's=ink&oil=5&edges=1,1,1,1');
+  const ink = page.getByTestId('ink-splat');
+  await expect(ink).toBeVisible();
+  await expect(ink).toHaveCSS('pointer-events', 'none');
+  const z = await page.evaluate(() => ({ ink: Number(getComputedStyle(document.querySelector('.tbl-ink')!).zIndex), mask: Number(getComputedStyle(document.querySelector('.hz-darkroom')!).zIndex) }));
+  expect(z.ink).toBeGreaterThan(z.mask);
+});
+
+test('every Recall card stays fully lit at low oil: no answer mask over the prompt, the tiles or the choices', async ({ page }) => {
+  await open(page, 's=recall&oil=8&edges=1,1,1,1');
+  await expect(page.getByTestId('recall-tiles')).toBeVisible();
+  await expect(page.getByTestId('hz-darkroom')).toHaveCount(0);
+  expect(await onTop(page, '.tbl-tiles button')).toBe(true);
+  await page.locator('.tbl-tiles').getByRole('button').first().click();
+  await open(page, 's=recall-choice&oil=8&edges=1,1,1,1');
+  await expect(page.getByTestId('hz-darkroom')).toHaveCount(0);
+  expect(await onTop(page, '[data-testid="answer-row-0"]')).toBe(true);
+  expect(await onTop(page, '[data-testid="answer-row-3"]')).toBe(true);
+  // Reverse Recall (cjkChoice) too
+  await patch(page, { recallKind: 'cjkChoice' });
+  await expect(page.getByTestId('hz-darkroom')).toHaveCount(0);
+  expect(await onTop(page, '[data-testid="answer-row-2"]')).toBe(true);
+});
+
+test('the Reveal at 0% oil: the room is dark, but the meanings, the note, the results and every button stay lit', async ({ page }) => {
+  await open(page, 's=reveal&oil=0&rs=8');
+  await expect(page.getByTestId('hz-oil-veil')).toBeVisible();
+  await expect(page.getByTestId('hz-darkroom')).toHaveCount(0);
+  for (const sel of ['.tbl-rel', '.tbl-reveal .tbl-meaning', '.tbl-note', '[data-testid="next-card"]', '[data-testid="votes-btn"]', '[data-testid="full-list-btn"]', '[data-testid="settings-btn"]', '[data-testid="mute-btn"]']) {
+    if (!(await page.locator(sel).count())) continue;
+    expect(await onTop(page, sel), `${sel} is lit`).toBe(true);
+  }
+  for (const sel of ['.tbl-rel', '.tbl-reveal .tbl-meaning', '.tbl-note']) if (await page.locator(sel).count()) expect(await filters(page, sel), `${sel} untinted`).toBe('');
+});
+
+test('night vision only under 5% oil: the game UI turns green, the words stay untinted', async ({ page }) => {
+  for (const oil of [24, 10, 5]) {
+    await open(page, `oil=${oil}`);
+    await expect(page.getByTestId('table-screen')).not.toHaveAttribute('data-night-vision', /.*/);
+    expect(await filters(page, '[data-testid="ability-rail"]')).toBe('');
+  }
+  for (const oil of [4, 0]) {
+    await open(page, `oil=${oil}&edges=1,1,1,1`);
+    await expect(page.getByTestId('table-screen')).toHaveAttribute('data-night-vision', 'true');
+    await expect(page.getByTestId('hz-oil-veil')).toHaveAttribute('data-night-vision', 'true');
+    for (const sel of ['[data-testid="ability-rail"]', '[data-testid="rank-strip"]', '[data-testid="settings-btn"]', '.hz-lantern-art', '[data-testid="answer-row-1"]']) {
+      expect(await filters(page, sel), `${sel} is green`).toContain('sepia');
+    }
+    for (const sel of ['.tbl-word-text', '.tbl-reading', '[data-testid="hz-low"]', '.hz-hole-rim']) {
+      if (await page.locator(sel).count()) expect(await filters(page, sel).then((f) => f.includes('sepia')), `${sel} keeps its colour`).toBe(false);
+    }
+    await setMyChoice(page, 1);
+    expect(await filters(page, '[data-testid="answer-row-1"]'), 'my locked-in row keeps its colour').not.toContain('sepia');
+  }
+  await open(page, 's=reveal&oil=0&rs=8');
+  await expect(page.getByTestId('table-screen')).toHaveAttribute('data-night-vision', 'true');
+  expect(await filters(page, '[data-testid="next-card"]')).toContain('sepia');
+  expect(await filters(page, '.tbl-rel')).toBe('');
+  await open(page, 's=recall&oil=2');
+  expect(await filters(page, '.tbl-tiles button')).not.toContain('sepia');
+});
+
+test('watchers and the host reading: the lantern ring and the answer mask are there on normal cards; watchers never send the ring', async ({ page }) => {
+  await open(page, 'oil=30&spec=1&edges=1,1,1,1');
+  await expect(page.getByTestId('catch-ring')).toBeVisible();
+  await expect(page.getByTestId('hz-darkroom')).toBeVisible();
+  const rows = (await page.getByTestId('answer-rows').boundingBox())!;
   await page.mouse.move(rows.x + rows.width / 2, rows.y + rows.height / 2);
-  await expect.poll(async () => Math.abs((await ringY()) - rows.height / 2), { timeout: 4000 }).toBeLessThan(14);
+  await page.waitForTimeout(600);
+  expect((await calls(page)).some((c) => c[0] === 'ring'), 'a watcher keeps the ring local').toBe(false);
+  await open(page, 'oil=30&edges=1,1,1,1');
+  await patch(page, { reading: true });
+  await expect(page.getByTestId('timer-reading')).toBeVisible();
+  await expect(page.getByTestId('catch-ring')).toBeVisible();
+  await expect(page.getByTestId('hz-darkroom')).toBeVisible();
+  const before = (await calls(page)).filter((c) => c[0] === 'ring').length;
+  await page.mouse.move(rows.x + rows.width / 3, rows.y + rows.height / 3);
+  await page.waitForTimeout(600);
+  expect((await calls(page)).filter((c) => c[0] === 'ring').length, 'no ring reports while the host reads').toBe(before);
+  expect(await page.locator('.tbl-card').evaluate((el) => (el as HTMLElement).style.getPropertyValue('--ring-ry'))).not.toBe('');
 });
 
 test('the edge where the monster is rattles; shining the lantern on a hole is free: empty shows its dim inside, the occupied one shows the eyes', async ({ page }) => {

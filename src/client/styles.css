@@ -701,14 +701,16 @@
 
 /* ======================================================================
    Horror Mode. The room's darkness, tint, lightning and the owed jumpscare are drawn BEHIND the table.
-   The card itself is dark with a warm pool where the lantern ring is; the word stays crisp, and on normal
-   cards the answers stay bright. Only Dark-Room Recall cards put the answers in shadow (.hz-darkroom),
-   lit only by the ring. Bombs and the four edge breaches sit above the dark with a rim of light.
+   Layers, bottom to top: room darkness (.hz-dark, .hz-oil-veil, z 0, the only one that flickers) < the table
+   (card backing darkened with --hz-dim, its words never dimmed; top bar, rank strip, rail, Reveal panel) <
+   the answer mask on normal cards (.hz-darkroom, z 3 inside .tbl-rows, cut out tightly at the ring) < my
+   locked-in row (4) < ink (8) < edge breaches (45) < ring (50) < jumpscare (95) < tooltips (220).
+   Recall cards and the Reveal have no answer mask. Under 5% oil the game UI turns night-vision green.
    ====================================================================== */
 .tbl-shell > .tbl-col-main, .tbl-shell > .tbl-side { position: relative; }
-.tbl-shell > .hz-dark, .tbl-shell > .hz-tint, .tbl-shell > .hz-lightning { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
-/* Progressive oil dimming veil above game area & multiple choices, leaving ONLY question word (42), edges (45), ring (50), scare (95) above it */
-.tbl-shell > .hz-oil-veil { position: fixed; inset: 0; z-index: 40; pointer-events: none; transition: background-color .35s ease; }
+.tbl-shell > .hz-dark, .tbl-shell > .hz-lightning { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+/* Room darkness by oil: behind the whole table, never over a word, a button, a bomb or a breach. */
+.tbl-shell > .hz-oil-veil { position: fixed; inset: 0; z-index: 0; pointer-events: none; transition: background-color .35s ease; }
 /* the scare is above the table */
 .tbl-shell > .hz-scare { position: fixed; inset: 0; z-index: 95; width: 100vw; height: 100dvh; pointer-events: none; overflow: hidden; }
 .tbl-abil { position: relative; }
@@ -717,7 +719,6 @@
 /* Sparse periodic sputter in low oil instead of continuous pulsing; off with No flash or reduce motion. */
 .hz-dark.is-flicker { animation: hz-flicker 7.5s linear infinite; }
 @keyframes hz-flicker { 0%, 89%, 100% { opacity: 1; } 91% { opacity: .86; } 93% { opacity: .98; } 95% { opacity: .8; } 97% { opacity: 1; } }
-.hz-tint { background: rgba(46, 120, 72, .2); }
 /* Lightning: a cool, dim flash at the edges of the room, 0.18 s, at most one every 0.4 s. Never over the card. */
 .hz-lightning { background: radial-gradient(ellipse at 50% 50%, rgba(170,200,255,0) 38%, rgba(170,200,255,.14) 72%, rgba(205,225,255,.3) 100%); animation: hz-bolt .18s ease-out both; }
 @keyframes hz-bolt { 0% { opacity: 0; } 15% { opacity: 1; } 40% { opacity: .35; } 55% { opacity: .8; } 100% { opacity: 0; } }
@@ -742,13 +743,13 @@
 /* the card in the dark: a warm pool of light where the lantern ring is */
 [data-skin="horror"] .tbl-card { background:
   radial-gradient(circle at var(--ring-x, 50%) var(--ring-y, 60%), rgba(255,186,104,.16) 0, rgba(255,186,104,.05) calc(var(--ring-r, 50px) * 1.6), rgba(0,0,0,0) calc(var(--ring-r, 50px) * 2.8)),
+  linear-gradient(rgba(0,0,0,var(--hz-dim, 0)), rgba(0,0,0,var(--hz-dim, 0))),
   linear-gradient(180deg, rgba(12,7,6,.56), rgba(12,7,6,.56)); box-shadow: inset 0 0 0 1px rgba(90,20,20,.5), 0 18px 30px -10px rgba(0,0,0,.8); }
-[data-skin="horror"] .tbl-qcard { background: radial-gradient(circle at 20% 18%, rgba(120,62,38,.18), transparent 46%), radial-gradient(circle at 82% 85%, rgba(92,24,18,.24), transparent 52%), linear-gradient(170deg, #1d1512, #0b0706); color: #e8dccb; border: 1px solid #6b231e; border-radius: 5px; padding: 10px 8px;
+/* the question card's backing darkens with the room (a background layer, so its words stay fully lit) */
+[data-skin="horror"] .tbl-qcard { background: linear-gradient(rgba(0,0,0,var(--hz-dim, 0)), rgba(0,0,0,var(--hz-dim, 0))), radial-gradient(circle at 20% 18%, rgba(120,62,38,.18), transparent 46%), radial-gradient(circle at 82% 85%, rgba(92,24,18,.24), transparent 52%), linear-gradient(170deg, #1d1512, #0b0706); color: #e8dccb; border: 1px solid #6b231e; border-radius: 5px; padding: 10px 8px;
   box-shadow: 0 7px 18px rgba(0,0,0,.82), inset 0 0 0 3px #120d0b, inset 0 0 0 4px rgba(138,74,40,.38); }
 [data-skin="horror"] .tbl-qcard.has-prose { padding: 8px 14px; }
 [data-skin="horror"] .tbl-word-text { color: #f6efe0; text-shadow: 0 0 1px rgba(255,255,255,.6), 0 2px 0 #000; }
-[data-skin="horror"] .tbl-card:not(.is-recall-card) .tbl-word-text,
-[data-skin="horror"] .tbl-card:not(.is-recall-card) .tbl-form { position: relative; z-index: 42; }
 /* Give the 4 outer edges of the mobile display room for breaches & shiny props without scrolling */
 .tbl-shell:has(.hz-edges) .tbl-col-main { padding: 44px 24px 44px; }
 [data-skin="horror"] .tbl-word,
@@ -852,8 +853,20 @@
 .hz-edges.is-dark .hz-hole[data-lit] .hz-hole-frame { filter: none; }
 
 /* Dark-Room Recall: the answers sit in shadow except inside the lantern ring. Taps pass through. */
+/* Normal Horror cards: the English answers are dark by oil (--hz-mask, pitch black at 0%) except inside the lantern ring,
+   cut out tightly at the drawn ring radius. It never flickers. My locked-in row and the ink sit above it. */
 .hz-darkroom { position: absolute; inset: -2px; z-index: 3; pointer-events: none;
-  background: radial-gradient(circle at var(--ring-rx, 50%) var(--ring-ry, -400px), rgba(6,3,3,0) 0, rgba(6,3,3,0) var(--ring-r, 50px), rgba(6,3,3,.97) calc(var(--ring-r, 50px) * 1.55)); }
+  background: radial-gradient(circle at var(--ring-rx, 50%) var(--ring-ry, -400px), rgba(4,2,2,0) 0, rgba(4,2,2,0) calc(var(--ring-r, 50px) - 1px), rgba(4,2,2,var(--hz-mask, 0)) calc(var(--ring-r, 50px) + 1px)); }
+.tbl-shell.hz-nv .hz-darkroom { background: radial-gradient(circle at var(--ring-rx, 50%) var(--ring-ry, -400px), rgba(2,14,5,0) 0, rgba(2,14,5,0) calc(var(--ring-r, 50px) - 1px), rgba(2,14,5,var(--hz-mask, 0)) calc(var(--ring-r, 50px) + 1px)); }
+.tbl-rows.is-q .tbl-rowwrap.is-mine { position: relative; z-index: 4; }
+/* Night vision (under 5% oil): the game UI goes green; the card's words, Recall, the Reveal text, tooltips, the red rift rims,
+   a rattling prop, the LOW label and my locked-in row keep their colour. */
+.tbl-shell.hz-nv { --hz-nv-filter: sepia(1) saturate(2.6) hue-rotate(58deg) brightness(1.05); }
+.tbl-shell.hz-nv .tbl-bar .tbl-id, .tbl-shell.hz-nv .tbl-bar .tbl-tools, .tbl-shell.hz-nv .tbl-bar .tbl-timer, .tbl-shell.hz-nv .tbl-bar > .tbl-tag,
+.tbl-shell.hz-nv .hz-lantern-art, .tbl-shell.hz-nv .hz-oil b, .tbl-shell.hz-nv .tbl-strip, .tbl-shell.hz-nv .tbl-killer,
+.tbl-shell.hz-nv .tbl-abil, .tbl-shell.hz-nv .tbl-reveal-panel, .tbl-shell.hz-nv .tbl-side, .tbl-shell.hz-nv .tbl-bomb, .tbl-shell.hz-nv .tbl-ink,
+.tbl-shell.hz-nv .hz-edge:not(.is-rattling) .hz-edge-prop,
+.tbl-shell.hz-nv .tbl-card:not(.is-recall-card) .tbl-rows.is-q .tbl-rowwrap:not(.is-mine) { filter: var(--hz-nv-filter); }
 
 /* my face right above the multiple choices */
 .hz-railface { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex: none; position: relative; z-index: 2; border-radius: 50%; background: radial-gradient(circle, #0d0707 62%, transparent 74%); }
