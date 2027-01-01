@@ -12,7 +12,7 @@ import { WORDS, dealRound, dealWord, dealReverseRecall, reverseEligible } from '
 import type { Word } from '../client/lib/words';
 import { getJSON, mutateJSON, Conflict } from './store';
 import { getHintsBatch, type WordHint } from './db/hints-dao.js';
-import { recordMatchLog, type PlayerMatchSummary } from './db/telemetry-dao.js';
+import { classifyArchetype, recordMatchLog, type PlayerMatchSummary } from './db/telemetry-dao.js';
 import * as botAi from './bot-ai.js';
 import * as H from './horror';
 import * as B from '../shared/bombs.js';
@@ -162,6 +162,19 @@ type Seat = {
   botHzCheckAt?: number | undefined;
   /** Bots: bell-curve skill and how often this bot has spun the slot. */
   botZ?: number | undefined; spinCount?: number | undefined;
+  /** Game Director: this game's split economy and play counters (server only, reset on card 1, sent to telemetry at the end). */
+  stats?: SeatStats | undefined;
+  /** Anti-cheese: a short guard after several chaos hits in a row, a softer shield and more Disarm / Peek in the slot. */
+  chaosGuardUntil?: number | undefined;
+  softShieldUntilRound?: number | undefined;
+  scoutBoostUntilRound?: number | undefined;
+  /** The card this seat last collected a bounty on #1 (one per card). */
+  bountyRound?: number | undefined;
+};
+export type SeatStats = {
+  macroPts?: number; aggroPts?: number; bombs?: number; shields?: number; spins?: number;
+  hitsLanded?: number; hitsTaken?: number; hitStreak?: number; lastHitRound?: number;
+  answerMsSum?: number; answers?: number; perks?: string[]; bounties?: number;
 };
 type Msg = { id: string; name: string; text: string; channel: 'players' | 'spectators' };
 type Stored = {
@@ -216,6 +229,8 @@ type Stored = {
   nextBotBombAt?: number | undefined;
   /** Who has led after each card, and for how many cards in a row (the Game Director reads it). */
   leadStreak?: { id: string; n: number } | undefined;
+  /** The Game Director's call for the current card (bot-ai.js evaluateDirective). Server-decided, public. */
+  director?: Record<string, any> | null | undefined;
   parallelFuturePreview?: { word: string; isGuaranteedRecall?: boolean; cue?: string | undefined; expiresAt: number } | null | undefined;
   /** Prompt 6: Reveal chaos vote per seat (0-5). */
   /** Reveal votes: playerId -> perk -> votes. Each player only ever receives their own. */
@@ -365,11 +380,15 @@ function publicState(r: Room, viewerId: string | null = null) {
     correctZh: r.phase === 'question' || !r.content ? -1 : r.content.zh.correct,
     // The Killer Bot is public: everyone sees where it stands, who it hunts and how many have teamed up.
     killer: K.view(r.killer, [...r.players.values()] as any[]),
+    // The Game Director's public levers for this card (bounty on #1, knowledge card). Same for every viewer.
+    director: directorView(r),
     hiddenFrom: r.daily ? undefined : tot(r) - R.HIDE_LAST + 1,
     players: [...r.players.values()].map(({ socketId: _s, accountId, seen: _seen, online, lastReact: _l, ...p }) => {
       const viewed = R.playerView({ ...p, signedIn: !!accountId, online }, viewerId, hidden) as Record<string, any>;
       // v2 Section 13.4: never leak opponent cleanKnowledgeTotal on dark-score cards (Cards 8-10).
       if (hidden && p.id !== viewerId) delete viewed['cleanKnowledgeTotal'];
+      // Director counters stay on the server (they go to telemetry at the end of the game).
+      delete viewed['stats'];
       redactForViewer(viewed, p.id, viewerId, viewer?.role ?? null, r.phase);
       return Object.assign(viewed, {
         freeHintAvailable: Boolean(p.freeHintAvailable),
@@ -435,10 +454,16 @@ export function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   // The clock waits for the hosts to finish reading (at most READ_CAP_MS, long enough to read four long answers aloud).
   // Votes cast in the Reveal steer this card's spin pool, then reset.
   const tally: Record<string, number> = {};
-  for (const mine of Object.values(r.revealVotes ?? {})) for (const [perk, n] of Object.entries(mine)) tally[perk] = (tally[perk] ?? 0) + n;
+  // Game Director: while the leader is under pressure, trailing seats' votes count double in the public tally.
+  const voteW = Number(r.director?.['trailingVoteWeight'] ?? 1);
+  const voters = [...r.players.values()];
+  for (const [vid, mine] of Object.entries(r.revealVotes ?? {})) {
+    const w = voteW > 1 && (botAi as any).isTrailingSeat(voters, vid) ? voteW : 1;
+    for (const [perk, n] of Object.entries(mine)) tally[perk] = (tally[perk] ?? 0) + n * w;
+  }
   r.revealTally = tally; r.revealVotes = {};
   r.bombs = [];
-  if (round === 1) { r.killer = null; r.killerSpawned = false; }
+  if (round === 1) { r.killer = null; r.killerSpawned = false; r.director = null; }
   Object.assign(r, { round, phase: 'question', content, correct: content.correct, deadline: 0, reading: true, readUntil: Date.now() + lead + READ_CAP_MS, done: new Set() });
   if (K.shouldSpawn({ round, spawned: !!r.killerSpawned, daily: !!r.daily, practice: !!r.practiceFor, players: [...r.players.values()] as any[] })) {
     r.killer = K.spawnKiller(round, [...r.players.values()] as any[], Date.now());
@@ -459,6 +484,8 @@ export function startRound(r: Room, round: number, lead: number, pool: Word[]) {
   for (const p of r.players.values()) {
     p.choice = null; p.hints = []; p.lang = null; p.gain = 0; p.lostStreak = 0;
     p.freeHints = [];
+    // A new game starts the Director's counters, guard and bounty bookkeeping again.
+    if (round === 1) { p.stats = {}; p.chaosGuardUntil = undefined; p.softShieldUntilRound = undefined; p.scoutBoostUntilRound = undefined; p.bountyRound = undefined; }
     p.answeredAt = undefined;
     p.personalDeadline = undefined;
     p.disabledChoices = []; p.mindPeekFlash = null; p.hoveredChoice = null;
@@ -506,7 +533,16 @@ function beginClock(r: Room) {
     } else {
       p.personalDeadline = undefined;
     }
+    // Game Director: a runaway leader's clock is a little shorter (at most clockTrimMs, never under 80 percent).
+    const trim = Number(r.director?.['clockTrimMs'] ?? 0);
+    if (trim > 0 && p.id === r.director?.['leaderId'] && p.role === 'player') p.personalDeadline = trimmedDeadline(p.personalDeadline ?? base, now, trim);
   }
+}
+/** The runaway leader's trimmed deadline: at most `trim` ms earlier, never under 80 percent of the clock. */
+export function trimmedDeadline(current: number, clockStart: number, trim: number): number {
+  const floor = clockStart + Math.round(ROUND_MS * (botAi as any).DIRECTOR_LIMITS.clockFloorFrac);
+  const t = Math.min(Math.max(0, trim), (botAi as any).DIRECTOR_LIMITS.clockTrimMaxMs);
+  return current <= floor ? current : Math.max(floor, current - t);
 }
 function endRound(r: Room, fx: Effect[]) {
   if (r.phase !== 'question') return;
@@ -538,7 +574,12 @@ function endRound(r: Room, fx: Effect[]) {
     // v2 unstealable Clean-Knowledge Bonus on Recall cards (+40 base, +80 with Vow 2).
     const cleanBonus = isRecallNow ? cleanBonusFor(r, p, isCorrect) : 0;
     cleanBonusById[p.id] = cleanBonus;
-    roundEarningsById[p.id] = stealablePts;
+    roundEarningsById[p.id] = Math.round(stealablePts * knowledgeMultFor(r));
+    if (p.role === 'player' && p.choice !== null && p.answeredAt && r.baseDeadline) {
+      const s = (p.stats ??= {});
+      s.answerMsSum = (s.answerMsSum ?? 0) + Math.max(0, p.answeredAt - (r.baseDeadline - ROUND_MS));
+      s.answers = (s.answers ?? 0) + 1;
+    }
   }
   finalizeLiveRoundEconomy(r, roundEarningsById, correctById);
   r.phase = 'reveal'; r.reading = false; r.deadline = 0; r.baseDeadline = 0; r.readUntil = 0;
@@ -588,6 +629,7 @@ function endRound(r: Room, fx: Effect[]) {
       const cleanBonus = cleanBonusById[p.id] ?? 0;
       p.gain = (roundEarningsById[p.id] ?? 0) + cleanBonus;
       p.score += p.gain; p.correct = (p.correct ?? 0) + 1;
+      (p.stats ??= {}).macroPts = (p.stats.macroPts ?? 0) + p.gain;
       if (cleanBonus > 0) {
         p.cleanKnowledgeTotal = (p.cleanKnowledgeTotal ?? 0) + cleanBonus;
         r.matchLedger = r.matchLedger ?? [];
@@ -630,6 +672,14 @@ function endRound(r: Room, fx: Effect[]) {
     }
   }
 
+  // Game Director bounty: outscoring the runaway leader on a False Friend card pays the visible bounty.
+  if (r.director?.['leaderBountyActive'] && word?.relation === 'false') {
+    const lead = r.players.get(String(r.director['leaderId'] ?? ''));
+    if (lead) for (const p of r.players.values()) {
+      if (p.role === 'player' && p.id !== lead.id && (p.gain ?? 0) > (lead.gain ?? 0)) payBounty(r, fx, p, lead, 'Bounty: outscored #1 on a False Friend');
+    }
+  }
+  (botAi as any).settleChaosStreaks([...r.players.values()], r.round);
   // Stage 3: the Killer Bot takes its share from the player it hunts, then moves above them.
   if (r.killer?.active) killerAtReveal(r, fx);
   // AI Game Director: remember who leads, and steer upcoming cards.
@@ -655,19 +705,30 @@ function finish(r: Room, fx: Effect[]) {
       summary_json: {
         perCardScores: [],
         players: activeSeats.map((p) => {
+          const s = p.stats ?? {};
           const entry: PlayerMatchSummary = {
             id: p.id,
             name: p.name,
             finalScore: Number(p.score ?? 0),
-            bombsBought: Number(p.bombRound ? 1 : 0),
+            bombsBought: Number(s.bombs ?? 0),
             bombsBounced: 0,
-            shieldsBought: Number(p.shield || p.hasShield ? 1 : 0),
-            avgAnswerMs: null,
-            quitRound: p.online ? null : r.round,
+            shieldsBought: Number(s.shields ?? 0),
+            spinsMade: Number(s.spins ?? 0),
+            chaosHitsLanded: Number(s.hitsLanded ?? 0),
+            chaosHitsTaken: Number(s.hitsTaken ?? 0),
+            correctAnswers: Number(p.correct ?? 0),
+            cardsPlayed: Number(p.played ?? 0),
+            macroPts: Math.round(Number(s.macroPts ?? 0)),
+            aggroPts: Math.round(Number(s.aggroPts ?? 0)),
+            bounties: Number(s.bounties ?? 0),
+            avgAnswerMs: s.answers ? Math.round(Number(s.answerMsSum ?? 0) / s.answers) : null,
+            quitRound: p.online || p.isBot ? null : r.round,
             quitAfterEffect: null,
-            perksTriggered: p.activePerk ? [p.activePerk] : [],
+            perksTriggered: [...(s.perks ?? [])],
+            isBot: !!p.isBot,
           };
           if (p.id in startSnap) entry.card10StartScore = Number(startSnap[p.id]);
+          entry.archetype = classifyArchetype(entry);
           return entry;
         }),
         leaderboard: sortedLeaderboard,
@@ -941,14 +1002,42 @@ export function getRoomBellCurve(room: Record<string, any>): BellCurveData | nul
   for (const [id, tier] of Object.entries(curve.byId)) {
     const v = (botAi as any).directorVoteBudget(Number((tier as any).revealVotes ?? 0), Number((tier as any).revealVoteMaxPerk ?? 0), ds, id);
     (tier as any).revealVotes = v.budget; (tier as any).revealVoteMaxPerk = v.perPerk;
+    // The client shows the real shield price: the leader's turtle tax and the anti-cheese discount are in it.
+    (tier as any).shieldPriceMult = shieldMultFor(room, id);
   }
   return curve;
 }
 
-export function getPlayerItemCost(room: Record<string, any>, playerId: string, basePrice: number) {
+/** Shield price multiplier: a runaway leader pays the Director's tax; a seat just guarded after chaos hits pays less. */
+export function shieldMultFor(room: Record<string, any>, playerId: string): number {
+  const d = room.director;
+  let m = d && d.leaderId === playerId ? Math.min((botAi as any).DIRECTOR_LIMITS.shieldTaxMax, Math.max(1, Number(d.shieldTaxMult ?? 1))) : 1;
+  const seat = seatByIdOf(room, playerId);
+  if (seat && Number(seat.softShieldUntilRound ?? -1) >= Number(room.round ?? 0)) m *= (botAi as any).DIRECTOR_LIMITS.chaosShieldSoftMult;
+  return Number(m.toFixed(3));
+}
+/** Bomb price multiplier: cheaper for a rival throwing at the runaway leader while the bounty is on. */
+export function bombMultFor(room: Record<string, any>, playerId: string, targetId: string | null | undefined): number {
+  const d = room.director;
+  if (!d?.leaderBountyActive || !targetId || targetId !== d.leaderId || playerId === d.leaderId) return 1;
+  return Math.max((botAi as any).DIRECTOR_LIMITS.bombDiscountMin, Math.min(1, Number(d.bombDiscountMult ?? 1)));
+}
+/** A right answer's multiplier on the Director's high-stakes knowledge card (never on top of the Card 10 double). */
+export function knowledgeMultFor(room: Record<string, any>): number {
+  if (isCard10Room(room)) return 1;
+  return Math.max(1, Math.min((botAi as any).DIRECTOR_LIMITS.knowledgeBonusMax, Number(room.director?.knowledgeBonusMult ?? 1)));
+}
+
+/** Price of a shop item for this seat: bell-curve factor, then the Director's shield tax / bomb-at-#1 discount. */
+export function getPlayerItemCost(room: Record<string, any>, playerId: string, basePrice: number, targetId?: string | null) {
   const curve = getRoomBellCurve(room);
-  if (!curve) return basePrice;
-  return getScaledShopPrice(basePrice, curve.byId[playerId]);
+  let mult = 1;
+  if (basePrice === R.ITEM_COST.shield) mult *= shieldMultFor(room, playerId);
+  if (basePrice === R.ITEM_COST.bomb) mult *= bombMultFor(room, playerId, targetId);
+  const scaled = curve ? getScaledShopPrice(basePrice, curve.byId[playerId]) : basePrice;
+  if (mult === 1) return scaled;
+  const factor = curve?.byId?.[playerId]?.shopPriceFactor ?? 1;
+  return Math.max(1, Math.round(basePrice * factor * mult));
 }
 
 export function calculateAnswerPoints({
@@ -1038,6 +1127,7 @@ export function executeSlotSpin(
 
   player.lastSpinAt = now;
   player.spinCountRound = (player.spinCountRound ?? 0) + 1;
+  if (!bypassCooldown) { const s = (player.stats ??= {}); s.spins = (s.spins ?? 0) + 1; }
 
   // v2 Horror Mode slot spin drain (-10..-15%)
   if (room.horrorMode && player.hasHorrorVow) {
@@ -1077,6 +1167,8 @@ export function executeSlotSpin(
   ];
   // A runaway leader makes attack perks more common in everyone's spin (same pool for all).
   if ((botAi as any).directorState(seatListOf(room), room.leadStreak).pressure >= 0.5) pool.push('MICRO_STEAL', 'TIME_STEAL', 'SHORT_BET', 'MICRO_STEAL');
+  // Anti-cheese: a seat that was just guarded after several chaos hits finds Disarm and Peek more often (its own spins only).
+  if (Number(player.scoutBoostUntilRound ?? -1) >= Number(room.round ?? 0)) pool.push(EXTENDED_PERKS.DISARM, EXTENDED_PERKS.MIND_PEEK, EXTENDED_PERKS.DISARM, EXTENDED_PERKS.MIND_PEEK);
   // Reveal votes add extra entries for the voted perks (small, public, same rule for everyone).
   for (const [perk, n] of Object.entries((room.revealTally ?? {}) as Record<string, number>)) { if (pool.includes(perk)) for (let i = 0; i < n; i++) pool.push(perk); }
   // Prompt 5: 3-miss pity guarantee for last place in slot spins.
@@ -1088,7 +1180,9 @@ export function executeSlotSpin(
   };
 
   // Already rolled? determine whiff first before granting anything.
-  const whiffRate = tierInfo.whiffRate ?? 0;
+  // Game Director: trailing seats whiff a little less while the leader is under pressure.
+  const trailingWhiff = Number(room.director?.trailingWhiffMult ?? 1) < 1 && (botAi as any).isTrailingSeat(players, playerId) ? Number(room.director.trailingWhiffMult) : 1;
+  const whiffRate = (tierInfo.whiffRate ?? 0) * trailingWhiff;
   const whiffRng = Math.random();
   const willWhiff = whiffRng < whiffRate;
 
@@ -1113,6 +1207,7 @@ export function executeSlotSpin(
   } else {
     player.consecutiveSlotWhiffs = 0;
   }
+  { const s = (player.stats ??= {}); s.perks = [...(s.perks ?? []), rolled].slice(-60); }
 
   // Stamp Auto-Vow for next round if none active yet
   if (!player.activeVow && !isCard10Room(room)) {
@@ -1135,9 +1230,14 @@ export function executeSlotSpin(
     const res = microScoreSteal({ players, thiefId: playerId, bellCurve: curve, stickyTargetId });
     if (res.victimId && res.stolen > 0) {
       const victim = seatByIdOf(room, res.victimId);
+      if (victim && (botAi as any).chaosGuarded(victim, now)) return { perk: rolled, ...res, stolen: 0, guarded: true };
       if (victim) {
         victim.score -= res.stolen;
         player.score += res.stolen;
+        const s = (player.stats ??= {}); s.aggroPts = (s.aggroPts ?? 0) + res.stolen;
+        const guardOn = (botAi as any).noteChaosHit(victim, player, room.round, now) as boolean;
+        const bounty = isBountyTarget(room, victim) ? payBounty(room as Room, null, player as Seat, victim as Seat, 'Bounty: steal on #1') : 0;
+        return { perk: rolled, ...res, bounty, guardOn };
       }
     }
     return { perk: rolled, ...res };
@@ -1145,9 +1245,11 @@ export function executeSlotSpin(
 
   if (rolled === EXTENDED_PERKS.TIME_STEAL) {
     const res = timeSteal({ players, thiefId: playerId, baseDeadline: room.baseDeadline, currentOvertimeMs: room.overtimeMs ?? 0, now, stickyTargetId });
+    if (res.applied && res.targetId && (botAi as any).chaosGuarded(seatByIdOf(room, res.targetId), now)) return { perk: rolled, ...res, applied: false, guarded: true };
     if (res.applied && res.targetId) {
       room.overtimeMs = res.newOvertimeMs;
       const target = seatByIdOf(room, res.targetId);
+      if (target) (botAi as any).noteChaosHit(target, player, room.round, now);
       if (res.mode === 'LIVE_CLOCK') {
         if (target && res.targetPersonalDeadline !== undefined) target.personalDeadline = res.targetPersonalDeadline;
       } else {
@@ -1199,7 +1301,9 @@ export function executeSlotSpin(
     });
     if (res.applied && res.targetId && res.cursorHex) {
       const target = seatByIdOf(room, res.targetId);
+      if (target && (botAi as any).chaosGuarded(target, now)) return { perk: rolled, ...res, applied: false, guarded: true };
       if (target && target.choice === null) {
+        (botAi as any).noteChaosHit(target, player, room.round, now);
         target.cursorHex = res.cursorHex;
         if (res.hexCooldownCard >= 0) target.hexCooldownCard = res.hexCooldownCard;
       }
@@ -1317,6 +1421,32 @@ export function privateView(r: Room, id: string) {
 function ledgerPush(r: Room, p: { id: string; name: string } | undefined, label: string, delta: number) {
   (r.matchLedger ??= []).push({ round: r.round, playerId: p?.id ?? 'killer', playerName: p?.name ?? 'Killer Bot', label, delta });
 }
+/** Is this seat the runaway leader with a bounty on them right now (and still #1)? */
+export function isBountyTarget(room: Record<string, any>, t: Record<string, any> | undefined): boolean {
+  const d = room.director;
+  if (!t || !d?.leaderBountyActive || t.id !== d.leaderId) return false;
+  return seatListOf(room).every((s) => s.id === t.id || s.role !== 'player' || Number(s.score ?? 0) <= Number(t.score ?? 0));
+}
+/** Pay the visible bounty on #1 to `p` (once per card per seat). Shown on the chips and in the ledger. */
+export function payBounty(r: Room, fx: Effect[] | null, p: Seat, lead: Seat, label: string): number {
+  const amount = Math.round(Number(r.director?.['bountyPts'] ?? 0));
+  if (amount <= 0 || p.bountyRound === r.round || p.id === lead.id) return 0;
+  p.bountyRound = r.round;
+  p.score += amount;
+  const s = (p.stats ??= {}); s.aggroPts = (s.aggroPts ?? 0) + amount; s.bounties = (s.bounties ?? 0) + 1;
+  if (fx) fxPush(r, fx, 'bounty', p.id, lead.id, { amount });
+  ledgerPush(r, p, label, amount);
+  return amount;
+}
+/** The Director's public levers for clients: a bounty on #1 and the knowledge card multiplier. */
+export function directorView(r: Room) {
+  const d = r.director;
+  if (!d || r.daily || r.practiceFor || (r.phase !== 'question' && r.phase !== 'reveal')) return null;
+  const knowledgeMult = knowledgeMultFor(r);
+  const bounty = d['leaderBountyActive'] ? Number(d['bountyPts'] ?? 0) : 0;
+  if (!bounty && knowledgeMult <= 1) return null;
+  return { mode: String(d['mode']), leaderId: (d['leaderId'] as string | null) ?? null, bounty, knowledgeMult, bombAtLeaderMult: Number(d['bombDiscountMult'] ?? 1) };
+}
 /** At the Reveal the Killer Bot takes 10 percent from the player it hunts and moves above them (or leaves). */
 export function killerAtReveal(r: Room, fx: Effect[]) {
   const res = K.atReveal(r.killer!, r.round, [...r.players.values()] as any[]);
@@ -1399,6 +1529,9 @@ function fxPush(r: Room, fx: Effect[], kind: string, fromId: string | null, toId
 function spinFx(r: Room, fx: Effect[], id: string, res: Record<string, any> | null) {
   const perk = res?.['perk'];
   if (!perk || !res) return;
+  if (res['bounty'] > 0 && res['victimId']) fxPush(r, fx, 'bounty', id, res['victimId'], { amount: res['bounty'] });
+  if (res['guardOn'] && res['victimId']) fxPush(r, fx, 'guard', res['victimId'], res['victimId']);
+  if (res['guarded']) fxPush(r, fx, 'guard-block', id, res['victimId'] ?? res['targetId'] ?? null);
   if (perk === 'MICRO_STEAL' && res['victimId'] && res['stolen'] > 0) fxPush(r, fx, 'stealpts', id, res['victimId'], { amount: res['stolen'] });
   else if (perk === 'TIME_STEAL' && res['applied'] && res['targetId']) fxPush(r, fx, 'stealtime', id, res['targetId']);
   else if ((perk === 'HEAVY_CURSOR' || perk === 'INVERTED_CONTROLS') && res['applied'] && res['targetId']) fxPush(r, fx, 'cursor', id, res['targetId'], { hex: perk });
@@ -1459,6 +1592,9 @@ export function resolveBombs(r: Room, fx: Effect[], now: number) {
       } else if (out === 'shield') {
         t.shield = false; t.hasShield = false;
         fxPush(r, fx, 'shield-crack', bomb.throwerId, t.id);
+      } else if (out === 'hit' && !hazard && (botAi as any).chaosGuarded(t, now)) {
+        // Anti-cheese guard: after several chaos hits in a row the next bombs fizzle for a few seconds.
+        fxPush(r, fx, 'guard-block', bomb.throwerId, t.id);
       } else if (out === 'hit') {
         t.inkUntil = now + logic.INK_DURATION_MS;
         t.bombHitRound = r.round;
@@ -1470,7 +1606,10 @@ export function resolveBombs(r: Room, fx: Effect[], now: number) {
           fxPush(r, fx, 'stealpts', bomb.throwerId, t.id, { amount: taken });
           ledgerPush(r, t, 'Leader hit by a bomb', -taken);
           if (thrower) ledgerPush(r, thrower, 'Bomb hit the leader', taken);
+          if (thrower) { const s = (thrower.stats ??= {}); s.aggroPts = (s.aggroPts ?? 0) + taken; }
         }
+        if (!hazard && thrower && thrower.role === 'player' && thrower.id !== t.id && isBountyTarget(r, t)) payBounty(r, fx, thrower, t, 'Bounty: bomb on #1');
+        if (!hazard && (botAi as any).noteChaosHit(t, thrower ?? null, r.round, now)) fxPush(r, fx, 'guard', t.id, t.id);
         hzEvent(r, t, 'BOMB_HIT', now);
         if (hazard) {
           const bd = (logic as any).triggerStage2Breakdown(t, now);
@@ -1740,7 +1879,7 @@ rooms.post('/:code/bomb', async (c) => {
     const chosen = String(b['targetId'] ?? '');
     const t = chosen ? r.players.get(chosen) : B.defaultTarget([...r.players.values()] as any[], id, r.round) as Seat | null;
     if (!t) return false;
-    const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.bomb);
+    const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.bomb, t.id);
     if (!R.canBomb(r, p, t, cost) || B.whyNotTargetable(t as any, id)) return false;
     // Phase 1 BODY_DOUBLE: an attack fizzles against a decoy (1/N hit chance) instead of hurting anyone.
     const activeDecoys = [...r.players.values()].filter((pp) => pp.id !== t.id && pp.activePerk === R.PERKS.BODY_DOUBLE);
@@ -1750,6 +1889,7 @@ rooms.post('/:code/bomb', async (c) => {
       return false;
     }
     p.score -= cost; p.bombRound = r.round; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
+    { const s = (p.stats ??= {}); s.bombs = (s.bombs ?? 0) + 1; }
     return !!launchBomb(r, Date.now(), { throwerId: id, targetId: t.id, source: 'shop' });
   })).state });
 });
@@ -1761,6 +1901,7 @@ rooms.post('/:code/shield', async (c) => {
     const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.shield);
     if (!R.canShield(r, p, cost)) return false;
     p.score -= cost; p.shield = true; p.hasShield = true; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
+    { const s = (p.stats ??= {}); s.shields = (s.shields ?? 0) + 1; }
     fxPush(r, fx, 'shield-up', p.id, p.id);
   })).state });
 });
@@ -2090,14 +2231,15 @@ export function tickBotsHuman(r: Room, fx: Effect[], now = Date.now(), rng = Mat
       if (intent === 'perk') ok = applyPerk(r, fx, p.id);
       else if (intent === 'shield') {
         const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.shield);
-        if (R.canShield(r, p, cost)) { p.score -= cost; p.shield = true; p.hasShield = true; p.itemsUsed = (p.itemsUsed ?? 0) + 1; fxPush(r, fx, 'shield-up', p.id, p.id); ok = true; }
+        if (R.canShield(r, p, cost)) { p.score -= cost; p.shield = true; p.hasShield = true; p.itemsUsed = (p.itemsUsed ?? 0) + 1; const s = (p.stats ??= {}); s.shields = (s.shields ?? 0) + 1; fxPush(r, fx, 'shield-up', p.id, p.id); ok = true; }
       } else if (intent === 'spin') {
         try { spinFx(r, fx, p.id, executeSlotSpin(r, p.id, now)); p.spinCount = (p.spinCount ?? 0) + 1; ok = true; } catch { ok = false; }
       } else if (intent === 'bomb') {
         const t = B.defaultTarget([...r.players.values()] as any[], p.id, r.round) as Seat | null;
-        const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.bomb);
+        const cost = getPlayerItemCost(r, p.id, R.ITEM_COST.bomb, t?.id);
         if (t && R.canBomb(r, p, t, cost) && !B.whyNotTargetable(t as any, p.id)) {
           p.score -= cost; p.bombRound = r.round; p.itemsUsed = (p.itemsUsed ?? 0) + 1;
+          { const s = (p.stats ??= {}); s.bombs = (s.bombs ?? 0) + 1; }
           ok = !!launchBomb(r, now, { throwerId: p.id, targetId: t.id, source: 'shop' });
         }
       }

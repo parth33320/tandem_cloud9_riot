@@ -113,6 +113,16 @@ export function TableScreen(props: TableProps) {
             <b>{state.daily ? `Daily ${state.daily}` : state.code}</b>
             <span>{state.round}/{total}</span>
           </div>
+          {(state.director?.bounty ?? 0) > 0 && (
+            <span className="tbl-tag is-bounty" data-testid="bounty-badge" title={`Bounty on #1: +${state.director!.bounty} for a bomb or steal that lands on the leader`}>
+              <Icon name="bomb" size={11} />BOUNTY ON #1
+            </span>
+          )}
+          {(state.director?.knowledgeMult ?? 1) > 1 && (
+            <span className="tbl-tag is-know" data-testid="knowledge-badge" title={`Knowledge card: a right answer pays ${state.director!.knowledgeMult}x`} aria-label={`Knowledge card: right answers pay ${state.director!.knowledgeMult} times`}>
+              <Icon name="check" size={11} />{state.director!.knowledgeMult}x KNOWLEDGE
+            </span>
+          )}
           <TimerPlate left={left} reveal={reveal} reading={!!state.reading} flash={props.fx.some((f) => f.kind === "stealtime" && f.toId === meId)} />
           <div className="tbl-tools">
             {!state.daily && <span className="tbl-only-small"><KitButton testId="chat-btn" description={"Table chat"} icon="chat" name="Chat" size={44} badge={unread > 0 ? unread : undefined} onClick={() => setSheet("chat")} /></span>}
@@ -192,6 +202,11 @@ function KillerBanner({ killer, meId, players, calm }: { killer: NonNullable<Roo
   );
 }
 
+/** The Game Director put a bounty on this player (the runaway #1). */
+function bountyOn(state: RoomState, id: string): boolean {
+  return (state.director?.bounty ?? 0) > 0 && state.director?.leaderId === id;
+}
+
 /** Top players plus me, one chip each. The whole strip opens the full list. */
 function RankStrip({ state, meId, ranked, onOpen, reveal, fx }: { state: RoomState; meId: string; ranked: Player[]; onOpen: () => void; reveal: boolean; fx: Fx[] }) {
   if (reveal) return null; // the Reveal shows its own list
@@ -229,6 +244,7 @@ function RankStrip({ state, meId, ranked, onOpen, reveal, fx }: { state: RoomSta
         <span className="tbl-chip-name">{p.name}</span>
         <b>{p.scoreHidden && p.id !== meId ? "?" : p.score}</b>
         {isHunted && <span className="tbl-hunt" title="Hunted by the Killer Bot"><Icon name="boss" size={12} /><span className="tbl-tag is-hunt">HUNTED</span></span>}
+        {bountyOn(state, p.id) && <span className="tbl-bounty-mark" data-testid="bounty-tag" role="img" aria-label={`Bounty on this player: +${state.director!.bounty}`} title={`Bounty on #1: +${state.director!.bounty} for a bomb or steal that lands`}><Icon name="bomb" size={11} /></span>}
         {p.choice !== null && state.phase === "question" && <Icon name="check" size={12} />}
         {p.shield && <Icon name="shield" size={12} />}
         {p.cursorHex && Date.now() < p.cursorHex.until && <Icon name="cursor" size={12} />}
@@ -270,6 +286,7 @@ function StandList({ state, meId, ranked, limit, fx = [] }: { state: RoomState; 
             <span className="tbl-chip-rank">{rank === 1 ? <Icon name="crown" size={16} /> : rank}</span>
             <span className="tbl-stand-name">{p.name}</span>
             {huntedRow && <span className="tbl-tag is-hunt" title="Hunted by the Killer Bot"><Icon name="boss" size={11} />HUNTED</span>}
+            {bountyOn(state, p.id) && <span className="tbl-tag is-bounty" title="Bounty on #1: a bomb or steal that lands pays this"><Icon name="bomb" size={11} />BOUNTY +{state.director!.bounty}</span>}
             {(p.streak ?? 0) >= 2 && <span className="tbl-streak"><Icon name="overclock" size={14} />{p.streak}</span>}
             {p.shield && <Icon name="shield" size={14} />}
             {(p.gain ?? 0) > 0 && <span className="tbl-gain">+{p.gain}</span>}
@@ -649,7 +666,12 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
   const others = state.players.filter((p) => p.role === "player" && p.id !== meP.id && (p.online !== false || p.isBot));
   const tier = state.bellCurve?.byId?.[meP.id];
   const bombCost = tier ? Math.max(1, Math.round(ITEM_COST.bomb * (tier.shopPriceFactor ?? 1))) : ITEM_COST.bomb;
-  const shieldCost = tier ? Math.max(1, Math.round(ITEM_COST.shield * (tier.shopPriceFactor ?? 1))) : ITEM_COST.shield;
+  const shieldCost = tier ? Math.max(1, Math.round(ITEM_COST.shield * (tier.shopPriceFactor ?? 1) * (tier.shieldPriceMult ?? 1))) : ITEM_COST.shield;
+  // While the bounty is on, a bomb at #1 is cheaper (the server charges this; it is shown so the button is honest).
+  const dir = state.director;
+  const leaderBombCost = dir && dir.bounty > 0 && dir.leaderId && dir.leaderId !== meP.id && dir.bombAtLeaderMult < 1
+    ? Math.max(1, Math.round(ITEM_COST.bomb * (tier?.shopPriceFactor ?? 1) * dir.bombAtLeaderMult)) : null;
+  const cheapestBomb = leaderBombCost !== null && others.some((p) => p.id === dir?.leaderId && p.choice === null) ? Math.min(bombCost, leaderBombCost) : bombCost;
   const total = state.total ?? TOTAL_ROUNDS;
   const card10 = state.round >= total;
   const overtime = !!state.deadline && Date.now() >= state.deadline;
@@ -662,7 +684,7 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
   const hintReason = answered ? "Already answered" : recall ? "Not on recall cards" : undefined;
   const thrown = meP.bombRound === state.round;
   const targets = others.filter((p) => p.choice === null);
-  const bombReason = state.reading ? "After the clock starts" : thrown ? "One per card" : meP.score < bombCost && !(meP.inkBombCount && meP.inkBombCount > 0) ? `Needs ${bombCost} points` : !others.length ? "Needs another player" : !targets.length ? "Everyone answered" : undefined;
+  const bombReason = state.reading ? "After the clock starts" : thrown ? "One per card" : meP.score < cheapestBomb && !(meP.inkBombCount && meP.inkBombCount > 0) ? `Needs ${cheapestBomb} points` : !others.length ? "Needs another player" : !targets.length ? "Everyone answered" : undefined;
   const shieldReason = meP.shield ? "Shield is up" : meP.score < shieldCost ? `Needs ${shieldCost} points` : !others.length ? "Needs another player" : undefined;
   const spinReason = answered ? "Already answered" : card10 ? "Not on the final card" : overtime ? "Time is up" : spinCool ? "Wait a second" : undefined;
   const ocLocked = answered || !!meP.slotLockedCard || broken;
@@ -685,7 +707,7 @@ function Abilities(props: TableProps & { meP: Player; open: (s: any) => void; h:
         <KitButton testId="ability-eliminate" description={`Remove two wrong answers (-${HINT_COST.eliminate} points if right)`} icon="eliminate" name="Eliminate" size={44} badge={`-${HINT_COST.eliminate}`} on={used.includes("eliminate")} disabled={used.includes("eliminate") || !!hintReason} reason={used.includes("eliminate") ? "Already used" : hintReason} onClick={() => onHint("eliminate")} />
         <KitButton testId="ability-category" description={`Show if it is a true, false or half friend (-${HINT_COST.category})`} icon="category" name="Category" size={44} badge={`-${HINT_COST.category}`} on={used.includes("category")} disabled={used.includes("category") || !!hintReason} reason={used.includes("category") ? "Already used" : hintReason} onClick={() => onHint("category")} />
         <KitButton testId="ability-ai" description={`A sentence with the meaning blanked out (-${HINT_COST.ai})`} icon="ai" name="Hint" size={44} badge={`-${HINT_COST.ai}`} on={used.includes("ai")} disabled={used.includes("ai") || !!hintReason} reason={used.includes("ai") ? "Already used" : hintReason} onClick={() => onHint("ai")} />
-        {!solo && <KitButton testId="ability-bomb" description={`Throw an ink bomb at a rival (${bombCost} points)`} icon="bomb" name="Bomb" size={44} badge={`-${bombCost}`} disabled={!!bombReason} reason={bombReason} onClick={() => open("bomb")} />}
+        {!solo && <KitButton testId="ability-bomb" description={leaderBombCost !== null ? `Throw an ink bomb at a rival (${bombCost} points, ${leaderBombCost} at #1 during the bounty)` : `Throw an ink bomb at a rival (${bombCost} points)`} icon="bomb" name="Bomb" size={44} badge={`-${bombCost}`} disabled={!!bombReason} reason={bombReason} onClick={() => open("bomb")} />}
         {!solo && <KitButton testId="ability-shield" description={`Block the next bomb aimed at you (${shieldCost} points)`} icon="shield" name="Shield" size={44} badge={`-${shieldCost}`} on={!!meP.shield} disabled={!!shieldReason} reason={shieldReason} onClick={props.onShield} />}
       </div>
 
@@ -887,7 +909,7 @@ export function LobbyTools({ state, onSend }: { state: RoomState; reactions?: Re
 const FX_ICON: Record<string, IconName> = {
   stealpts: "stealpts", stealtime: "stealtime", cursor: "cursor", link: "link", disarm: "disarm", swap: "swap",
   "bomb-hit": "bomb", "bomb-catch": "bomb", "shield-crack": "shield", "shield-up": "shield",
-  "boss-take": "boss", "boss-join": "teamup", "boss-pay": "stealpts", "boss-defeat": "boss", "boss-leave": "boss",
+  bounty: "stealpts", guard: "shield", "guard-block": "shield", "boss-take": "boss", "boss-join": "teamup", "boss-pay": "stealpts", "boss-defeat": "boss", "boss-leave": "boss",
 };
 function FxMarks({ fx, id, players }: { fx: Fx[]; id: string; players: Player[] }) {
   const mine = fx.filter((f) => f.toId === id || f.fromId === id);

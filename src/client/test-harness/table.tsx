@@ -71,6 +71,8 @@ const state = {
   fillBlankPrompt: scene === "recall" || scene === "recall-choice" ? "Fill in: ___ means bonsai" : null,
   revealVotes: { MICRO_STEAL: 1 }, revealTally: { SWAP: 2 }, stickyLockOn: {},
   revealStartedAt: now - revealAge * 1000, timedReveal: true, revealDeadline: now - revealAge * 1000 + 15000,
+  // Game Director: "bounty" puts the bounty on Bob (#1); "knowledge" is a 2x knowledge card.
+  director: scene === "bounty" ? { mode: "anti_macro", leaderId: "p2", bounty: 60, knowledgeMult: 1, bombAtLeaderMult: 0.8 } : scene === "knowledge" ? { mode: "anti_aggro", leaderId: "p2", bounty: 0, knowledgeMult: 2, bombAtLeaderMult: 1 } : null,
   killer: scene.includes("boss") ? { active: true, score: 35, pool: 14, huntedId: scene === "boss-hunted" ? "me" : "p4", huntedName: scene === "boss-hunted" ? "Alice" : "Tanuki", helpers: scene === "boss-joined" ? ["me", "p2"] : ["p2"], hits: scene === "boss-joined" ? 2 : 1, need: 3, spawnRound: 3, gone: null } : null,
   horrorMode: horror,
   lanternPct: Number(q.get("oil") ?? 100),

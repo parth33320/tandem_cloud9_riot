@@ -153,17 +153,23 @@ export type RoomState = {
   letItHitPrompt?: { stealAmount: number; netGain: number; expiresAt: number } | null | undefined;
   /** Stage 3: the Killer Bot. Public to everyone at the table. */
   killer?: KillerView | null | undefined;
+  /** The Game Director's public levers for this card: a bounty on #1 and the knowledge card multiplier (server-decided). */
+  director?: DirectorView | null | undefined;
   /** v2 Horror compact mugshot integer (0..4) & fate broadcast */
   mugshotStateCode?: number | undefined;
   silenceUntil?: number | undefined;
   horrorBlackoutUntil?: number | undefined;
   fateBroadcastMsg?: string | null | undefined;
 };
+/** What the Game Director shows everyone (see directorView in src/server/rooms.ts). */
+export type DirectorView = { mode: string; leaderId: string | null; bounty: number; knowledgeMult: number; bombAtLeaderMult: number };
 /** One seat's Bell-Curve tier (Pass 3; see src/server/room-logic.js). */
 export type BellTierInfo = {
   id: string; score: number; zScore: number; ratio: number; intraMod: number;
   tier: string; maxTierMultiplier: number; shopPriceFactor: number; stealWeight: number;
   underdogInterest: number; revealVotes: number; revealVoteMaxPerk: number; bombFallSec: number; paddleWidthPct: number;
+  /** The Director's shield price multiplier for this seat (leader tax, or the softer shield after chaos hits). */
+  shieldPriceMult?: number | undefined;
 };
 /** The live lobby Bell-Curve for a normal (non-Daily/solo) room. */
 export type BellCurve = { mean: number; stdDev: number; spread: number; spreadFactor: number; byId: Record<string, BellTierInfo> };

@@ -11,7 +11,7 @@
  *   lunges a card, at least 2 s apart.
  * - Linger time and how wide breaches can get follow the player's bell-curve z: behind players get 1.5 s more and
  *   narrower breaches, strong players 1.5 s less (never under 3.8 s).
- * - Jumpscares are owed, not instant: the penalty lands at once, the scare comes 1.5 to 6 s later. Nothing new
+ * - Jumpscares are owed, not instant: the penalty lands at once, the scare comes 2 to 8 s later. Nothing new
  *   starts in the Reveal, but a scare already owed may still fire there.
  */
 export type Edge = 'left' | 'right' | 'top' | 'bottom';
@@ -48,8 +48,8 @@ export const LUNGE_COOLDOWN_MS = 2000;
 /** Taps on edges closer together than this are ignored (no machine-gun scanning). */
 export const CHECK_COOLDOWN_MS = 350;
 export const MIN_LINGER_MS = 3800;
-export const SCARE_DELAY_MIN_MS = 1500;
-export const SCARE_DELAY_MAX_MS = 6000;
+export const SCARE_DELAY_MIN_MS = 2000;
+export const SCARE_DELAY_MAX_MS = 8000;
 /** Behind and average players see a nervous glance toward the monster in the last 35 percent of its linger. */
 export const GLANCE_FROM = 0.65;
 /** After the lantern first lights the monster, the player has this long (1.2 to 2.0 s) to strike before it scurries. */

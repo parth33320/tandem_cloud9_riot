@@ -270,6 +270,25 @@ test('Killer Bot: slim banner names the hunted player, tags show BOSS and HUNTED
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
   }
 });
+test('Game Director: BOUNTY tag on #1 and a KNOWLEDGE badge, in words, with no scroll at 390x740 and 390x660', async ({ page }) => {
+  for (const h of [740, 660]) {
+    await page.setViewportSize({ width: 390, height: h });
+    await open(page, 'bounty');
+    const tag = page.getByTestId('bounty-tag');
+    await expect(tag).toHaveCount(1);
+    await expect(tag).toHaveAttribute('aria-label', /Bounty on this player: \+60/);
+    await expect(page.getByTestId('bounty-badge')).toHaveText(/BOUNTY ON #1/);
+    await expect(page.getByTestId('rank-strip').locator('.tbl-chip', { has: tag })).toContainText('Bob');
+    await expect(page.getByTestId('knowledge-badge')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+    await open(page, 'knowledge');
+    await expect(page.getByTestId('knowledge-badge')).toHaveText(/2x KNOWLEDGE/);
+    await expect(page.getByTestId('bounty-tag')).toHaveCount(0);
+    await expect(page.getByTestId('bounty-badge')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+    for (const el of await page.locator('button').all()) { const b = await el.boundingBox(); if (b) expect(b.height).toBeGreaterThanOrEqual(43.5); }
+  }
+});
 test('the Hint reads its sentence from the word pool: the Japanese meaning for a Japanese card, the Chinese one for a Chinese card', async ({ page }) => {
   await page.route(/generativelanguage|\/api\/ai\//, (r) => { throw new Error('the Hint must not call an AI service: ' + r.request().url()); });
   await open(page, 'hint', '&w=0');

@@ -992,3 +992,11 @@
 .tbl-stand-row.is-hunted { box-shadow: inset 0 0 0 2px #8a1f24; }
 [data-skin="horror"] .tbl-killer { background: #120505; box-shadow: inset 0 0 0 2px #c4151c; }
 [data-skin="horror"] .tbl-tag { background: #c4151c; }
+/* Game Director: a bounty on #1 and the knowledge card. Text tags, never colour alone; no pills. */
+.tbl-tag.is-bounty { background: #6b4a00; color: #fff; box-shadow: inset 0 0 0 1px #ffd166; }
+.tbl-tag.is-know { background: #1f4d2b; color: #fff; box-shadow: inset 0 0 0 1px #8fe3a1; white-space: nowrap; }
+[data-skin="horror"] .tbl-tag.is-bounty { background: #6b4a00; }
+[data-skin="horror"] .tbl-tag.is-know { background: #1f4d2b; }
+.tbl-bounty-mark { display: inline-flex; align-items: center; flex: none; padding: 0 2px; color: #6b4a00; box-shadow: inset 0 0 0 1px #c99a1e; }
+[data-skin="horror"] .tbl-bounty-mark { color: #ffd166; }
+.tbl-chip:has(.tbl-bounty-mark) { flex-grow: 1.12; }

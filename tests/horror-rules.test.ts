@@ -51,7 +51,7 @@ test('a monster left alone lunges after its linger, owes a delayed scare, and lu
   assert.equal(H.tick(hz, { now: t + linger - 1, round: 1, z: 0, live: true, answered: false }), null);
   t += linger;
   assert.equal(H.tick(hz, { now: t, round: 1, z: 0, live: true, answered: false }, fixed(0)), 'lunge');
-  assert.ok(hz.pendingScareAt >= t + H.SCARE_DELAY_MIN_MS && hz.pendingScareAt <= t + H.SCARE_DELAY_MAX_MS, 'the scare comes 1.5 to 6 s later');
+  assert.ok(hz.pendingScareAt >= t + H.SCARE_DELAY_MIN_MS && hz.pendingScareAt <= t + H.SCARE_DELAY_MAX_MS, 'the scare comes 2 to 8 s later');
   assert.equal(hz.pendingKind, 'lunge');
   assert.ok(hz.nextAt - t >= H.LUNGE_COOLDOWN_MS);
   t = hz.nextAt;

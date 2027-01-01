@@ -354,44 +354,160 @@ export function tickBotsBombs(room, now = Date.now(), enqueueFn, rng = Math.rand
 }
 
 /**
- * AI Game Director:
- * - Steers upcoming cards toward 'false' / Recall when top accuracy > 70%
- * - Steers upcoming cards toward 'true' friends when chaos points > 70%
- * - Checks 3-whiff pity guarantee for trailing players
+ * Limits for every Director lever. They must stay inside DIRECTOR_GUARDRAILS.clamps in db/telemetry-dao.ts
+ * (a unit test checks it). Live values never change on their own: a tuning change is proposed, then approved by a person.
+ */
+export const DIRECTOR_LIMITS = Object.freeze({
+  /** A lead only counts as "safe" (and levers switch on) past this many points over second place... */
+  leadMarginMin: 150,
+  /** ...and past this much Director pressure. A close match is never touched. */
+  runawayPressure: 0.35,
+  /** A leader's shield costs at most this much more (x1.6). */
+  shieldTaxMax: 1.6,
+  /** A bomb thrown at the leader costs at least this much of its price (30 percent off at most). */
+  bombDiscountMin: 0.7,
+  /** The visible bounty for landing a bomb or steal on #1, or outscoring #1 on a False Friend card. */
+  bountyBase: 40,
+  bountyMultMax: 2,
+  /** Consecutive chaos hits taken before a seat gets a short guard. */
+  chaosProtectionThreshold: 3,
+  chaosGuardMs: 5000,
+  /** A guarded seat's shield costs this much of its price for the rest of this card and the next. */
+  chaosShieldSoftMult: 0.6,
+  /** The high-stakes knowledge card pays at most x2 for a right answer. */
+  knowledgeBonusMax: 2,
+  /** The runaway leader's answer clock is trimmed by at most 2.5 s and never under 80 percent of the clock. */
+  clockTrimMaxMs: 2500,
+  clockFloorFrac: 0.8,
+  /** Trailing seats whiff the slot this much less often while the leader is under pressure. */
+  trailingWhiffMult: 0.75,
+  /** Trailing seats' Reveal votes count this many times in the public tally while the leader is under pressure. */
+  trailingVoteWeight: 2,
+});
+
+const NEUTRAL_DIRECTIVE = Object.freeze({
+  mode: 'neutral', steerRelation: null, leaderId: null, leadMargin: 0, pressure: 0, leaderAggroShare: 0, tableAggroShare: 0,
+  leaderBountyActive: false, bountyPts: 0, shieldTaxMult: 1, bombDiscountMult: 1, knowledgeBonusMult: 1, clockTrimMs: 0,
+  trailingWhiffMult: 1, trailingVoteWeight: 1, killerTargetsLeader: false, topAccuracy: 0, chaosRatio: 0,
+});
+
+/** The two economies a seat earns from: answers and streaks (macro) vs bombs, steals and bounties (aggro). */
+export function seatEconomy(p) {
+  const macro = Math.max(0, Number(p?.stats?.macroPts ?? 0));
+  const aggro = Math.max(0, Number(p?.stats?.aggroPts ?? 0));
+  const total = macro + aggro;
+  return { macro, aggro, aggroShare: total > 0 ? aggro / total : 0 };
+}
+
+/**
+ * The Director's call for the next card. Pure: it reads scores, the split economies and the lead streak, and returns
+ * one directive. Levers only switch on for a safe lead (pressure and a clear point margin), so a close match is left alone.
+ * - anti_macro: the leader is running away on answers. Steer to False Friends, put a visible bounty on #1, tax a
+ *   turtling leader's shields, make bombs at #1 cheaper, let trailing seats whiff less and vote louder, aim the Killer Bot at #1.
+ * - anti_aggro: the leader (or the table) is winning on chaos. Steer to True Friends and run a high-stakes knowledge
+ *   card where a right answer pays extra for everyone, so strong reading can flip the game back.
+ * - neutral: the old accuracy / chaos steering only.
+ */
+export function evaluateDirective(players, streak = null, opts = {}) {
+  const list = (players ?? []).filter((p) => p.role === 'player');
+  if (!list.length || opts.daily || opts.practice) return { ...NEUTRAL_DIRECTIVE };
+  const L = DIRECTOR_LIMITS;
+  const ds = directorState(list, streak);
+  const sorted = [...list].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  const leader = sorted[0];
+  const second = sorted[1];
+  const rounds = Math.max(1, opts.round ?? 1);
+  const topAccuracy = (leader.correct ?? 0) / rounds;
+  const chaosActions = list.reduce((s, p) => s + (p.itemsUsed ?? 0) + (p.spinCount ?? 0), 0);
+  const chaosRatio = chaosActions / Math.max(1, list.length * rounds);
+  const leadMargin = second ? (leader.score ?? 0) - (second.score ?? 0) : 0;
+  const runaway = ds.pressure >= L.runawayPressure && leadMargin >= L.leadMarginMin;
+  const leaderAggroShare = seatEconomy(leader).aggroShare;
+  const tot = list.reduce((a, p) => { const e = seatEconomy(p); a.m += e.macro; a.a += e.aggro; return a; }, { m: 0, a: 0 });
+  const tableAggroShare = tot.m + tot.a > 0 ? tot.a / (tot.m + tot.a) : 0;
+
+  let mode = 'neutral';
+  // The leader plays aggro when a third of its points came from chaos, or when it plays chaos on most cards.
+  const leaderChaosRate = ((leader.itemsUsed ?? 0) + (leader.spinCount ?? 0)) / rounds;
+  if (runaway) mode = leaderAggroShare >= 0.35 || leaderChaosRate > 0.7 ? 'anti_aggro' : 'anti_macro';
+  else if (chaosRatio > 0.7 && tableAggroShare >= 0.25) mode = 'anti_aggro';
+
+  const d = { ...NEUTRAL_DIRECTIVE, mode, leaderId: leader.id, leadMargin, pressure: ds.pressure, leaderAggroShare: Number(leaderAggroShare.toFixed(3)), tableAggroShare: Number(tableAggroShare.toFixed(3)), topAccuracy, chaosRatio };
+  d.steerRelation = mode === 'anti_macro' ? 'false' : mode === 'anti_aggro' ? 'true' : topAccuracy > 0.7 ? 'false' : chaosRatio > 0.7 ? 'true' : null;
+  if (runaway) {
+    const turtle = Number(leader.stats?.shields ?? 0) >= 2;
+    d.shieldTaxMult = Number(Math.min(L.shieldTaxMax, 1 + (turtle ? 0.6 : 0.3) * ds.pressure).toFixed(3));
+    d.clockTrimMs = Math.min(L.clockTrimMaxMs, Math.round(2500 * ds.pressure));
+  }
+  if (mode === 'anti_macro') {
+    d.leaderBountyActive = true;
+    d.bountyPts = Math.round(L.bountyBase * Math.min(L.bountyMultMax, 1 + ds.pressure));
+    d.bombDiscountMult = Number(Math.max(L.bombDiscountMin, 1 - 0.3 * ds.pressure).toFixed(3));
+    d.trailingWhiffMult = L.trailingWhiffMult;
+    d.trailingVoteWeight = L.trailingVoteWeight;
+    d.killerTargetsLeader = true;
+  }
+  if (mode === 'anti_aggro') d.knowledgeBonusMult = runaway && ds.pressure >= 0.5 ? L.knowledgeBonusMax : 1.5;
+  return d;
+}
+
+/** Is this seat "trailing" for the Director (bottom 40 percent of the table, same rule as the vote budget)? */
+export function isTrailingSeat(players, id) {
+  const ds = directorState(players);
+  const rank = ds.rankOf?.[id];
+  return rank !== undefined && ds.count >= 3 && rank >= Math.ceil(ds.count * 0.6);
+}
+
+/**
+ * A chaos hit (bomb, steal, time steal, cursor hex) landed on `victim`. Counts it for telemetry, and after
+ * DIRECTOR_LIMITS.chaosProtectionThreshold hits on consecutive cards gives the victim a short guard, a softer shield
+ * and more Disarm / Peek in their own slot pool. Returns true when the guard switches on. Same rule for every seat.
+ */
+export function noteChaosHit(victim, attacker, round, now = Date.now()) {
+  const L = DIRECTOR_LIMITS;
+  victim.stats = victim.stats ?? {};
+  victim.stats.hitsTaken = (victim.stats.hitsTaken ?? 0) + 1;
+  victim.stats.hitStreak = (victim.stats.hitStreak ?? 0) + 1;
+  victim.stats.lastHitRound = round;
+  if (attacker && attacker !== victim) { attacker.stats = attacker.stats ?? {}; attacker.stats.hitsLanded = (attacker.stats.hitsLanded ?? 0) + 1; }
+  if (victim.stats.hitStreak < L.chaosProtectionThreshold) return false;
+  victim.stats.hitStreak = 0;
+  victim.chaosGuardUntil = now + L.chaosGuardMs;
+  victim.softShieldUntilRound = round + 1;
+  victim.scoutBoostUntilRound = round + 1;
+  return true;
+}
+/** After each card: a seat that took no chaos hit on it starts its consecutive count again. */
+export function settleChaosStreaks(players, round) {
+  for (const p of players) if (p.stats && p.stats.lastHitRound !== round) p.stats.hitStreak = 0;
+}
+/** Is this seat inside its brief guard right now? */
+export function chaosGuarded(p, now = Date.now()) {
+  return !!p && Number(p.chaosGuardUntil ?? 0) > now;
+}
+
+/**
+ * AI Game Director: reads the table after each card, stores the directive on the room (room.director, used by the
+ * shop, the clock, the slot, the bombs and the Reveal votes) and steers the next unplayed card.
  */
 export function evaluateGameDirector(room, pool = [], rng = Math.random) {
   const players = [...room.players.values()].filter((p) => p.role === 'player');
-  if (!players.length) return { steerRelation: null };
-
-  const sorted = [...players].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-  const leader = sorted[0];
-  const second = sorted[1];
-  const roundsPlayed = Math.max(1, room.round ?? 1);
-
-  const topAccuracy = leader ? (leader.correct ?? 0) / roundsPlayed : 0;
-  const totalChaosActions = players.reduce(
-    (sum, p) => sum + (p.itemsUsed ?? 0) + (p.spinCount ?? 0),
-    0,
-  );
-  const chaosRatio = totalChaosActions / Math.max(1, players.length * roundsPlayed);
-
-  let steerRelation = null;
-  if (topAccuracy > 0.7) {
-    steerRelation = 'false'; // Steer toward False Friends / Recall traps
-  } else if (chaosRatio > 0.7) {
-    steerRelation = 'true'; // Steer toward True Friends to stabilize
-  }
+  if (!players.length) { room.director = { ...NEUTRAL_DIRECTIVE }; return room.director; }
+  const d = evaluateDirective(players, room.leadStreak, { round: room.round ?? 1, daily: !!(room.daily || room.isDaily), practice: !!room.practiceFor });
+  room.director = d;
 
   // Steer next unplayed queue slot if pool is available
   const nextRound = (room.round ?? 0) + 1;
-  if (steerRelation && pool.length > 0 && !room.queue?.[String(nextRound)]) {
+  if (d.steerRelation && pool.length > 0 && !room.queue?.[String(nextRound)]) {
     const seen = new Set(room.seenIds ?? []);
-    const candidates = pool.filter((w) => !seen.has(w.id) && w.relation === steerRelation);
+    const candidates = pool.filter((w) => !seen.has(w.id) && w.relation === d.steerRelation);
     if (candidates.length > 0) {
       room.queue = room.queue ?? {};
       room.queue[String(nextRound)] = candidates[Math.floor(rng() * candidates.length)];
     }
   }
+  // anti_macro: the Killer Bot turns on the runaway leader (it still takes its usual share, at the next Reveal).
+  if (d.killerTargetsLeader && room.killer?.active && d.leaderId) room.killer.huntedId = d.leaderId;
 
-  return { steerRelation, topAccuracy, chaosRatio };
+  return d;
 }

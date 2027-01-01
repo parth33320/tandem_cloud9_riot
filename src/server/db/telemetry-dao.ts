@@ -16,7 +16,21 @@ export interface PlayerMatchSummary {
   quitRound?: number | null;
   quitAfterEffect?: 'time_steal' | 'ink_bomb' | null;
   perksTriggered: string[];
+  /** Game Director counters for the whole game (optional: older rows do not have them). */
+  spinsMade?: number;
+  chaosHitsLanded?: number;
+  chaosHitsTaken?: number;
+  correctAnswers?: number;
+  cardsPlayed?: number;
+  /** Points from answers and streaks (macro) vs bombs, steals and bounties (aggro). */
+  macroPts?: number;
+  aggroPts?: number;
+  bounties?: number;
+  isBot?: boolean;
+  archetype?: Archetype;
 }
+/** How a seat won its points: reading (macro), chaos (aggro) or a mix. */
+export type Archetype = 'macro' | 'aggro' | 'hybrid';
 
 export interface MatchSummaryJson {
   perCardScores: Array<Record<string, number>>;
@@ -62,8 +76,25 @@ export const DIRECTOR_GUARDRAILS = Object.freeze({
     shield_cost: { min: 10, max: 50 },
     outlier_strong_whiff_rate: { min: 0.30, max: 0.80 },
     max_global_tier_multiplier: { min: 2.0, max: 4.5 },
+    // Game Director levers (bot-ai.js DIRECTOR_LIMITS must stay inside these).
+    shield_tax_max: { min: 1.0, max: 2.0 },
+    bounty_multiplier: { min: 1.0, max: 3.0 },
+    chaos_protection_threshold: { min: 2, max: 6 },
+    knowledge_bonus_mult: { min: 1.0, max: 3.0 },
+    bomb_discount_min: { min: 0.5, max: 1.0 },
   } as Record<string, { min: number; max: number }>,
+  /** Macro vs aggro balance: look at this many live matches, and act only past this win rate. */
+  archetype: { MIN_MATCHES: 100, WINDOW: 200, MAX_WIN_RATE: 0.55 },
 });
+/** The Director's live tuning (mirror of DIRECTOR_LIMITS in bot-ai.js; a unit test keeps them equal). */
+export const DIRECTOR_TUNING_DEFAULTS = Object.freeze({
+  shield_tax_max: 1.6,
+  bounty_multiplier: 2,
+  chaos_protection_threshold: 3,
+  knowledge_bonus_mult: 2,
+  bomb_discount_min: 0.7,
+});
+export type DirectorTuning = { -readonly [K in keyof typeof DIRECTOR_TUNING_DEFAULTS]: number };
 
 export interface RollbackComparisonReport {
   old_version: string;
@@ -289,6 +320,117 @@ export function computeFairnessMetrics(
   };
 }
 
+/**
+ * Classify a seat from its game counters. Pure.
+ * - aggro: at least 35 percent of its points came from bombs, steals and bounties, or it played chaos heavily
+ *   (1.5+ bombs/spins/hits per card) while answering under 60 percent right.
+ * - macro: under 15 percent chaos points, little chaos play (under 0.8 per card) and at least half its answers right.
+ * - hybrid: everything in between.
+ */
+export function classifyArchetype(p: Partial<PlayerMatchSummary>): Archetype {
+  const macro = Math.max(0, Number(p.macroPts ?? 0));
+  const aggro = Math.max(0, Number(p.aggroPts ?? 0));
+  const share = macro + aggro > 0 ? aggro / (macro + aggro) : 0;
+  const cards = Math.max(1, Number(p.cardsPlayed ?? 0));
+  const chaosPerCard = (Number(p.bombsBought ?? 0) + Number(p.spinsMade ?? 0) + Number(p.chaosHitsLanded ?? 0)) / cards;
+  const accuracy = Number(p.correctAnswers ?? 0) / cards;
+  if (share >= 0.35 || (chaosPerCard >= 1.5 && accuracy < 0.6)) return 'aggro';
+  if (share < 0.15 && chaosPerCard < 0.8 && accuracy >= 0.5) return 'macro';
+  return 'hybrid';
+}
+export interface ArchetypeMatchupMetrics {
+  total_matches: number;
+  /** Matches with at least one macro seat and one aggro seat. */
+  matchups: number;
+  macro_wins: number;
+  aggro_wins: number;
+  /** Head to head: macro_wins / (macro_wins + aggro_wins), and the same for aggro. 0.5 each is the target. */
+  macro_win_rate: number;
+  aggro_win_rate: number;
+  sample_sufficient: boolean;
+}
+/** Macro vs aggro win rates over match records. Seats without an archetype are classified from their counters. Pure. */
+export function computeArchetypeMatchup(
+  records: Array<{ winner_id: string | null; summary_json: MatchSummaryJson }>,
+  minMatchups: number = DIRECTOR_GUARDRAILS.archetype.MIN_MATCHES,
+): ArchetypeMatchupMetrics {
+  let matchups = 0, macro_wins = 0, aggro_wins = 0;
+  for (const rec of records) {
+    const players = rec.summary_json?.players ?? [];
+    const kinds = new Map(players.map((p) => [p.id, p.archetype ?? classifyArchetype(p)] as const));
+    const has = (k: Archetype) => [...kinds.values()].includes(k);
+    if (!has('macro') || !has('aggro')) continue;
+    matchups += 1;
+    const w = rec.winner_id ? kinds.get(rec.winner_id) : undefined;
+    if (w === 'macro') macro_wins += 1;
+    else if (w === 'aggro') aggro_wins += 1;
+  }
+  const decided = macro_wins + aggro_wins;
+  const r4 = (n: number) => Number(n.toFixed(4));
+  return {
+    total_matches: records.length,
+    matchups,
+    macro_wins,
+    aggro_wins,
+    macro_win_rate: decided ? r4(macro_wins / decided) : 0,
+    aggro_win_rate: decided ? r4(aggro_wins / decided) : 0,
+    sample_sufficient: matchups >= minMatchups,
+  };
+}
+export async function getArchetypeReport(windowMatches: number = DIRECTOR_GUARDRAILS.archetype.WINDOW): Promise<ArchetypeMatchupMetrics> {
+  const limit = Math.max(1, Math.min(2000, Math.floor(windowMatches)));
+  const exec = getExecutor();
+  if (!exec) return computeArchetypeMatchup(memoryMatchLogs.filter((m) => m.mode === 'live').slice(0, limit));
+  const rows = await exec(
+    `SELECT winner_id, summary_json
+     FROM match_logs
+     WHERE mode = 'live'
+     ORDER BY created_at DESC
+     LIMIT $1`,
+    [limit],
+  );
+  return computeArchetypeMatchup(rows.map((r) => ({
+    winner_id: r.winner_id != null ? String(r.winner_id) : null,
+    summary_json: typeof r.summary_json === 'string' ? (JSON.parse(r.summary_json) as MatchSummaryJson) : (r.summary_json as MatchSummaryJson),
+  })));
+}
+/**
+ * Plan clamped tuning tweaks when either archetype wins more than 55 percent of head-to-head matches. Pure: it only
+ * returns proposals (each inside DIRECTOR_GUARDRAILS.clamps); nothing changes live until a person approves one.
+ * - macro too strong: a bigger bounty on #1 and a higher shield tax ceiling.
+ * - aggro too strong: a bigger knowledge card and an earlier chaos guard.
+ */
+export function planArchetypeTuning(m: ArchetypeMatchupMetrics, current: DirectorTuning = { ...DIRECTOR_TUNING_DEFAULTS }): ProposeExperimentInput[] {
+  const max = DIRECTOR_GUARDRAILS.archetype.MAX_WIN_RATE;
+  if (!m.sample_sufficient) return [];
+  const out: ProposeExperimentInput[] = [];
+  const step = (param: keyof DirectorTuning, delta: number, reason: string) => {
+    const c = DIRECTOR_GUARDRAILS.clamps[param]!;
+    const old = current[param];
+    const next = Number(Math.min(c.max, Math.max(c.min, old + delta)).toFixed(3));
+    if (next === old) return;
+    out.push({ param_name: param, old_value: old, proposed_value: next, min_clamp: c.min, max_clamp: c.max, reason, sim_result_json: { ...m } });
+  };
+  const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
+  if (m.macro_win_rate > max) {
+    const why = `Macro wins ${pct(m.macro_win_rate)} of ${m.matchups} macro-vs-aggro matches (target 50%, limit ${pct(max)})`;
+    step('bounty_multiplier', 0.25, why);
+    step('shield_tax_max', 0.1, why);
+  } else if (m.aggro_win_rate > max) {
+    const why = `Aggro wins ${pct(m.aggro_win_rate)} of ${m.matchups} macro-vs-aggro matches (target 50%, limit ${pct(max)})`;
+    step('knowledge_bonus_mult', 0.25, why);
+    step('chaos_protection_threshold', -1, why);
+  }
+  return out;
+}
+/** Read the archetype report and file any planned tweaks as pending experiments (never auto-applied). */
+export async function proposeArchetypeTuning(windowMatches?: number, current?: DirectorTuning): Promise<DirectorExperiment[]> {
+  const report = await getArchetypeReport(windowMatches);
+  const plans = planArchetypeTuning(report, current);
+  const made: DirectorExperiment[] = [];
+  for (const p of plans) made.push(await proposeExperiment(p));
+  return made;
+}
 export async function getFairnessReport(
   windowMatches = 200,
   rulesVersion?: string,
